@@ -11,13 +11,13 @@ namespace Core {
 }
 
 namespace Engine {
-    class ACameraActor;
     class APawn;
     class UWorld;
 }
 
 namespace Game {
 
+    class ALocalNetworkPlayerController;
     class FNetConnection;
 
     class FClientSession {
@@ -37,19 +37,15 @@ namespace Game {
         bool ApplyPawnBunch(Engine::UWorld& World, const Game::FPawnBunch& Bunch);
         bool OpenPawnChannel(Engine::UWorld& World, const Game::FPawnBunch& Bunch);
         void UpdateTransforms(float DeltaTime);
-        bool UpdateLocalPlayer(Game::FNetConnection& Connection, const Core::FInput& Input);
+        bool SendPlayerMove(Game::FNetConnection& Connection);
 
     private:
         std::unordered_map<Uint32, Game::FClientSession::FPawnChannel> mPawnChannels{};
-        CoreUObject::TObjectRef<Engine::ACameraActor> mCamera{};
+        CoreUObject::TObjectRef<Game::ALocalNetworkPlayerController> mLocalPlayerController{};
         std::chrono::steady_clock::time_point mNextMoveTime{};
         Uint64 mPlayerId{};
         Uint32 mOwnedPawnChannelId{};
         Uint32 mLastPawnChannelId{};
-        float mViewYaw{};
-        float mViewPitch{-18.0f};
-        bool mViewInitialized{};
-        bool mPendingJump{};
     };
 
 }

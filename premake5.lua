@@ -237,7 +237,7 @@ Configure("GameRuntime", "StaticLib")
 
 ConfigureRuntimeExecutable("MacawGame", "WindowedApp", "Source/Game")
     removefiles { "Source/Game/Shared/**" }
-    includedirs { "Source/Game/Shared" }
+    includedirs { "Source/Game/Shared", GetGeneratedDirectory("Game") }
     links { "GameRuntime", "ws2_32" }
     targetdir "Binaries/%{cfg.buildcfg}/GameRuntime"
     files { "Source/App/**.rc", "Macaw.ico" }

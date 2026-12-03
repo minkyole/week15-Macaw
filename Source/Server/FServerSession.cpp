@@ -208,8 +208,12 @@ namespace Game {
             if (!Game::DecodePlayerMove(Message.mPayload, Move)) {
                 return Reject(Peer, "Invalid player movement input.");
             }
-            Peer.mMove.mDirection = Move.mDirection;
-            Peer.mMove.mJump |= Move.mJump;
+            if (GetPawnForMove(Peer, Move.mPawnChannelId) == nullptr) {
+                return true;
+            }
+
+            Move.mJump |= Peer.mMove.mPawnChannelId == Move.mPawnChannelId && Peer.mMove.mJump;
+            Peer.mMove = Move;
             Peer.mLastMoveTime = std::chrono::steady_clock::now();
             return true;
         }
@@ -269,19 +273,24 @@ namespace Game {
         return true;
     }
 
+    Engine::APawn* FServerSession::GetPawnForMove(const FPeer& Peer, Uint32 PawnChannelId) const {
+        const auto* Controller{Peer.mController.Get()};
+        auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+        const auto Channel{std::ranges::find(Peer.mPawnChannels, PawnChannelId, &FPawnChannel::mId)};
+        return Pawn != nullptr && Channel != Peer.mPawnChannels.end() && Channel->mPlayerId == Peer.mPlayerId && Channel->mPawnId == Pawn->GetGuid() ? Pawn : nullptr;
+    }
+
     void FServerSession::ApplyPlayerMove(FPeer& Peer) {
-        if (std::chrono::steady_clock::now() - Peer.mLastMoveTime >= MoveTimeout) {
+        auto* Pawn{GetPawnForMove(Peer, Peer.mMove.mPawnChannelId)};
+        if (Pawn == nullptr || std::chrono::steady_clock::now() - Peer.mLastMoveTime >= MoveTimeout) {
             Peer.mMove = {};
             return;
         }
 
         const bool Jump{std::exchange(Peer.mMove.mJump, false)};
-        const auto* Controller{Peer.mController.Get()};
-        if (auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr}) {
-            Pawn->AddMovementInput(Peer.mMove.mDirection);
-            if (auto* Character{CoreUObject::Cast<Engine::ACharacter>(Pawn)}; Jump && Character != nullptr) {
-                Character->Jump();
-            }
+        Pawn->AddMovementInput(Peer.mMove.mDirection);
+        if (auto* Character{CoreUObject::Cast<Engine::ACharacter>(Pawn)}; Jump && Character != nullptr) {
+            Character->Jump();
         }
     }
 

@@ -17,7 +17,7 @@ namespace Game {
         constexpr std::size_t PawnOpenSize{sizeof(Uint64) + 16 + TransformSize};
         constexpr std::size_t BunchHeaderSize{sizeof(Uint32) + sizeof(Uint8) + sizeof(std::uint16_t)};
         constexpr std::size_t MaxPawnBunches{Game::MaxNetworkPlayers * 2};
-        constexpr std::size_t MoveSize{2 * sizeof(float) + 1};
+        constexpr std::size_t MoveSize{sizeof(Uint32) + 2 * sizeof(float) + 1};
 
         void WriteInteger(Core::FString& Payload, Uint64 Value, std::size_t Size) {
             for (std::size_t Index{Size}; Index > 0; --Index) {
@@ -135,6 +135,7 @@ namespace Game {
 
     Core::FString EncodePlayerMove(const Game::FPlayerMove& Move) {
         Core::FString Payload{};
+        WriteInteger(Payload, Move.mPawnChannelId, sizeof(Uint32));
         WriteFloat(Payload, Move.mDirection.x);
         WriteFloat(Payload, Move.mDirection.y);
         WriteInteger(Payload, Move.mJump ? 1 : 0, 1);
@@ -146,13 +147,14 @@ namespace Game {
             return false;
         }
 
+        const auto PawnChannelId{static_cast<Uint32>(ReadInteger(Payload, sizeof(Uint32)))};
         const FVector Direction{ReadFloat(Payload), ReadFloat(Payload), 0.0f};
         const auto Jump{ReadInteger(Payload, 1)};
-        if (!Direction.IsFinite() || Direction.LengthSquared() > 1.001f || Jump > 1) {
+        if (PawnChannelId == 0 || !Direction.IsFinite() || Direction.LengthSquared() > 1.001f || Jump > 1) {
             return false;
         }
 
-        Move = {Direction.ClampedLength(1.0f), Jump != 0};
+        Move = {PawnChannelId, Direction.ClampedLength(1.0f), Jump != 0};
         return true;
     }
 

@@ -416,7 +416,7 @@ namespace Game {
             return false;
         }
         if (!mClientSession.Start(*mEngine.GetWorld(), PlayerId)) {
-            Error = "Cannot create a view for the server map.";
+            Error = "Cannot create the local player controller and camera.";
             return false;
         }
 
