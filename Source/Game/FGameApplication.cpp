@@ -8,24 +8,81 @@
 #include "GameRuntime.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Core/FilePath.h"
+#include "Core/Guid.h"
 #include "Core/Log/Log.h"
 #include "Core/Stats.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "Engine/AActor.h"
+#include "Engine/ACameraActor.h"
 #include "Engine/APlayerCameraManager.h"
+#include "Engine/APlayerStart.h"
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/Landscape/ALandscape.h"
 #include "Engine/SceneSerializer.h"
+#include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
+#include "Network/NetProtocol.h"
 
 #include <algorithm>
+#include <charconv>
+#include <chrono>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 namespace Game {
 
     DEFINE_LOG_CATEGORY_STATIC(LogGame, Log, All);
+
+    namespace {
+        bool WaitForServerMessage(Game::FNetConnection& Connection, Game::ENetMessage Expected, Game::FNetMessage& Message, Core::FString& Error) {
+            const auto Deadline{std::chrono::steady_clock::now() + std::chrono::seconds{10}};
+            while (std::chrono::steady_clock::now() < Deadline) {
+                if (!Connection.Poll()) {
+                    Error = "The server closed the connection during login.";
+                    return false;
+                }
+                if (Connection.Read(Message)) {
+                    if (Message.mType == Expected) {
+                        return true;
+                    }
+                    Error = Message.mType == Game::ENetMessage::Rejected ? Message.mPayload : "Unexpected server login message.";
+                    return false;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds{5});
+            }
+
+            Error = "The server did not respond during login.";
+            return false;
+        }
+
+        bool PrepareNetworkView(Engine::UWorld& World) {
+            if (World.GetActiveCamera() != nullptr) {
+                return true;
+            }
+
+            FVector Focus{};
+            for (const auto& Actor : World.GetPersistentLevel()->GetActors()) {
+                if (const auto* Start{CoreUObject::Cast<Engine::APlayerStart>(Actor.get())}) {
+                    Focus = Start->GetActorLocation();
+                    break;
+                }
+            }
+
+            auto* Camera{CoreUObject::Cast<Engine::ACameraActor>(World.SpawnActor(Engine::ACameraActor::StaticClass()))};
+            if (Camera == nullptr) {
+                return false;
+            }
+
+            FTransform View{};
+            View.mLocation = Focus + FVector{-8.0f, 0.0f, 5.0f};
+            View.mRotation = FRotator{-28.0f, 0.0f, 0.0f}.Quaternion();
+            Camera->SetActorTransform(View);
+            auto* Component{Camera->GetCameraComponent()};
+            return Component != nullptr && World.SetActiveCamera(Component);
+        }
+    }
 
     /**
      * @brief Game 모듈의 리플렉션 타입을 등록합니다.
@@ -44,13 +101,13 @@ namespace Game {
     /**
      * @brief 프로젝트를 초기화하고 창이 닫히거나 월드가 정지할 때까지 프레임 루프를 실행합니다.
      */
-    int Game::FGameApplication::Run(const std::filesystem::path& ProjectFile) {
+    int Game::FGameApplication::Run(const Game::FLaunchOptions& Options) {
         Core::FString Error{};
 
-        MACAW_LOG(LogGame, Log, "Opening game project '{}'.", Core::FilePath::ToGenericUtf8(ProjectFile));
+        MACAW_LOG(LogGame, Log, "Opening game project '{}'.", Core::FilePath::ToGenericUtf8(Options.mProjectFile));
 
-        if (!Initialize(ProjectFile, Error)) {
-            MACAW_LOG(LogGame, Error, "Cannot initialize game project '{}'. {}", Core::FilePath::ToGenericUtf8(ProjectFile), Error);
+        if (!Initialize(Options, Error)) {
+            MACAW_LOG(LogGame, Error, "Cannot initialize game project '{}'. {}", Core::FilePath::ToGenericUtf8(Options.mProjectFile), Error);
 
             return ReportFailure(Error);
         }
@@ -58,6 +115,10 @@ namespace Game {
         mTimer.Tick();
 
         while (mPlatform.PumpMessages()) {
+            if (mServerConnection != nullptr && !mServerConnection->Poll()) {
+                MACAW_LOG(LogGame, Warning, "Disconnected from the server.");
+                break;
+            }
             if (mPlatform.IsMinimized()) {
                 mPlatform.GetInput().SetGameInputEnabled(false);
                 mTimer.Tick();
@@ -111,7 +172,7 @@ namespace Game {
 					return ReportFailure("The game world has no active camera");
 				}
 
-				if (World->GetPlayState() == Engine::EWorldPlayState::Stopped) {
+				if (mServerConnection == nullptr && World->GetPlayState() == Engine::EWorldPlayState::Stopped) {
 					break;
 				}
 			}
@@ -185,8 +246,8 @@ namespace Game {
     /**
      * @brief 프로젝트를 열고 창, 렌더러, 엔진을 초기화한 뒤 시작 장면으로 게임 월드를 시작합니다.
      */
-    bool Game::FGameApplication::Initialize(const std::filesystem::path& ProjectFile, Core::FString& Error) {
-        if (!mProject.Open(ProjectFile, Error)) {
+    bool Game::FGameApplication::Initialize(const Game::FLaunchOptions& Options, Core::FString& Error) {
+        if (!mProject.Open(Options.mProjectFile, Error)) {
             return false;
         }
 
@@ -211,11 +272,14 @@ namespace Game {
             return false;
         }
 
-        if (!Game::LoadStartupWorld(mEngine, mProject, Engine::ENetMode::Standalone, Error)) {
+        Core::FString Scene{mProject.GetStartupScene()};
+        const bool Standalone{Options.mHost.empty()};
+        const bool Loaded{Standalone ? Game::LoadRuntimeWorld(mEngine, mProject, Scene, Engine::ENetMode::Standalone, Error) : LoadNetworkWorld(Options, Scene, Error)};
+        if (!Loaded) {
             return false;
         }
 
-        if (!mGameClient.SetWorld(mEngine.GetWorldHandle()) || !mEngine.GetWorld()->BeginPlay()) {
+        if (!mGameClient.SetWorld(mEngine.GetWorldHandle()) || (Standalone && !mEngine.GetWorld()->BeginPlay())) {
             Error = "Cannot start the game world";
 
             return false;
@@ -223,7 +287,7 @@ namespace Game {
 
         mViewport = std::make_unique<Engine::FSceneViewport>(&mRenderer, &mGameClient);
 
-        MACAW_LOG(LogGame, Log, "Game world started from '{}'.", mProject.GetStartupScene());
+        MACAW_LOG(LogGame, Log, "Game world started from '{}'.", Scene);
 
         return true;
     }
@@ -337,6 +401,56 @@ namespace Game {
         return Index + 1 >= mCaptureViews.size() && Step % Frames == Frames - 1;
     }
 
+    bool Game::FGameApplication::LoadNetworkWorld(const Game::FLaunchOptions& Options, Core::FString& Scene, Core::FString& Error) {
+        mServerConnection = mNetDriver.Connect(Options.mHost, Options.mPort, Error);
+        if (mServerConnection == nullptr) {
+            return false;
+        }
+
+        Game::FNetMessage Offer{};
+        mServerConnection->Queue(Game::ENetMessage::Hello, Game::NetProtocolVersion);
+        if (!WaitForServerMessage(*mServerConnection, Game::ENetMessage::Welcome, Offer, Error)) {
+            return false;
+        }
+
+        const auto Separator{Offer.mPayload.find('\n')};
+        Scene = Offer.mPayload.substr(0, Separator);
+        const auto LocalMap{Game::DescribeNetMap(mProject, Scene, Error)};
+        if (LocalMap.empty()) {
+            return false;
+        }
+        if (LocalMap != Offer.mPayload) {
+            Error = "Client map does not match the server map.";
+            return false;
+        }
+        if (!Game::LoadRuntimeWorld(mEngine, mProject, Scene, Engine::ENetMode::Client, Error)) {
+            return false;
+        }
+        if (!PrepareNetworkView(*mEngine.GetWorld())) {
+            Error = "Cannot create a view for the server map.";
+            return false;
+        }
+
+        Game::FNetMessage Joined{};
+        mServerConnection->Queue(Game::ENetMessage::Ready, LocalMap);
+        if (!WaitForServerMessage(*mServerConnection, Game::ENetMessage::Joined, Joined, Error)) {
+            return false;
+        }
+
+        const auto PlayerSeparator{Joined.mPayload.find('\n')};
+        const char* End{Joined.mPayload.data() + std::min(PlayerSeparator, Joined.mPayload.size())};
+        Uint64 PlayerId{};
+        const auto Parsed{std::from_chars(Joined.mPayload.data(), End, PlayerId)};
+        Core::FGuid PawnId{};
+        if (PlayerSeparator == Core::FString::npos || Parsed.ec != std::errc{} || Parsed.ptr != End || PlayerId == 0 || !Core::FGuid::Parse(Joined.mPayload.substr(PlayerSeparator + 1), PawnId) || !PawnId.IsValid()) {
+            Error = "Server returned an invalid player assignment.";
+            return false;
+        }
+
+        MACAW_LOG(LogGame, Log, "Joined server as player {} with pawn {}.", PlayerId, PawnId.ToString());
+        return true;
+    }
+
     /**
      * @brief 오류를 기록하고 오류 대화상자를 표시합니다.
      */
@@ -357,6 +471,7 @@ namespace Game {
      * @brief 메시지 처리기, 뷰포트, 엔진, 렌더러와 창을 역순으로 정리합니다.
      */
     void Game::FGameApplication::Shutdown() {
+        mServerConnection.reset();
         mPlatform.GetInput().SetGameInputEnabled(false);
         mViewport.reset();
         mGameClient.SetWorld({});

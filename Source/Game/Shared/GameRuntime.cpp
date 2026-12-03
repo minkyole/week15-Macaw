@@ -12,33 +12,61 @@
 #include "Engine/WorldPartition/FCellSerializer.h"
 
 #include <Windows.h>
+#include <charconv>
 #include <string_view>
 
 namespace Game {
 
     DEFINE_LOG_CATEGORY_STATIC(LogGameRuntime, Log, All);
 
-    std::filesystem::path ResolveProjectFile(int ArgumentCount, wchar_t* const* Arguments) {
-        if (ArgumentCount > 1) {
-            std::filesystem::path ProjectFile{};
-            for (int Index{1}; Index < ArgumentCount; ++Index) {
-                if (std::wstring_view{Arguments[Index]} != L"--project" || Index + 1 >= ArgumentCount) {
-                    return {};
-                }
-
-                ProjectFile = Arguments[++Index];
+    namespace {
+        bool ParseEndpoint(const Core::FString& Text, Game::FLaunchOptions& Options) {
+            const std::size_t Separator{Text.find(':')};
+            if (Text.empty() || Separator == 0 || Text.find_first_of(" \t\r\n") != Core::FString::npos) {
+                return false;
             }
 
-            return ProjectFile;
+            Options.mHost = Text.substr(0, Separator);
+            Options.mPort = Game::DefaultNetPort;
+            if (Separator != Core::FString::npos) {
+                const char* End{Text.data() + Text.size()};
+                const auto Parsed{std::from_chars(Text.data() + Separator + 1, End, Options.mPort)};
+                if (Parsed.ec != std::errc{} || Parsed.ptr != End || Options.mPort == 0) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    bool ParseLaunchOptions(int ArgumentCount, wchar_t* const* Arguments, bool DedicatedServer, Game::FLaunchOptions& Options) {
+        Options = {};
+        if (DedicatedServer) {
+            Options.mHost = "127.0.0.1";
+        }
+        const std::wstring_view EndpointFlag{DedicatedServer ? L"--listen" : L"--connect"};
+        for (int Index{1}; Index < ArgumentCount; ++Index) {
+            const std::wstring_view Flag{Arguments[Index]};
+            if (Index + 1 >= ArgumentCount || Arguments[Index + 1][0] == L'\0') {
+                return false;
+            }
+            const std::filesystem::path Value{Arguments[++Index]};
+            if (Flag == L"--project") {
+                Options.mProjectFile = Value;
+            } else if (Flag != EndpointFlag || !ParseEndpoint(Core::FilePath::ToUtf8(Value), Options)) {
+                return false;
+            }
         }
 
-        Core::TStaticArray<wchar_t, 32768> Executable{};
-        const DWORD Length{GetModuleFileNameW(nullptr, Executable.data(), static_cast<DWORD>(Executable.size()))};
-        if (Length == 0 || Length >= Executable.size()) {
-            return {};
+        if (Options.mProjectFile.empty()) {
+            Core::TStaticArray<wchar_t, 32768> Executable{};
+            const DWORD Length{GetModuleFileNameW(nullptr, Executable.data(), static_cast<DWORD>(Executable.size()))};
+            if (Length == 0 || Length >= Executable.size()) {
+                return false;
+            }
+            Options.mProjectFile = std::filesystem::path{Executable.data()}.parent_path() / "Game.mproject";
         }
-
-        return std::filesystem::path{Executable.data()}.parent_path() / "Game.mproject";
+        return true;
     }
 
     void RegisterRuntimeTypes() {
@@ -46,12 +74,11 @@ namespace Game {
         Game::ReflectionModules::RegisterGameTypes();
     }
 
-    bool LoadStartupWorld(Engine::UEngine& Engine, const Engine::FProject& Project, Engine::ENetMode NetMode, Core::FString& Error) {
-        const Core::FString& Startup{Project.GetStartupScene()};
-        MACAW_LOG(LogGameRuntime, Log, "Loading game startup scene '{}'.", Startup);
+    bool LoadRuntimeWorld(Engine::UEngine& Engine, const Engine::FProject& Project, const Core::FString& Scene, Engine::ENetMode NetMode, Core::FString& Error) {
+        MACAW_LOG(LogGameRuntime, Log, "Loading game scene '{}'.", Scene);
 
         Asset::FAssetManager* Assets{Project.GetAssets()};
-        const std::filesystem::path ScenePath{Assets->ResolvePath(Core::FilePath::FromUtf8(Startup), Error)};
+        const std::filesystem::path ScenePath{Assets->ResolvePath(Core::FilePath::FromUtf8(Scene), Error)};
         if (ScenePath.empty()) {
             return false;
         }
@@ -70,7 +97,7 @@ namespace Game {
             return false;
         }
 
-        Context->GetTransitionState().mCurrentScenePath = Startup;
+        Context->GetTransitionState().mCurrentScenePath = Scene;
         if (!Context->SetNetMode(NetMode) || !Engine.ReplaceWorld(std::move(Context))) {
             Error = "Cannot load the startup world";
             return false;

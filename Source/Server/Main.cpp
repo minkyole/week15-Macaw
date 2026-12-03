@@ -1,4 +1,5 @@
 #include "GameRuntime.h"
+#include "FServerSession.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Core/FilePath.h"
 #include "Core/Log/Log.h"
@@ -46,7 +47,7 @@ namespace {
         return 1;
     }
 
-    int TickServer(Engine::UEngine& Engine) {
+    int TickServer(Engine::UEngine& Engine, Game::FServerSession& Session) {
         using FClock = std::chrono::steady_clock;
         constexpr int TickRate{30};
         constexpr Core::FTime DeltaTime{Core::FTime::FromBase(1.0f / TickRate)};
@@ -61,6 +62,10 @@ namespace {
             }
 
             const Core::FScopedStatFrame StatFrame{};
+            Core::FString NetworkError{};
+            if (!Session.Tick(NetworkError)) {
+                return ReportFailure(NetworkError);
+            }
             Engine.Tick(DeltaTime, false);
 
             Engine::FWorldHandle Replacement{};
@@ -86,13 +91,13 @@ namespace {
         return 0;
     }
 
-    int RunServer(const std::filesystem::path& ProjectFile) {
+    int RunServer(const Game::FLaunchOptions& Options) {
         Game::RegisterRuntimeTypes();
 
         Engine::FProject Project{};
         Core::FString Error{};
-        MACAW_LOG(LogServer, Log, "Opening game project '{}'.", Core::FilePath::ToGenericUtf8(ProjectFile));
-        if (!Project.Open(ProjectFile, Error)) {
+        MACAW_LOG(LogServer, Log, "Opening game project '{}'.", Core::FilePath::ToGenericUtf8(Options.mProjectFile));
+        if (!Project.Open(Options.mProjectFile, Error)) {
             return ReportFailure(Error);
         }
 
@@ -101,15 +106,20 @@ namespace {
         if (!Engine.Initialize()) {
             return ReportFailure("Cannot initialize the dedicated server engine");
         }
-        if (!Game::LoadStartupWorld(Engine, Project, Engine::ENetMode::DedicatedServer, Error)) {
+        if (!Game::LoadRuntimeWorld(Engine, Project, Project.GetStartupScene(), Engine::ENetMode::DedicatedServer, Error)) {
             return ReportFailure(Error);
         }
         if (!Engine.GetWorld()->BeginPlay()) {
             return ReportFailure("Cannot start the dedicated server world");
         }
 
+        Game::FServerSession Session{Engine, Project};
+        if (!Session.Listen(Options, Error)) {
+            return ReportFailure(Error);
+        }
+
         MACAW_LOG(LogServer, Log, "Game world started from '{}'.", Project.GetStartupScene());
-        return TickServer(Engine);
+        return TickServer(Engine, Session);
     }
 
 }
@@ -118,9 +128,9 @@ int wmain(int ArgumentCount, wchar_t** Arguments) {
     Core::ErrorHandler::Initialize();
     Core::FOutputDeviceRedirector::Get()->AddOutputDevice(std::make_shared<FConsoleOutputDevice>());
 
-    const std::filesystem::path ProjectFile{Game::ResolveProjectFile(ArgumentCount, Arguments)};
-    if (ProjectFile.empty()) {
-        return ReportFailure("Usage: MacawServer.exe [--project Project.mproject]");
+    Game::FLaunchOptions Options{};
+    if (!Game::ParseLaunchOptions(ArgumentCount, Arguments, true, Options)) {
+        return ReportFailure("Usage: MacawServer.exe [--project Project.mproject] [--listen IPv4[:port]]");
     }
 
     const HRESULT ComResult{CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)};
@@ -129,7 +139,7 @@ int wmain(int ArgumentCount, wchar_t** Arguments) {
     }
 
     SetConsoleCtrlHandler(HandleConsoleControl, TRUE);
-    const int Result{RunServer(ProjectFile)};
+    const int Result{RunServer(Options)};
     SetConsoleCtrlHandler(HandleConsoleControl, FALSE);
     CoUninitialize();
     return Result;

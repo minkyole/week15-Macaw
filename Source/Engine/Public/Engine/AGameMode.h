@@ -26,6 +26,9 @@ namespace Engine {
 		// 월드 BeginPlay 시점에 컨트롤러, HUD, 플레이어 폰을 구성
 		virtual void InitGame(const Core::FString& IncomingPlayerStartTag);
 
+		virtual Engine::APlayerController* Login();
+		virtual void Logout(Engine::APlayerController* Controller);
+
 		// 태그에 맞는 PlayerStart를 선택
 		virtual Engine::APlayerStart* ChoosePlayerStart(const Core::FString& IncomingPlayerStartTag) const;
 
@@ -51,6 +54,9 @@ namespace Engine {
 		Core::FString ResolvePawnClassName() const;
 		Engine::APlayerController* EnsurePlayerController();
 		Engine::AHUD* EnsureHUD(Engine::APlayerController* Controller);
+
+	private:
+		Engine::APlayerController* SpawnPlayerController();
 
 	private:
 		UPROPERTY(Edit, Serialize, Category = "Classes", Getter = GetDefaultPawnClassName, Setter = SetDefaultPawnClassName)

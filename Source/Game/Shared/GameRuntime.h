@@ -10,7 +10,17 @@ namespace Engine {
 }
 
 namespace Game {
-    std::filesystem::path ResolveProjectFile(int ArgumentCount, wchar_t* const* Arguments);
+
+    inline constexpr std::uint16_t DefaultNetPort{7777};
+
+    struct FLaunchOptions {
+        std::filesystem::path mProjectFile{};
+        Core::FString mHost{};
+        std::uint16_t mPort{Game::DefaultNetPort};
+    };
+
+    bool ParseLaunchOptions(int ArgumentCount, wchar_t* const* Arguments, bool DedicatedServer, Game::FLaunchOptions& Options);
     void RegisterRuntimeTypes();
-    bool LoadStartupWorld(Engine::UEngine& Engine, const Engine::FProject& Project, Engine::ENetMode NetMode, Core::FString& Error);
+    bool LoadRuntimeWorld(Engine::UEngine& Engine, const Engine::FProject& Project, const Core::FString& Scene, Engine::ENetMode NetMode, Core::FString& Error);
+
 }

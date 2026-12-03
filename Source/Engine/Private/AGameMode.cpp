@@ -11,6 +11,8 @@
 #include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
 
+#include <optional>
+
 namespace Engine {
 
 	namespace {
@@ -30,6 +32,44 @@ namespace Engine {
 			}
 
 			return Class;
+		}
+
+		bool IsPlayerStartOccupied(const Engine::ULevel& Level, const FVector& Location) {
+			for (const auto& Actor : Level.GetActors()) {
+				const Engine::APlayerController* Controller{CoreUObject::Cast<Engine::APlayerController>(Actor.get())};
+				const Engine::APawn* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+				if (Pawn != nullptr && (Pawn->GetActorLocation() - Location).LengthSquared() < 4.0f) {
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		std::optional<FTransform> FindServerSpawn(const Engine::ULevel& Level, const Engine::APlayerStart* PreferredStart) {
+			FTransform Transform{};
+			Transform.mLocation.z = 2.0f;
+			if (PreferredStart != nullptr) {
+				Transform = PreferredStart->GetActorTransform();
+			}
+			if (!IsPlayerStartOccupied(Level, Transform.mLocation)) {
+				return Transform;
+			}
+
+			for (const auto& Actor : Level.GetActors()) {
+				const Engine::APlayerStart* Start{CoreUObject::Cast<Engine::APlayerStart>(Actor.get())};
+				if (Start != nullptr && !Start->IsPendingDestroy() && !IsPlayerStartOccupied(Level, Start->GetActorLocation())) {
+					return Start->GetActorTransform();
+				}
+			}
+
+			for (int Attempt{}; Attempt < 32; ++Attempt) {
+				Transform.mLocation.x += 2.0f;
+				if (!IsPlayerStartOccupied(Level, Transform.mLocation)) {
+					return Transform;
+				}
+			}
+			return std::nullopt;
 		}
 	}
 
@@ -59,6 +99,35 @@ namespace Engine {
 		}
 
 		RestartPlayer(Controller, IncomingPlayerStartTag);
+	}
+
+	Engine::APlayerController* AGameMode::Login() {
+		Engine::UWorld* World{GetWorld()};
+		if (World == nullptr || World->GetNetMode() != Engine::ENetMode::DedicatedServer || World->GetPlayState() != Engine::EWorldPlayState::Playing) {
+			return nullptr;
+		}
+
+		Engine::APlayerController* Controller{SpawnPlayerController()};
+		if (Controller != nullptr && !RestartPlayer(Controller, {})) {
+			Logout(Controller);
+			return nullptr;
+		}
+
+		return Controller;
+	}
+
+	void AGameMode::Logout(Engine::APlayerController* Controller) {
+		Engine::UWorld* World{GetWorld()};
+		if (World == nullptr || Controller == nullptr || Controller->GetWorld() != World || Controller->IsPendingDestroy()) {
+			return;
+		}
+
+		Engine::APawn* Pawn{Controller->GetPawn()};
+		Controller->UnPossess();
+		if (Pawn != nullptr) {
+			World->DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Pawn));
+		}
+		World->DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Controller));
 	}
 
 	Engine::APlayerStart* AGameMode::ChoosePlayerStart(const Core::FString& IncomingPlayerStartTag) const {
@@ -146,6 +215,27 @@ namespace Engine {
 		}
 
 		Engine::APlayerStart* StartSpot{ChoosePlayerStart(IncomingPlayerStartTag)};
+		if (World->GetNetMode() == Engine::ENetMode::DedicatedServer) {
+			const auto ServerSpawn{FindServerSpawn(*World->GetPersistentLevel(), StartSpot)};
+			if (!ServerSpawn.has_value()) {
+				return false;
+			}
+
+			const auto PreviousPawn{CoreUObject::MakeObjectRef<Engine::AActor>(Controller->GetPawn())};
+			Engine::APawn* Pawn{SpawnDefaultPawnAtTransform(*ServerSpawn)};
+			if (Pawn == nullptr) {
+				return false;
+			}
+			if (!Controller->Possess(Pawn)) {
+				World->DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Pawn));
+				return false;
+			}
+			if (PreviousPawn.Get() != nullptr && PreviousPawn.Get() != Pawn) {
+				World->DestroyActor(PreviousPawn);
+			}
+			return true;
+		}
+
 		const FTransform SpawnTransform{StartSpot != nullptr ? StartSpot->GetActorTransform() : FTransform{}};
 
 		// 레벨에 이미 배치된 폰이 있으면 재사용하고 없으면 기본 폰 스폰
@@ -261,6 +351,15 @@ namespace Engine {
 			if (Existing != nullptr && !Existing->IsPendingDestroy()) {
 				return Existing;
 			}
+		}
+
+		return SpawnPlayerController();
+	}
+
+	Engine::APlayerController* AGameMode::SpawnPlayerController() {
+		Engine::UWorld* World{GetWorld()};
+		if (World == nullptr || World->GetPersistentLevel() == nullptr) {
+			return nullptr;
 		}
 
 		const CoreUObject::UClass* ControllerClass{FindActorClassByName(mPlayerControllerClassName, Engine::APlayerController::StaticClass())};

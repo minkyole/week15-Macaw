@@ -1084,7 +1084,7 @@ namespace Engine {
      * @brief 정지 상태의 Game 또는 PIE 월드에서 게임 생명주기를 시작합니다.
      */
     bool Engine::UWorld::BeginPlay() {
-        if (mPlayState != Engine::EWorldPlayState::Stopped || IsDispatching() || mShuttingDown || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE)) {
+        if (mNetMode == Engine::ENetMode::Client || mPlayState != Engine::EWorldPlayState::Stopped || IsDispatching() || mShuttingDown || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE)) {
             return false;
         }
 
@@ -1141,6 +1141,8 @@ namespace Engine {
 					ModeClassName = mWorldSettings->GetGameModeOverride();
 				} else if (mProject != nullptr && !mProject->GetDefaultGameMode().empty()) {
 					ModeClassName = mProject->GetDefaultGameMode();
+				} else if (mNetMode == Engine::ENetMode::DedicatedServer) {
+					ModeClassName = "AGameMode";
 				}
 
 				if (!ModeClassName.empty()) {
@@ -1454,7 +1456,7 @@ namespace Engine {
      * @brief 뷰포트 입력을 받아 프레임 시간에 따라 액터의 동작을 갱신합니다.
      */
     bool Engine::UWorld::Input(const Core::FInput& Input, float DeltaTime) {
-        if (mNetMode == Engine::ENetMode::DedicatedServer || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE) || mPlayState != Engine::EWorldPlayState::Playing || IsDispatching() || !CanBeginActor() || !std::isfinite(DeltaTime) || DeltaTime < 0.0f) {
+        if (mNetMode != Engine::ENetMode::Standalone || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE) || mPlayState != Engine::EWorldPlayState::Playing || IsDispatching() || !CanBeginActor() || !std::isfinite(DeltaTime) || DeltaTime < 0.0f) {
             return false;
         }
 

@@ -6,13 +6,15 @@
 
 #include "Core/Types.h"
 #include "FGameApplication.h"
+#include "GameRuntime.h"
 #include "Core/Base/ErrorHandler.h"
-
-#include <shellapi.h>
-#include <string_view>
-#include <string>
-#include <vector>
 #include "Core/FilePath.h"
+
+#include <cwchar>
+#include <shellapi.h>
+#include <string>
+#include <string_view>
+#include <vector>
 
 /**
  * @brief 명령행을 해석하고 게임 애플리케이션을 실행합니다.
@@ -28,19 +30,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         return 1;
     }
 
-    Core::TStaticArray<wchar_t, 32768> Executable{};
-    const DWORD Length{GetModuleFileNameW(nullptr, Executable.data(), static_cast<DWORD>(Executable.size()))};
-
-    if (Length == 0 || Length >= Executable.size()) {
-        CoUninitialize();
-
-        return 1;
-    }
-
-    std::filesystem::path ProjectFile{std::filesystem::path{Executable.data()}.parent_path() / "Game.mproject"};
-    bool ValidArguments{true};
-    Game::FCaptureOptions Capture{};
-    std::vector<std::wstring> Bake{};
     int ArgumentCount{};
     wchar_t** Arguments{CommandLineToArgvW(GetCommandLineW(), &ArgumentCount)};
 
@@ -50,11 +39,17 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         return 1;
     }
 
-    for (Index_t Index{1}; Index < ArgumentCount; ++Index) {
+    Game::FCaptureOptions Capture{};
+    std::vector<std::wstring> Bake{};
+    std::vector<wchar_t*> LaunchArguments{Arguments[0]};
+    bool ValidArguments{true};
+
+    for (int Index{1}; Index < ArgumentCount; ++Index) {
         const std::wstring_view Argument{Arguments[Index]};
 
-        if (Argument == L"--project" && Index + 1 < ArgumentCount) {
-            ProjectFile = Arguments[++Index];
+        if ((Argument == L"--project" || Argument == L"--connect") && Index + 1 < ArgumentCount) {
+            LaunchArguments.push_back(Arguments[Index]);
+            LaunchArguments.push_back(Arguments[++Index]);
         } else if (Argument == L"--capture" && Index + 1 < ArgumentCount) {
             Capture.mDirectory = Arguments[++Index];
         } else if (Argument == L"--views" && Index + 1 < ArgumentCount) {
@@ -66,26 +61,27 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             Capture.mWarmupFrames = static_cast<Uint32>(std::wcstoul(Arguments[++Index], nullptr, 10));
         } else {
             ValidArguments = false;
+            break;
         }
     }
 
+    Game::FLaunchOptions Options{};
+    const bool ValidOptions{ValidArguments && Game::ParseLaunchOptions(static_cast<int>(LaunchArguments.size()), LaunchArguments.data(), false, Options)};
     LocalFree(Arguments);
 
     int Result{1};
 
-    if (ValidArguments) {
+    if (ValidOptions) {
         Game::FGameApplication Application{};
 
         if (!Bake.empty()) {
-            Result = Application.BakeLandscape(ProjectFile, Bake[0], Bake[1], Core::FilePath::ToGenericUtf8(std::filesystem::path{Bake[2]}), std::stoi(Bake[3]), std::stoi(Bake[4]), std::stof(Bake[5]), std::stof(Bake[6]));
-            CoUninitialize();
-            return Result;
+            Result = Application.BakeLandscape(Options.mProjectFile, Bake[0], Bake[1], Core::FilePath::ToGenericUtf8(std::filesystem::path{Bake[2]}), std::stoi(Bake[3]), std::stoi(Bake[4]), std::stof(Bake[5]), std::stof(Bake[6]));
+        } else {
+            Application.SetCaptureOptions(std::move(Capture));
+            Result = Application.Run(Options);
         }
-
-        Application.SetCaptureOptions(std::move(Capture));
-        Result = Application.Run(ProjectFile);
     } else {
-        Core::ErrorHandler::Report("Game", "Usage: MacawGame.exe [--project Project.mproject] [--capture OutDir [--views Views.txt] [--warmup Frames]]", Core::ErrorHandler::EErrorLevel::Error);
+        Core::ErrorHandler::Report("Game", "Usage: MacawGame.exe [--project Project.mproject] [--connect host[:port]] [--capture OutDir [--views Views.txt] [--warmup Frames]] [--bake-landscape SceneIn SceneOut Heightmap ComponentsX ComponentsY X Y]", Core::ErrorHandler::EErrorLevel::Error);
     }
 
     CoUninitialize();
