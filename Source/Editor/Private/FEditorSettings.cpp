@@ -812,6 +812,12 @@ void FEditorSettings::SerializeSettings(Serialization::FJsonArchive& Archive) {
         Archive.Serialize("WindowHeight", Options.mWindowHeight);
         Archive.Serialize("CaptureInput", Options.mCaptureInput);
         Archive.Serialize("StartPaused", Options.mStartPaused);
+        if (!Archive.IsLoading() || Archive.HasField("Multiplayer")) {
+            Archive.Serialize("Multiplayer", Options.mMultiplayer);
+        }
+        if (!Archive.IsLoading() || Archive.HasField("ClientCount")) {
+            Archive.Serialize("ClientCount", Options.mClientCount);
+        }
         Archive.EndObject();
 
         if (Archive.IsLoading() && !Archive.HasError()) {

@@ -1,0 +1,217 @@
+#include "FMultiplayerPlaySession.h"
+#include "Core/FilePath.h"
+#include "Editor/FEditorContext.h"
+
+#include <Windows.h>
+#include <format>
+
+namespace Editor {
+
+    namespace {
+        constexpr std::chrono::seconds StartupTimeout{60};
+        constexpr std::chrono::seconds ShutdownTimeout{3};
+
+        bool IsRunning(HANDLE Process) {
+            return WaitForSingleObject(Process, 0) == WAIT_TIMEOUT;
+        }
+
+        Core::FString GetProcessExitMessage(std::string_view ProcessName, HANDLE Process) {
+            DWORD ExitCode{};
+            GetExitCodeProcess(Process, &ExitCode);
+            return std::format("{} exited with code {}. See the project Log directory.", ProcessName, ExitCode);
+        }
+    }
+
+    FMultiplayerPlaySession::FMultiplayerPlaySession() = default;
+
+    FMultiplayerPlaySession::~FMultiplayerPlaySession() {
+        Stop(true);
+    }
+
+    bool FMultiplayerPlaySession::Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, Core::FString& Error) {
+        if (IsActive() || ClientCount == 0) {
+            return false;
+        }
+
+        Core::TStaticArray<wchar_t, 32768> Executable{};
+        const DWORD Length{GetModuleFileNameW(nullptr, Executable.data(), static_cast<DWORD>(Executable.size()))};
+        if (Length == 0 || Length >= Executable.size()) {
+            Error = "Cannot locate the editor runtime directory.";
+            return false;
+        }
+
+        const auto Runtime{std::filesystem::path{Executable.data()}.parent_path()};
+        const auto Server{Runtime / "ServerRuntime" / "MacawServer.exe"};
+        const auto Game{Runtime / "GameRuntime" / "MacawGame.exe"};
+        std::error_code Code{};
+        if (!std::filesystem::is_regular_file(Server, Code) || !std::filesystem::is_regular_file(Game, Code)) {
+            Error = "Both MacawServer and MacawGame must be built in the editor's configuration.";
+            return false;
+        }
+
+        const Core::FGuid SessionId{};
+        mJob = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
+        Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (mJob == nullptr || !SetInformationJobObject(mJob, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)) || !mChannel.Create(SessionId)) {
+            Error = "Cannot create an isolated multiplayer test session.";
+            Reset();
+            return false;
+        }
+
+        mProject = Project;
+        mGameExecutable = Game;
+        mClientCount = ClientCount;
+        const auto Arguments{L" --map \"" + Core::FilePath::FromUtf8(Scene).wstring() + L"\" --editor-session " + Core::FilePath::FromUtf8(SessionId.ToString()).wstring()};
+        mServer = Launch(Server, Arguments, true, Error);
+        if (mServer == nullptr) {
+            Reset();
+            return false;
+        }
+
+        mPhase = EPhase::Starting;
+        mDeadline = std::chrono::steady_clock::now() + StartupTimeout;
+        return true;
+    }
+
+    void FMultiplayerPlaySession::Stop(bool Wait) {
+        if (mPhase == EPhase::Idle) {
+            return;
+        }
+
+        if (mPhase != EPhase::Stopping) {
+            mChannel.RequestStop();
+            mPhase = EPhase::Stopping;
+            mDeadline = std::chrono::steady_clock::now() + ShutdownTimeout;
+        }
+        if (Wait) {
+            WaitForSingleObject(mServer, 1000);
+            Reset();
+        }
+    }
+
+    void FMultiplayerPlaySession::Update(Editor::FEditorContext& Context) {
+        if (!IsActive()) {
+            return;
+        }
+
+        const bool ServerRunning{IsRunning(mServer)};
+        const auto Now{std::chrono::steady_clock::now()};
+        for (auto Position{mClients.begin()}; Position != mClients.end();) {
+            const HANDLE Client{*Position};
+            if (IsRunning(Client)) {
+                ++Position;
+            } else {
+                DWORD ExitCode{};
+                if (mPhase != EPhase::Stopping && GetExitCodeProcess(Client, &ExitCode) && ExitCode != 0) {
+                    Context.AddLog(GetProcessExitMessage("Multiplayer client", Client));
+                }
+                CloseHandle(Client);
+                Position = mClients.erase(Position);
+            }
+        }
+
+        if (mPhase == EPhase::Stopping) {
+            if ((!ServerRunning && mClients.empty()) || Now >= mDeadline) {
+                Reset();
+                Context.AddLog("Multiplayer play stopped");
+            }
+            return;
+        }
+        if (!ServerRunning) {
+            Context.AddLog(GetProcessExitMessage("Multiplayer server", mServer));
+            Reset();
+            return;
+        }
+        if (mPhase == EPhase::Running) {
+            if (mClients.empty()) {
+                Stop();
+            }
+            return;
+        }
+
+        const auto Port{mChannel.GetPort()};
+        if (Port == 0) {
+            if (Now >= mDeadline) {
+                Context.AddLog("Multiplayer server did not become ready. See the project Log directory.");
+                Stop();
+            }
+            return;
+        }
+
+        const std::wstring Arguments{std::format(L" --connect 127.0.0.1:{}", Port)};
+        for (Uint32 Index{}; Index < mClientCount; ++Index) {
+            Core::FString Error{};
+            const HANDLE Client{Launch(mGameExecutable, Arguments, false, Error)};
+            if (Client == nullptr) {
+                Context.AddLog(Error);
+                Stop();
+                return;
+            }
+            mClients.push_back(Client);
+        }
+
+        mPhase = EPhase::Running;
+        Context.AddLog(std::format("Multiplayer play launched {} client(s) on 127.0.0.1:{}", mClients.size(), Port));
+    }
+
+    bool FMultiplayerPlaySession::IsActive() const {
+        return mPhase != EPhase::Idle;
+    }
+
+    Core::FString FMultiplayerPlaySession::GetStatus() const {
+        switch (mPhase) {
+        case EPhase::Starting:
+            return "Starting multiplayer server";
+        case EPhase::Running:
+            return std::format("Multiplayer ({})", mClients.size());
+        case EPhase::Stopping:
+            return "Stopping multiplayer";
+        case EPhase::Idle:
+            return {};
+        }
+        return {};
+    }
+
+    void* FMultiplayerPlaySession::Launch(const std::filesystem::path& Executable, const std::wstring& Arguments, bool Server, Core::FString& Error) {
+        const auto Directory{mProject.parent_path()};
+        std::wstring CommandLine{L"\"" + Executable.wstring() + L"\" --project \"" + mProject.wstring() + L"\"" + Arguments};
+        STARTUPINFOW Startup{};
+        Startup.cb = sizeof(Startup);
+        PROCESS_INFORMATION Process{};
+        const DWORD Flags{CREATE_SUSPENDED | (Server ? CREATE_NO_WINDOW : 0u)};
+        if (!CreateProcessW(Executable.c_str(), CommandLine.data(), nullptr, nullptr, FALSE, Flags, nullptr, Directory.c_str(), &Startup, &Process)) {
+            Error = std::format("Cannot launch {} (Win32 error {}).", Core::FilePath::ToUtf8(Executable.filename()), GetLastError());
+            return nullptr;
+        }
+
+        if (!AssignProcessToJobObject(mJob, Process.hProcess) || ResumeThread(Process.hThread) == static_cast<DWORD>(-1)) {
+            Error = std::format("Cannot start the managed {} process (Win32 error {}).", Core::FilePath::ToUtf8(Executable.filename()), GetLastError());
+            TerminateProcess(Process.hProcess, 1);
+            CloseHandle(Process.hThread);
+            CloseHandle(Process.hProcess);
+            return nullptr;
+        }
+
+        CloseHandle(Process.hThread);
+        return Process.hProcess;
+    }
+
+    void FMultiplayerPlaySession::Reset() {
+        if (mJob != nullptr) {
+            CloseHandle(mJob);
+            mJob = nullptr;
+        }
+        if (mServer != nullptr) {
+            CloseHandle(mServer);
+            mServer = nullptr;
+        }
+        for (const HANDLE Client : mClients) {
+            CloseHandle(Client);
+        }
+        mClients.clear();
+        mChannel.Close();
+        mPhase = EPhase::Idle;
+    }
+
+}

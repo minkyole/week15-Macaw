@@ -1,0 +1,50 @@
+#pragma once
+
+#include "Core/FEditorPlayChannel.h"
+
+#include <chrono>
+#include <filesystem>
+
+namespace Editor {
+
+    class FEditorContext;
+
+    class FMultiplayerPlaySession {
+    private:
+        enum class EPhase {
+            Idle,
+            Starting,
+            Running,
+            Stopping
+        };
+
+    public:
+        FMultiplayerPlaySession();
+        ~FMultiplayerPlaySession();
+        FMultiplayerPlaySession(const FMultiplayerPlaySession&) = delete;
+        FMultiplayerPlaySession& operator=(const FMultiplayerPlaySession&) = delete;
+
+    public:
+        bool Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, Core::FString& Error);
+        void Stop(bool Wait = false);
+        void Update(Editor::FEditorContext& Context);
+        bool IsActive() const;
+        Core::FString GetStatus() const;
+
+    private:
+        void* Launch(const std::filesystem::path& Executable, const std::wstring& Arguments, bool Server, Core::FString& Error);
+        void Reset();
+
+    private:
+        Core::FEditorPlayChannel mChannel{};
+        void* mJob{};
+        void* mServer{};
+        Core::TArray<void*> mClients{};
+        std::filesystem::path mProject{};
+        std::filesystem::path mGameExecutable{};
+        std::chrono::steady_clock::time_point mDeadline{};
+        Editor::FMultiplayerPlaySession::EPhase mPhase{Editor::FMultiplayerPlaySession::EPhase::Idle};
+        Uint32 mClientCount{};
+    };
+
+}

@@ -53,6 +53,12 @@ namespace Game {
             const std::filesystem::path Value{Arguments[++Index]};
             if (Flag == L"--project") {
                 Options.mProjectFile = Value;
+            } else if (DedicatedServer && Flag == L"--map") {
+                Options.mMap = Core::FilePath::ToGenericUtf8(Value);
+            } else if (DedicatedServer && Flag == L"--editor-session") {
+                if (!Core::FGuid::Parse(Core::FilePath::ToUtf8(Value), Options.mEditorSession) || !Options.mEditorSession.IsValid()) {
+                    return false;
+                }
             } else if (Flag != EndpointFlag || !ParseEndpoint(Core::FilePath::ToUtf8(Value), Options)) {
                 return false;
             }
@@ -65,6 +71,10 @@ namespace Game {
                 return false;
             }
             Options.mProjectFile = std::filesystem::path{Executable.data()}.parent_path() / "Game.mproject";
+        }
+        if (Options.mEditorSession.IsValid()) {
+            Options.mHost = "127.0.0.1";
+            Options.mPort = 0;
         }
         return true;
     }

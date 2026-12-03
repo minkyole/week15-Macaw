@@ -138,7 +138,7 @@ namespace Editor {
             return;
         }
 
-        mPlaySession.Stop();
+        mPlaySession.Stop(true);
 
         if (mPlaySession.IsActive()) {
             return;

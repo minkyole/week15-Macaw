@@ -323,11 +323,11 @@ void FLevelEditorToolkit::FEditorShell::DrawMenu() {
     if (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
         if (Input.IsDown(EKey::Alt) && Input.WasPressed(EKey::P) && mToolkit.mViewportLayout.CanChangeLayout()) {
             mToolkit.mCommands->RequestPlay();
-        } else if (Input.IsDown(EKey::Alt) && Input.WasPressed(EKey::S) && !mToolkit.mPlaySession->IsActive() && mToolkit.mViewportLayout.CanChangeLayout()) {
+        } else if (Input.IsDown(EKey::Alt) && Input.WasPressed(EKey::S) && !mToolkit.mPlaySession->IsActive() && !mToolkit.mPlaySession->IsMultiplayerActive() && mToolkit.mViewportLayout.CanChangeLayout()) {
 			mToolkit.mLevelEditor->RequestSimulate(&mToolkit.mPlatform->GetInput());
 		} else if (mToolkit.mPlaySession->CanToggleEject() && Input.WasPressed(EKey::F8)) {
 			mToolkit.mPlaySession->ToggleEject();
-		} else if (mToolkit.mPlaySession->IsActive() && !mToolkit.mDrawers->HasOpenDrawer() && Input.WasPressed(EKey::Escape)) {
+		} else if ((mToolkit.mPlaySession->IsActive() || mToolkit.mPlaySession->IsMultiplayerActive()) && !mToolkit.mDrawers->HasOpenDrawer() && Input.WasPressed(EKey::Escape)) {
             mToolkit.mLevelEditor->RequestStop();
         }
     }
@@ -490,7 +490,12 @@ void FLevelEditorToolkit::FEditorShell::DrawEditorToolbar() {
         ImGui::SameLine();
         DrawPlayControls();
 
-        if (mToolkit.mPlaySession->IsActive()) {
+        if (mToolkit.mPlaySession->IsMultiplayerActive()) {
+            const Core::FString Status{mToolkit.mPlaySession->GetMultiplayerStatus()};
+            ImGui::SameLine(0.0f, 12.0f * Scale);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("%s", Status.c_str());
+        } else if (mToolkit.mPlaySession->IsActive()) {
             const bool Paused{mToolkit.mPlaySession->IsPaused()};
             const char* Status{mToolkit.mPlaySession->IsSimulating() ? (Paused ? "Simulation Paused" : "Simulating") : (Paused ? "Paused" : "Playing")};
 
@@ -627,8 +632,10 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayControls() {
 
     const float Scale{mToolkit.mUIScale.GetScale()};
     const bool Active{mToolkit.mPlaySession->IsActive()};
+    const bool MultiplayerActive{mToolkit.mPlaySession->IsMultiplayerActive()};
+    const bool MultiplayerSelected{mToolkit.mPlaySession->GetOptions().mMultiplayer};
     const bool Paused{mToolkit.mPlaySession->IsPaused()};
-    const bool CanStartSession{!Active && mToolkit.mViewportLayout.CanChangeLayout()};
+    const bool CanStartSession{!Active && !MultiplayerActive && mToolkit.mViewportLayout.CanChangeLayout()};
     const bool CanStart{CanStartSession && mToolkit.mPlaySession->CanStart()};
     const bool Simulating{mToolkit.mPlaySession->IsSimulating()};
     const float Height{ImGui::GetFrameHeight()};
@@ -649,7 +656,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayControls() {
     if (Active && !Paused) {
         mPauseButton.Draw(0.0f);
     } else {
-        const char* PlayTooltip{Paused ? (Simulating ? "시뮬레이션 재개" : "PIE 재개") : CanStart ? "PIE 실행 (Alt+P)" : "PIE를 실행하려면 활성 월드 카메라가 있고 에디터가 다른 작업 중이 아니어야 합니다"};
+        const char* PlayTooltip{Paused ? (Simulating ? "시뮬레이션 재개" : "PIE 재개") : CanStart ? (MultiplayerSelected ? "저장된 현재 레벨로 멀티플레이 실행 (Alt+P)" : "PIE 실행 (Alt+P)") : "현재 상태에서는 플레이 세션을 시작할 수 없습니다"};
 
         mPlayButton.SetEnabled(Paused || CanStart);
         mPlayButton.SetToolTip(PlayTooltip);
@@ -663,7 +670,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayControls() {
 
     ImGui::SameLine(0.0f, 0.0f);
 
-    mStopButton.SetEnabled(Active);
+    mStopButton.SetEnabled(Active || MultiplayerActive);
     mStopButton.Draw(0.0f);
 
     ImGui::SameLine(0.0f, 0.0f);
@@ -698,19 +705,40 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     FPlayInEditorSession::FOptions Options{mToolkit.mPlaySession->GetOptions()};
     bool Changed{};
 
-    ImGui::BeginDisabled(mToolkit.mPlaySession->IsActive());
+    ImGui::BeginDisabled(mToolkit.mPlaySession->IsActive() || mToolkit.mPlaySession->IsMultiplayerActive());
     ImGui::SeparatorText("Play Mode");
 
-    if (ImGui::MenuItem("Editor Viewport", nullptr, !Options.mNewWindow)) {
+    if (ImGui::MenuItem("Editor Viewport", nullptr, !Options.mMultiplayer && !Options.mNewWindow)) {
+        Options.mMultiplayer = false;
         Options.mNewWindow = false;
         Changed = true;
     }
 
-    if (ImGui::MenuItem("New Editor Window", nullptr, Options.mNewWindow)) {
+    if (ImGui::MenuItem("New Editor Window", nullptr, !Options.mMultiplayer && Options.mNewWindow)) {
+        Options.mMultiplayer = false;
         Options.mNewWindow = true;
         Changed = true;
     }
 
+    if (ImGui::MenuItem("Multiplayer (Dedicated Server)", nullptr, Options.mMultiplayer)) {
+        Options.mMultiplayer = true;
+        Changed = true;
+    }
+
+    if (Options.mMultiplayer) {
+        int ClientCount{static_cast<int>(Options.mClientCount)};
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Clients");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(128.0f * mToolkit.mUIScale.GetScale());
+        if (ImGui::SliderInt("##MultiplayerClients", &ClientCount, 1, static_cast<int>(Editor::MaxMultiplayerPlayClients), "%d", ImGuiSliderFlags_AlwaysClamp)) {
+            Options.mClientCount = static_cast<Uint32>(ClientCount);
+            Changed = true;
+        }
+        ImGui::TextDisabled("Uses the saved version of the current level");
+    }
+
+    ImGui::BeginDisabled(Options.mMultiplayer);
     ImGui::SeparatorText("Start Location");
 
     if (ImGui::MenuItem("Active World Camera", nullptr, !Options.mStartAtEditorCamera)) {
@@ -754,6 +782,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     ImGui::SeparatorText("Input & Playback");
     Changed |= ImGui::Checkbox("Capture Input on Start", &Options.mCaptureInput);
     Changed |= ImGui::Checkbox("Start Paused", &Options.mStartPaused);
+    ImGui::EndDisabled();
     ImGui::EndDisabled();
 
     if (Changed && mToolkit.mPlaySession->SetOptions(Options)) {

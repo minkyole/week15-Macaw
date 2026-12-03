@@ -184,7 +184,7 @@ void FEditorCommands::NewLevel() {
 }
 
 void FEditorCommands::RequestPlay() {
-    if (mPlaySession->IsActive()) {
+    if (mPlaySession->IsActive() || mPlaySession->IsMultiplayerActive()) {
         return;
     }
 
