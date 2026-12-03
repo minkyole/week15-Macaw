@@ -75,9 +75,11 @@ namespace Game {
             }
         }
         Camera->SetActorTransform(FTransform{Focus + FVector{-8.0f, 0.0f, 5.0f}, FQuat{FRotator{-28.0f, 0.0f, 0.0f}}, FVector{1.0f, 1.0f, 1.0f}});
-        mReplicas.clear();
+        mPawnChannels.clear();
         mCamera = Camera;
         mPlayerId = PlayerId;
+        mOwnedPawnChannelId = 0;
+        mLastPawnChannelId = 0;
         mNextMoveTime = {};
         mViewInitialized = false;
         mPendingJump = false;
@@ -91,18 +93,18 @@ namespace Game {
         }
 
         Game::FNetMessage Message{};
-        Core::TArray<Game::FPawnState> Pawns{};
-        bool HasSnapshot{};
+        Core::TArray<Game::FPawnBunch> Bunches{};
         while (Connection.Read(Message)) {
-            if (Message.mType != Game::ENetMessage::PawnSnapshot || !Game::DecodePawnSnapshot(Message.mPayload, Pawns)) {
-                Error = Message.mType == Game::ENetMessage::Rejected ? Message.mPayload : "The server sent an invalid pawn snapshot.";
+            if (Message.mType != Game::ENetMessage::PawnBunches || !Game::DecodePawnBunches(Message.mPayload, Bunches)) {
+                Error = Message.mType == Game::ENetMessage::Rejected ? Message.mPayload : "The server sent invalid pawn channel bunches.";
                 return false;
             }
-            HasSnapshot = true;
-        }
-        if (HasSnapshot && !ApplyPawnSnapshot(World, Pawns)) {
-            Error = "Cannot create a replicated pawn.";
-            return false;
+            for (const auto& Bunch : Bunches) {
+                if (!ApplyPawnBunch(World, Bunch)) {
+                    Error = "Cannot apply a pawn channel bunch.";
+                    return false;
+                }
+            }
         }
 
         UpdateTransforms(DeltaTime);
@@ -113,40 +115,56 @@ namespace Game {
         return true;
     }
 
-    bool FClientSession::ApplyPawnSnapshot(Engine::UWorld& World, std::span<const Game::FPawnState> Pawns) {
-        for (auto Position{mReplicas.begin()}; Position != mReplicas.end();) {
-            const auto State{std::ranges::find(Pawns, Position->first, &Game::FPawnState::mPlayerId)};
-            if (State == Pawns.end() || State->mPawnId != Position->second.mPawnId || Position->second.mPawn.Get() == nullptr) {
-                if (auto* Pawn{Position->second.mPawn.Get()}) {
-                    World.DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Pawn));
-                }
-                Position = mReplicas.erase(Position);
-            } else {
-                ++Position;
-            }
+    bool FClientSession::ApplyPawnBunch(Engine::UWorld& World, const Game::FPawnBunch& Bunch) {
+        if (Bunch.mType == Game::EPawnBunchType::Open) {
+            return OpenPawnChannel(World, Bunch);
         }
 
-        for (const auto& Pawn : Pawns) {
-            if (const auto Position{mReplicas.find(Pawn.mPlayerId)}; Position != mReplicas.end()) {
-                Position->second.mTarget = Pawn.mTransform;
-                continue;
-            }
+        const auto Channel{mPawnChannels.find(Bunch.mChannelId)};
+        if (Channel == mPawnChannels.end()) {
+            return false;
+        }
 
-            auto* Actor{SpawnReplica(World, Pawn)};
-            if (Actor == nullptr) {
-                return false;
+        if (Bunch.mType == Game::EPawnBunchType::Close) {
+            if (auto* Pawn{Channel->second.mPawn.Get()}) {
+                World.DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Pawn));
             }
-            mReplicas.emplace(Pawn.mPlayerId, FReplica{CoreUObject::MakeObjectRef<Engine::APawn>(Actor), Pawn.mPawnId, Pawn.mTransform});
+            mPawnChannels.erase(Channel);
+            if (mOwnedPawnChannelId == Bunch.mChannelId) {
+                mOwnedPawnChannelId = 0;
+                mPendingJump = false;
+            }
+        } else {
+            Channel->second.mTarget = Bunch.mState.mTransform;
+        }
+        return true;
+    }
+
+    bool FClientSession::OpenPawnChannel(Engine::UWorld& World, const Game::FPawnBunch& Bunch) {
+        const auto& State{Bunch.mState};
+        if (Bunch.mChannelId <= mLastPawnChannelId || mPawnChannels.size() >= Game::MaxNetworkPlayers || std::ranges::any_of(mPawnChannels, [&State](const auto& Entry) { return Entry.second.mPlayerId == State.mPlayerId || Entry.second.mPawnId == State.mPawnId; })) {
+            return false;
+        }
+
+        auto* Pawn{SpawnReplica(World, State)};
+        if (Pawn == nullptr) {
+            return false;
+        }
+
+        mPawnChannels.emplace(Bunch.mChannelId, FPawnChannel{CoreUObject::MakeObjectRef<Engine::APawn>(Pawn), State.mPlayerId, State.mPawnId, State.mTransform});
+        mLastPawnChannelId = Bunch.mChannelId;
+        if (State.mPlayerId == mPlayerId) {
+            mOwnedPawnChannelId = Bunch.mChannelId;
         }
         return true;
     }
 
     void FClientSession::UpdateTransforms(float DeltaTime) {
         const float Alpha{std::clamp(DeltaTime * 25.0f, 0.0f, 1.0f)};
-        for (const auto& [PlayerId, Replica] : mReplicas) {
-            if (auto* Pawn{Replica.mPawn.Get()}) {
+        for (const auto& [ChannelId, Channel] : mPawnChannels) {
+            if (auto* Pawn{Channel.mPawn.Get()}) {
                 const FTransform Current{Pawn->GetActorTransform()};
-                const FTransform& Target{Replica.mTarget};
+                const FTransform& Target{Channel.mTarget};
                 const FTransform Transform{Current.mLocation.Lerp(Target.mLocation, Alpha), Current.mRotation.Nlerp(Target.mRotation, Alpha), Target.mScale};
                 Pawn->SetActorTransform(Transform);
             }
@@ -154,9 +172,9 @@ namespace Game {
     }
 
     bool FClientSession::UpdateLocalPlayer(Game::FNetConnection& Connection, const Core::FInput& Input) {
-        const auto Owner{mReplicas.find(mPlayerId)};
+        const auto Owner{mPawnChannels.find(mOwnedPawnChannelId)};
         auto* Camera{mCamera.Get()};
-        if (Owner == mReplicas.end() || Camera == nullptr) {
+        if (Owner == mPawnChannels.end() || Camera == nullptr) {
             return true;
         }
 

@@ -13,7 +13,10 @@
 namespace Game {
 
     namespace {
-        constexpr std::size_t PawnStateSize{sizeof(Uint64) + 16 + 10 * sizeof(float) + 1};
+        constexpr std::size_t TransformSize{10 * sizeof(float)};
+        constexpr std::size_t PawnOpenSize{sizeof(Uint64) + 16 + TransformSize};
+        constexpr std::size_t BunchHeaderSize{sizeof(Uint32) + sizeof(Uint8) + sizeof(std::uint16_t)};
+        constexpr std::size_t MaxPawnBunches{Game::MaxNetworkPlayers * 2};
         constexpr std::size_t MoveSize{2 * sizeof(float) + 1};
 
         void WriteInteger(Core::FString& Payload, Uint64 Value, std::size_t Size) {
@@ -62,6 +65,36 @@ namespace Game {
 
         bool IsValidPawnState(const Game::FPawnState& Pawn) {
             return Pawn.mPlayerId != 0 && Pawn.mPawnId.IsValid() && !Pawn.mClassName.empty() && Pawn.mClassName.size() <= 255 && Pawn.mClassName.find('\0') == Core::FString::npos && Pawn.mTransform.IsValid();
+        }
+
+        void WriteBunchHeader(Core::FString& Payload, const Game::FPawnBunch& Bunch, std::size_t BodySize) {
+            WriteInteger(Payload, Bunch.mChannelId, sizeof(Uint32));
+            WriteInteger(Payload, static_cast<Uint8>(Bunch.mType), sizeof(Uint8));
+            WriteInteger(Payload, BodySize, sizeof(std::uint16_t));
+        }
+
+        bool ReadBunchBody(std::string_view Body, Game::FPawnBunch& Bunch) {
+            switch (Bunch.mType) {
+            case Game::EPawnBunchType::Open:
+                if (Body.size() <= PawnOpenSize || Body.size() > PawnOpenSize + 255) {
+                    return false;
+                }
+                Bunch.mState.mPlayerId = ReadInteger(Body, sizeof(Uint64));
+                std::memcpy(Bunch.mState.mPawnId.mBytes.data(), Body.data(), Bunch.mState.mPawnId.mBytes.size());
+                Body.remove_prefix(Bunch.mState.mPawnId.mBytes.size());
+                Bunch.mState.mTransform = ReadTransform(Body);
+                Bunch.mState.mClassName = Body;
+                return IsValidPawnState(Bunch.mState);
+            case Game::EPawnBunchType::Update:
+                if (Body.size() != TransformSize) {
+                    return false;
+                }
+                Bunch.mState.mTransform = ReadTransform(Body);
+                return Bunch.mState.mTransform.IsValid();
+            case Game::EPawnBunchType::Close:
+                return Body.empty();
+            }
+            return false;
         }
     }
 
@@ -123,64 +156,79 @@ namespace Game {
         return true;
     }
 
-    Core::FString EncodePawnSnapshot(std::span<const Game::FPawnState> Pawns) {
-        if (Pawns.size() > Game::MaxNetworkPlayers) {
+    Core::FString EncodePawnBunches(std::span<const Game::FPawnBunch> Bunches) {
+        if (Bunches.empty() || Bunches.size() > MaxPawnBunches) {
             return {};
         }
 
         Core::FString Payload{};
-        WriteInteger(Payload, Pawns.size(), 1);
-        for (const auto& Pawn : Pawns) {
-            if (!IsValidPawnState(Pawn)) {
+        WriteInteger(Payload, Bunches.size(), 1);
+        for (const auto& Bunch : Bunches) {
+            if (Bunch.mChannelId == 0) {
                 return {};
             }
-            WriteInteger(Payload, Pawn.mPlayerId, sizeof(Uint64));
-            Payload.append(reinterpret_cast<const char*>(Pawn.mPawnId.mBytes.data()), Pawn.mPawnId.mBytes.size());
-            WriteTransform(Payload, Pawn.mTransform);
-            WriteInteger(Payload, Pawn.mClassName.size(), 1);
-            Payload.append(Pawn.mClassName);
+
+            const auto& State{Bunch.mState};
+            switch (Bunch.mType) {
+            case Game::EPawnBunchType::Open:
+                if (!IsValidPawnState(State)) {
+                    return {};
+                }
+                WriteBunchHeader(Payload, Bunch, PawnOpenSize + State.mClassName.size());
+                WriteInteger(Payload, State.mPlayerId, sizeof(Uint64));
+                Payload.append(reinterpret_cast<const char*>(State.mPawnId.mBytes.data()), State.mPawnId.mBytes.size());
+                WriteTransform(Payload, State.mTransform);
+                Payload.append(State.mClassName);
+                break;
+            case Game::EPawnBunchType::Update:
+                if (!State.mTransform.IsValid()) {
+                    return {};
+                }
+                WriteBunchHeader(Payload, Bunch, TransformSize);
+                WriteTransform(Payload, State.mTransform);
+                break;
+            case Game::EPawnBunchType::Close:
+                WriteBunchHeader(Payload, Bunch, 0);
+                break;
+            default:
+                return {};
+            }
         }
         return Payload;
     }
 
-    bool DecodePawnSnapshot(std::string_view Payload, Core::TArray<Game::FPawnState>& Pawns) {
+    bool DecodePawnBunches(std::string_view Payload, Core::TArray<Game::FPawnBunch>& Bunches) {
         if (Payload.empty()) {
             return false;
         }
 
         const auto Count{ReadInteger(Payload, 1)};
-        if (Count > Game::MaxNetworkPlayers) {
+        if (Count == 0 || Count > MaxPawnBunches) {
             return false;
         }
 
-        Core::TArray<Game::FPawnState> States{};
-        States.reserve(static_cast<std::size_t>(Count));
+        Core::TArray<Game::FPawnBunch> Decoded{};
+        Decoded.reserve(static_cast<std::size_t>(Count));
         for (Uint64 Index{}; Index < Count; ++Index) {
-            if (Payload.size() < PawnStateSize) {
+            if (Payload.size() < BunchHeaderSize) {
                 return false;
             }
 
-            Game::FPawnState Pawn{};
-            Pawn.mPlayerId = ReadInteger(Payload, sizeof(Uint64));
-            std::memcpy(Pawn.mPawnId.mBytes.data(), Payload.data(), Pawn.mPawnId.mBytes.size());
-            Payload.remove_prefix(Pawn.mPawnId.mBytes.size());
-            Pawn.mTransform = ReadTransform(Payload);
-            const auto ClassSize{static_cast<std::size_t>(ReadInteger(Payload, 1))};
-            if (Payload.size() < ClassSize) {
+            Game::FPawnBunch Bunch{};
+            Bunch.mChannelId = static_cast<Uint32>(ReadInteger(Payload, sizeof(Uint32)));
+            Bunch.mType = static_cast<Game::EPawnBunchType>(ReadInteger(Payload, sizeof(Uint8)));
+            const auto BodySize{static_cast<std::size_t>(ReadInteger(Payload, sizeof(std::uint16_t)))};
+            if (Bunch.mChannelId == 0 || BodySize > Payload.size() || !ReadBunchBody(Payload.substr(0, BodySize), Bunch) || std::ranges::find(Decoded, Bunch.mChannelId, &Game::FPawnBunch::mChannelId) != Decoded.end()) {
                 return false;
             }
-            Pawn.mClassName = Payload.substr(0, ClassSize);
-            Payload.remove_prefix(ClassSize);
-            if (!IsValidPawnState(Pawn) || std::ranges::any_of(States, [&Pawn](const Game::FPawnState& State) { return State.mPlayerId == Pawn.mPlayerId || State.mPawnId == Pawn.mPawnId; })) {
-                return false;
-            }
-            States.push_back(std::move(Pawn));
+            Payload.remove_prefix(BodySize);
+            Decoded.push_back(std::move(Bunch));
         }
 
         if (!Payload.empty()) {
             return false;
         }
-        Pawns = std::move(States);
+        Bunches = std::move(Decoded);
         return true;
     }
 

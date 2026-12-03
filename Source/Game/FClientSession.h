@@ -22,8 +22,9 @@ namespace Game {
 
     class FClientSession {
     private:
-        struct FReplica {
+        struct FPawnChannel {
             CoreUObject::TObjectRef<Engine::APawn> mPawn{};
+            Uint64 mPlayerId{};
             Core::FGuid mPawnId{Core::FGuid::Null()};
             FTransform mTarget{};
         };
@@ -33,15 +34,18 @@ namespace Game {
         bool Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& Error);
 
     private:
-        bool ApplyPawnSnapshot(Engine::UWorld& World, std::span<const Game::FPawnState> Pawns);
+        bool ApplyPawnBunch(Engine::UWorld& World, const Game::FPawnBunch& Bunch);
+        bool OpenPawnChannel(Engine::UWorld& World, const Game::FPawnBunch& Bunch);
         void UpdateTransforms(float DeltaTime);
         bool UpdateLocalPlayer(Game::FNetConnection& Connection, const Core::FInput& Input);
 
     private:
-        std::unordered_map<Uint64, Game::FClientSession::FReplica> mReplicas{};
+        std::unordered_map<Uint32, Game::FClientSession::FPawnChannel> mPawnChannels{};
         CoreUObject::TObjectRef<Engine::ACameraActor> mCamera{};
         std::chrono::steady_clock::time_point mNextMoveTime{};
         Uint64 mPlayerId{};
+        Uint32 mOwnedPawnChannelId{};
+        Uint32 mLastPawnChannelId{};
         float mViewYaw{};
         float mViewPitch{-18.0f};
         bool mViewInitialized{};
