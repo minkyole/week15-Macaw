@@ -68,6 +68,9 @@ namespace {
                 return ReportFailure(NetworkError);
             }
             Engine.Tick(DeltaTime, false);
+            if (!Session.ReplicatePawns(NetworkError)) {
+                return ReportFailure(NetworkError);
+            }
 
             Engine::FWorldHandle Replacement{};
             Core::FString TransitionError{};

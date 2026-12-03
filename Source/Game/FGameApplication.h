@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "FClientSession.h"
 #include "Core/FrameTimer.h"
 #include "Engine/Engine.h"
 #include "Engine/FGameViewportClient.h"
@@ -150,6 +151,7 @@ namespace Game {
 
         Game::FNetDriver mNetDriver{};
         std::unique_ptr<Game::FNetConnection> mServerConnection{};
+        Game::FClientSession mClientSession{};
     };
 
 }
