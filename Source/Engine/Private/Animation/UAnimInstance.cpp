@@ -337,12 +337,46 @@ namespace Engine {
                 Data.mRootBone = -1;
             }
 
+            // FBX 네임스페이스(예: Mixamo의 "mixamorig:", "mixamorig5:")를 뗀 본 이름입니다.
+            // 같은 리그라도 다운로드마다 네임스페이스 번호가 달라지므로, 정확히 일치하지 않으면 이 이름으로 다시 찾습니다.
+            const auto StripNamespace{[](const Core::FString& Name) {
+                const auto Separator{Name.rfind(':')};
+
+                return Separator == Core::FString::npos ? Name : Name.substr(Separator + 1);
+            }};
+            Core::TMap<Core::FString, Index_t> LocalBoneIndices{};
+            Core::TMap<Core::FString, bool> AmbiguousLocalNames{};
+
+            for (Index_t Index{}; Index < Bones.size(); ++Index) {
+                const Core::FString Local{StripNamespace(Bones[Index].GetName())};
+
+                if (!LocalBoneIndices.emplace(Local, Index).second) {
+                    AmbiguousLocalNames.insert_or_assign(Local, true);
+                }
+            }
+
+            const auto FindBone{[&](const Core::FString& TrackName) -> Int32 {
+                if (const auto Found{BoneIndices.find(TrackName)}; Found != BoneIndices.end()) {
+                    return static_cast<Int32>(Found->second);
+                }
+
+                const Core::FString Local{StripNamespace(TrackName)};
+
+                if (AmbiguousLocalNames.find(Local) != AmbiguousLocalNames.end()) {
+                    return -1;
+                }
+
+                const auto Found{LocalBoneIndices.find(Local)};
+
+                return Found != LocalBoneIndices.end() ? static_cast<Int32>(Found->second) : -1;
+            }};
+
             for (Index_t Track{}; Track < Tracks.size(); ++Track) {
-                if (const auto Found{BoneIndices.find(Tracks[Track].mName)}; Found != BoneIndices.end()) {
-                    Data.mTrackToBone[Track] = static_cast<Int32>(Found->second);
+                if (const Int32 Bone{FindBone(Tracks[Track].mName)}; Bone >= 0) {
+                    Data.mTrackToBone[Track] = Bone;
                     ++Matched;
 
-                    if (Found->second == Data.mRootBone) {
+                    if (Bone == Data.mRootBone) {
                         Data.mRootTrack = static_cast<Int32>(Track);
                     }
                 }
