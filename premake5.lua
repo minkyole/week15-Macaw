@@ -229,7 +229,7 @@ Configure("GameRuntime", "StaticLib")
 ConfigureRuntimeExecutable("MacawGame", "WindowedApp", "Source/Game")
     removefiles { "Source/Game/Shared/**" }
     includedirs { "Source/Game/Shared" }
-    links { "GameRuntime" }
+    links { "GameRuntime", "ws2_32" }
     targetdir "Binaries/%{cfg.buildcfg}/GameRuntime"
     files { "Source/App/**.rc", "Macaw.ico" }
     resincludedirs { "." }
@@ -240,7 +240,7 @@ Configure("MacawServer", "ConsoleApp")
     files { "Source/Server/**.h", "Source/Server/**.cpp" }
     includedirs { "Source/Game/Shared" }
     AddIncludes("Engine", {})
-    links { "GameRuntime", "Engine", "Asset", "Serialization", "RenderCore", "PhysicsRuntime", "CoreUObject", "Core", "lua51", "bcrypt", "ole32", "windowscodecs" }
+    links { "GameRuntime", "Engine", "Asset", "Serialization", "RenderCore", "PhysicsRuntime", "CoreUObject", "Core", "lua51", "bcrypt", "ole32", "windowscodecs", "ws2_32" }
     targetdir "Binaries/%{cfg.buildcfg}/ServerRuntime"
     debugdir "%{wks.location}"
     postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageRuntimeContent.ps1" -RuntimeDirectory "%{cfg.targetdir}" -WorkspaceRoot "%{wks.location}." -SkipShaders' }

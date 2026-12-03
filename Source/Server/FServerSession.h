@@ -1,0 +1,64 @@
+#pragma once
+
+#include "CoreUObject/TObjectRef.h"
+#include "Network/NetTransport.h"
+
+#include <chrono>
+#include <vector>
+
+namespace Engine {
+    class APlayerController;
+    class FProject;
+    class UEngine;
+    class UWorld;
+}
+
+namespace Game {
+
+    struct FLaunchOptions;
+
+    class FServerSession {
+    private:
+        enum class EState : Uint8 {
+            AwaitHello,
+            AwaitReady,
+            Joined,
+            Closing
+        };
+
+        struct FPeer {
+            std::unique_ptr<Game::FNetConnection> mConnection{};
+            CoreUObject::TObjectRef<Engine::APlayerController> mController{};
+            std::chrono::steady_clock::time_point mDeadline{};
+            Game::FServerSession::EState mState{Game::FServerSession::EState::AwaitHello};
+            Uint64 mPlayerId{};
+        };
+
+    public:
+        FServerSession(Engine::UEngine& Engine, const Engine::FProject& Project);
+        ~FServerSession();
+        FServerSession(const FServerSession&) = delete;
+        FServerSession& operator=(const FServerSession&) = delete;
+
+    public:
+        bool Listen(const Game::FLaunchOptions& Options, Core::FString& Error);
+        bool Tick(Core::FString& Error);
+
+    private:
+        bool RefreshMap(Core::FString& Error);
+        bool PollPeer(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
+        bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
+        bool Reject(Game::FServerSession::FPeer& Peer, std::string_view Reason);
+        void RemovePlayer(Game::FServerSession::FPeer& Peer);
+
+    private:
+        Engine::UEngine& mEngine;
+        const Engine::FProject& mProject;
+        Game::FNetDriver mDriver{};
+        std::vector<Game::FServerSession::FPeer> mPeers{};
+        Core::FString mMapOffer{};
+        Uint64 mGeneration{};
+        Uint64 mLastPlayerId{};
+    };
+
+}

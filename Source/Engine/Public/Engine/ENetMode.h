@@ -6,7 +6,8 @@ namespace Engine {
 
     enum class ENetMode : Uint8 {
         Standalone,
-        DedicatedServer
+        DedicatedServer,
+        Client
     };
 
 }
