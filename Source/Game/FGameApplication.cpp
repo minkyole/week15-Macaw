@@ -5,29 +5,23 @@
  */
 
 #include "FGameApplication.h"
-#include "Core/Literals/UnitLiterals.h"
-#include "GameReflection.h"
-#include "PhysicsRuntimeReflection.h"
+#include "GameRuntime.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Core/FilePath.h"
 #include "Core/Log/Log.h"
 #include "Core/Stats.h"
+#include "CoreUObject/Reflection/Cast.h"
+#include "Engine/AActor.h"
+#include "Engine/APlayerCameraManager.h"
+#include "Engine/Component/UCameraComponent.h"
 #include "Engine/FWorldContext.h"
+#include "Engine/Landscape/ALandscape.h"
 #include "Engine/SceneSerializer.h"
 #include "Engine/UWorld.h"
-#include "Engine/WorldPartition/FCellSerializer.h"
-
-#include "Engine/AActor.h"
-#include "Engine/Component/UCameraComponent.h"
-#include "Engine/APlayerCameraManager.h"
-#include "Engine/Landscape/ALandscape.h"
-#include "CoreUObject/Reflection/Cast.h"
 
 #include <algorithm>
 #include <fstream>
 #include <sstream>
-
-using namespace Core::Literals;
 
 namespace Game {
 
@@ -37,8 +31,7 @@ namespace Game {
      * @brief Game 모듈의 리플렉션 타입을 등록합니다.
      */
     Game::FGameApplication::FGameApplication() {
-        PhysicsRuntime::ReflectionModules::RegisterPhysicsRuntimeTypes();
-        Game::ReflectionModules::RegisterGameTypes();
+        Game::RegisterRuntimeTypes();
     }
 
     /**
@@ -218,47 +211,19 @@ namespace Game {
             return false;
         }
 
-        const Core::FString& Startup{mProject.GetStartupScene()};
-
-        MACAW_LOG(LogGame, Log, "Loading game startup scene '{}'.", Startup);
-
-        const std::filesystem::path ScenePath{mProject.GetAssets()->ResolvePath(Core::FilePath::FromUtf8(Startup), Error)};
-        std::unique_ptr<Engine::FWorldContext> Context{};
-
-		if (!ScenePath.empty()) {
-			bool HandledPartition{};
-
-			if (!Engine::FCellSerializer::TryLoadPartitionedScene(ScenePath, mProject.GetAssets(), Engine::EWorldType::Game, false, Context, HandledPartition, Error)) {
-				if (!HandledPartition) {
-					Context = Engine::FSceneSerializer::Load(ScenePath, Error, mProject.GetAssets(), Engine::EWorldType::Game);
-				}
-			}
-		}
-
-        if (Context == nullptr) {
+        if (!Game::LoadStartupWorld(mEngine, mProject, Engine::ENetMode::Standalone, Error)) {
             return false;
         }
 
-        if (Context->GetWorld()->GetActiveCamera() == nullptr) {
-            Error = "The startup scene requires an active world camera. Set one in the editor and save the scene.";
-
-            return false;
-        }
-
-
-        if (!mEngine.ReplaceWorld(std::move(Context)) || !mGameClient.SetWorld(mEngine.GetWorldHandle()) || !mEngine.GetWorld()->BeginPlay()) {
+        if (!mGameClient.SetWorld(mEngine.GetWorldHandle()) || !mEngine.GetWorld()->BeginPlay()) {
             Error = "Cannot start the game world";
 
             return false;
         }
 
-		if (Engine::FWorldContext* ActiveContext{mEngine.GetWorldContext(mEngine.GetWorldHandle())}) {
-			ActiveContext->GetTransitionState().mCurrentScenePath = Startup;
-		}
-
         mViewport = std::make_unique<Engine::FSceneViewport>(&mRenderer, &mGameClient);
 
-        MACAW_LOG(LogGame, Log, "Game world started from '{}'.", Startup);
+        MACAW_LOG(LogGame, Log, "Game world started from '{}'.", mProject.GetStartupScene());
 
         return true;
     }

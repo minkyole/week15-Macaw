@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$RuntimeDirectory,
     [Parameter(Mandatory = $true)][string]$WorkspaceRoot,
-    [switch]$IncludeTemplates
+    [switch]$IncludeTemplates,
+    [switch]$SkipShaders
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,7 +41,9 @@ function Sync-RuntimeContent([string]$RelativePath, [string]$RequiredFile) {
 }
 
 Sync-RuntimeContent 'Engine/Content' 'Fonts/Default.json'
-Sync-RuntimeContent 'Engine/Shaders' 'Lit.hlsl'
+if (-not $SkipShaders) {
+    Sync-RuntimeContent 'Engine/Shaders' 'Lit.hlsl'
+}
 
 if ($IncludeTemplates) {
     Sync-RuntimeContent 'Templates' 'Project/Template.mproject'

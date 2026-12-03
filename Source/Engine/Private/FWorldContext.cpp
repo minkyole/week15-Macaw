@@ -65,6 +65,16 @@ namespace Engine {
 		return mWorld != nullptr ? mWorld->GetWorldType() : mWorldType;
 	}
 
+	bool Engine::FWorldContext::SetNetMode(Engine::ENetMode NetMode) {
+		if (mHandle.IsValid() || mWorld == nullptr || mWorld->GetPlayState() != Engine::EWorldPlayState::Stopped || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE)) {
+			return false;
+		}
+
+		mNetMode = NetMode;
+		mWorld->mNetMode = NetMode;
+		return true;
+	}
+
     /**
      * @brief 엔진에 등록된 컨텍스트의 월드 핸들을 반환합니다.
      */
@@ -207,6 +217,7 @@ namespace Engine {
 
 		if (mWorld != nullptr) {
 			mWorldType = mWorld->GetWorldType();
+			mWorld->mNetMode = mNetMode;
 			mWorld->mWorldHandle = mHandle;
 			mWorld->mGameInstance = mGameInstance.get();
 		}

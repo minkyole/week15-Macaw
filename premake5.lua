@@ -218,14 +218,32 @@ local function ConfigureRuntimeExecutable(Name, Kind, Directory)
     debugdir "%{wks.location}"
 end
 
-ConfigureRuntimeExecutable("MacawGame", "WindowedApp", "Source/Game")
+Configure("GameRuntime", "StaticLib")
+    files { "Source/Game/Shared/**.h", "Source/Game/Shared/**.cpp" }
     files { GetGeneratedDirectory("Game") .. "/GameReflection.cpp" }
     includedirs { GetGeneratedDirectory("Game") }
+    AddIncludes("Engine", {})
     UseHeaderTool("Game")
+    links { "Engine" }
+
+ConfigureRuntimeExecutable("MacawGame", "WindowedApp", "Source/Game")
+    removefiles { "Source/Game/Shared/**" }
+    includedirs { "Source/Game/Shared" }
+    links { "GameRuntime" }
     targetdir "Binaries/%{cfg.buildcfg}/GameRuntime"
     files { "Source/App/**.rc", "Macaw.ico" }
     resincludedirs { "." }
     postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageRuntimeContent.ps1" -RuntimeDirectory "%{cfg.targetdir}" -WorkspaceRoot "%{wks.location}."' }
+    postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageGameRuntime.ps1" -RuntimeDirectory "%{cfg.targetdir}" -RedistDirectory "$(VCToolsRedistInstallDir)." -Configuration "%{cfg.buildcfg}"' }
+
+Configure("MacawServer", "ConsoleApp")
+    files { "Source/Server/**.h", "Source/Server/**.cpp" }
+    includedirs { "Source/Game/Shared" }
+    AddIncludes("Engine", {})
+    links { "GameRuntime", "Engine", "Asset", "Serialization", "RenderCore", "PhysicsRuntime", "CoreUObject", "Core", "lua51", "bcrypt", "ole32", "windowscodecs" }
+    targetdir "Binaries/%{cfg.buildcfg}/ServerRuntime"
+    debugdir "%{wks.location}"
+    postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageRuntimeContent.ps1" -RuntimeDirectory "%{cfg.targetdir}" -WorkspaceRoot "%{wks.location}." -SkipShaders' }
     postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageGameRuntime.ps1" -RuntimeDirectory "%{cfg.targetdir}" -RedistDirectory "$(VCToolsRedistInstallDir)." -Configuration "%{cfg.buildcfg}"' }
 
 ConfigureRuntimeExecutable("Macaw", "WindowedApp", "Source/App")
