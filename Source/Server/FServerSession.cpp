@@ -12,6 +12,7 @@
 #include "Engine/FWorldContext.h"
 #include "Engine/UWorld.h"
 
+#include <algorithm>
 #include <format>
 #include <utility>
 
@@ -110,18 +111,59 @@ namespace Game {
             }
         }
 
-        const auto Snapshot{Game::EncodePawnSnapshot(Pawns)};
-        if (Snapshot.empty()) {
-            Error = "Cannot encode the server pawn snapshot.";
-            return false;
-        }
-
         for (auto& Peer : mPeers) {
-            if (Peer.mState == EState::Joined && !Peer.mConnection->HasPendingSend() && !Peer.mConnection->Queue(Game::ENetMessage::PawnSnapshot, Snapshot)) {
-                Error = "Cannot queue the server pawn snapshot.";
+            if (Peer.mState == EState::Joined && !Peer.mConnection->HasPendingSend() && !ReplicatePeerPawns(Peer, Pawns, Error)) {
                 return false;
             }
         }
+        return true;
+    }
+
+    bool FServerSession::ReplicatePeerPawns(FPeer& Peer, std::span<const Game::FPawnState> Pawns, Core::FString& Error) {
+        Core::TArray<Game::FPawnBunch> Bunches{};
+        for (const auto& Channel : Peer.mPawnChannels) {
+            const auto Pawn{std::ranges::find(Pawns, Channel.mPlayerId, &Game::FPawnState::mPlayerId)};
+            if (Pawn == Pawns.end() || Pawn->mPawnId != Channel.mPawnId) {
+                Bunches.push_back({Channel.mId, Game::EPawnBunchType::Close, {}});
+            }
+        }
+
+        Core::TArray<FPawnChannel> NextChannels{};
+        NextChannels.reserve(Pawns.size());
+        auto NextId{Peer.mNextPawnChannelId};
+        for (const auto& Pawn : Pawns) {
+            const auto Previous{std::ranges::find(Peer.mPawnChannels, Pawn.mPlayerId, &FPawnChannel::mPlayerId)};
+            if (Previous == Peer.mPawnChannels.end() || Previous->mPawnId != Pawn.mPawnId) {
+                if (NextId == 0) {
+                    Error = "Pawn channel IDs are exhausted.";
+                    return false;
+                }
+                const auto ChannelId{NextId++};
+                Bunches.push_back({ChannelId, Game::EPawnBunchType::Open, Pawn});
+                NextChannels.push_back({ChannelId, Pawn.mPlayerId, Pawn.mPawnId, Pawn.mTransform});
+                continue;
+            }
+
+            auto& Channel{NextChannels.emplace_back(*Previous)};
+            if (!Channel.mLastSentTransform.Equals(Pawn.mTransform)) {
+                Game::FPawnBunch Bunch{Channel.mId, Game::EPawnBunchType::Update, {}};
+                Bunch.mState.mTransform = Pawn.mTransform;
+                Bunches.push_back(std::move(Bunch));
+                Channel.mLastSentTransform = Pawn.mTransform;
+            }
+        }
+
+        if (Bunches.empty()) {
+            return true;
+        }
+        const auto Payload{Game::EncodePawnBunches(Bunches)};
+        if (Payload.empty() || !Peer.mConnection->Queue(Game::ENetMessage::PawnBunches, Payload)) {
+            Error = "Cannot queue pawn channel bunches.";
+            return false;
+        }
+
+        Peer.mPawnChannels = std::move(NextChannels);
+        Peer.mNextPawnChannelId = NextId;
         return true;
     }
 

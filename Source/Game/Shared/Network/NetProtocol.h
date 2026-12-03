@@ -13,7 +13,7 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/2"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/3"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
 
     struct FPlayerMove {
@@ -28,10 +28,22 @@ namespace Game {
         FTransform mTransform{};
     };
 
+    enum class EPawnBunchType : Uint8 {
+        Open = 1,
+        Update,
+        Close
+    };
+
+    struct FPawnBunch {
+        Uint32 mChannelId{};
+        Game::EPawnBunchType mType{};
+        Game::FPawnState mState{};
+    };
+
     Core::FString DescribeNetMap(const Engine::FProject& Project, const Core::FString& Scene, Core::FString& Error);
     Core::FString EncodePlayerMove(const Game::FPlayerMove& Move);
     bool DecodePlayerMove(std::string_view Payload, Game::FPlayerMove& Move);
-    Core::FString EncodePawnSnapshot(std::span<const Game::FPawnState> Pawns);
-    bool DecodePawnSnapshot(std::string_view Payload, Core::TArray<Game::FPawnState>& Pawns);
+    Core::FString EncodePawnBunches(std::span<const Game::FPawnBunch> Bunches);
+    bool DecodePawnBunches(std::string_view Payload, Core::TArray<Game::FPawnBunch>& Bunches);
 
 }

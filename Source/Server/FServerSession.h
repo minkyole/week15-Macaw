@@ -27,6 +27,13 @@ namespace Game {
             Closing
         };
 
+        struct FPawnChannel {
+            Uint32 mId{};
+            Uint64 mPlayerId{};
+            Core::FGuid mPawnId{Core::FGuid::Null()};
+            FTransform mLastSentTransform{};
+        };
+
         struct FPeer {
             std::unique_ptr<Game::FNetConnection> mConnection{};
             CoreUObject::TObjectRef<Engine::APlayerController> mController{};
@@ -35,6 +42,8 @@ namespace Game {
             Game::FPlayerMove mMove{};
             Game::FServerSession::EState mState{Game::FServerSession::EState::AwaitHello};
             Uint64 mPlayerId{};
+            Core::TArray<Game::FServerSession::FPawnChannel> mPawnChannels{};
+            Uint32 mNextPawnChannelId{1};
         };
 
     public:
@@ -51,6 +60,7 @@ namespace Game {
 
     private:
         bool RefreshMap(Core::FString& Error);
+        bool ReplicatePeerPawns(Game::FServerSession::FPeer& Peer, std::span<const Game::FPawnState> Pawns, Core::FString& Error);
         bool PollPeer(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
         void ApplyPlayerMove(Game::FServerSession::FPeer& Peer);
