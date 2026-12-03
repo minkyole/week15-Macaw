@@ -63,6 +63,7 @@ namespace Game {
         bool ReplicatePeerPawns(Game::FServerSession::FPeer& Peer, std::span<const Game::FPawnState> Pawns, Core::FString& Error);
         bool PollPeer(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
+        bool CompleteLogin(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         void ApplyPlayerMove(Game::FServerSession::FPeer& Peer);
         bool Reject(Game::FServerSession::FPeer& Peer, std::string_view Reason);
         void RemovePlayer(Game::FServerSession::FPeer& Peer);

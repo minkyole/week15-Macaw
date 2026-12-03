@@ -217,6 +217,13 @@ namespace Game {
             if (Message.mPayload != Game::NetProtocolVersion) {
                 return Reject(Peer, "Network protocol version mismatch.");
             }
+
+            const Engine::AGameMode* Mode{World.GetAuthGameMode()};
+            Core::FString Error{};
+            if (Mode == nullptr || !Mode->PreLogin(Error)) {
+                return Reject(Peer, Error.empty() ? std::string_view{"The game mode is not accepting players."} : std::string_view{Error});
+            }
+
             Peer.mState = EState::AwaitReady;
             Peer.mDeadline = std::chrono::steady_clock::now() + HandshakeTimeout;
             return Peer.mConnection->Queue(Game::ENetMessage::Welcome, mMapOffer);
@@ -227,20 +234,39 @@ namespace Game {
         if (Message.mPayload != mMapOffer) {
             return Reject(Peer, "Client map does not match the server map.");
         }
+        return CompleteLogin(Peer, World);
+    }
 
+    bool FServerSession::CompleteLogin(FPeer& Peer, Engine::UWorld& World) {
         Engine::AGameMode* Mode{World.GetAuthGameMode()};
         Engine::APlayerController* Controller{Mode != nullptr ? Mode->Login() : nullptr};
+        if (Controller == nullptr) {
+            return Reject(Peer, "The server could not create a player controller.");
+        }
+
         Peer.mController = Controller;
-        const Engine::APawn* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+        if (!Mode->PostLogin(Controller)) {
+            RemovePlayer(Peer);
+            return Reject(Peer, "The server could not start the player.");
+        }
+
+        Controller = Peer.mController.Get();
+        const Engine::APawn* Pawn{Controller != nullptr && !Controller->IsPendingDestroy() && Controller->GetWorld() == &World ? Controller->GetPawn() : nullptr};
         if (Pawn == nullptr) {
+            RemovePlayer(Peer);
             return Reject(Peer, "The server could not spawn a player.");
         }
 
-        Peer.mPlayerId = ++mLastPlayerId;
-        Peer.mState = EState::Joined;
+        const Uint64 PlayerId{mLastPlayerId + 1};
         const auto PawnId{Pawn->GetGuid().ToString()};
-        MACAW_LOG(LogServerSession, Log, "Player {} joined with controller {} and pawn {}.", Peer.mPlayerId, Controller->GetGuid().ToString(), PawnId);
-        return Peer.mConnection->Queue(Game::ENetMessage::Joined, std::format("{}\n{}", Peer.mPlayerId, PawnId));
+        if (!Peer.mConnection->Queue(Game::ENetMessage::Joined, std::format("{}\n{}", PlayerId, PawnId))) {
+            return false;
+        }
+        mLastPlayerId = PlayerId;
+        Peer.mPlayerId = PlayerId;
+        Peer.mState = EState::Joined;
+        MACAW_LOG(LogServerSession, Log, "Player {} joined with controller {} and pawn {}.", PlayerId, Controller->GetGuid().ToString(), PawnId);
+        return true;
     }
 
     void FServerSession::ApplyPlayerMove(FPeer& Peer) {
