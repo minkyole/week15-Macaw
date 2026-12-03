@@ -1,20 +1,15 @@
 #include "FClientSession.h"
-#include "Core/Input.h"
-#include "Core/Math/FRotator.h"
+#include "ALocalNetworkPlayerController.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "CoreUObject/Reflection/FReflectionRegistry.h"
 #include "CoreUObject/Reflection/NewObject.h"
-#include "Engine/ACameraActor.h"
 #include "Engine/APawn.h"
-#include "Engine/APlayerStart.h"
 #include "Engine/Component/USkeletalMeshComponent.h"
 #include "Engine/Component/UStaticMeshComponent.h"
-#include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
 #include "Network/NetTransport.h"
 
 #include <algorithm>
-#include <cmath>
 
 namespace Game {
 
@@ -57,32 +52,24 @@ namespace Game {
     }
 
     bool FClientSession::Start(Engine::UWorld& World, Uint64 PlayerId) {
-        const auto* Level{World.GetPersistentLevel()};
-        if (Level == nullptr) {
+        auto* Controller{CoreUObject::Cast<Game::ALocalNetworkPlayerController>(World.SpawnActor(Game::ALocalNetworkPlayerController::StaticClass()))};
+        if (Controller == nullptr) {
             return false;
         }
-
-        auto* Camera{CoreUObject::Cast<Engine::ACameraActor>(World.SpawnActor(Engine::ACameraActor::StaticClass()))};
-        if (Camera == nullptr || !World.SetActiveCamera(Camera->GetCameraComponent())) {
-            return false;
-        }
-
-        FVector Focus{};
-        for (const auto& Actor : Level->GetActors()) {
-            if (const auto* Start{CoreUObject::Cast<Engine::APlayerStart>(Actor.get())}) {
-                Focus = Start->GetActorLocation();
-                break;
+        if (!World.SetClientPlayerController(Controller) || !Controller->InitializeCamera()) {
+            if (World.GetFirstPlayerController() == Controller) {
+                World.SetClientPlayerController(nullptr);
             }
+            World.DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Controller));
+            return false;
         }
-        Camera->SetActorTransform(FTransform{Focus + FVector{-8.0f, 0.0f, 5.0f}, FQuat{FRotator{-28.0f, 0.0f, 0.0f}}, FVector{1.0f, 1.0f, 1.0f}});
+
         mPawnChannels.clear();
-        mCamera = Camera;
+        mLocalPlayerController = Controller;
         mPlayerId = PlayerId;
         mOwnedPawnChannelId = 0;
         mLastPawnChannelId = 0;
         mNextMoveTime = {};
-        mViewInitialized = false;
-        mPendingJump = false;
         return true;
     }
 
@@ -108,7 +95,11 @@ namespace Game {
         }
 
         UpdateTransforms(DeltaTime);
-        if (!UpdateLocalPlayer(Connection, Input)) {
+        if (!World.Input(Input, DeltaTime)) {
+            Error = "Cannot route input to the local player controller.";
+            return false;
+        }
+        if (!SendPlayerMove(Connection)) {
             Error = "Cannot queue player movement input.";
             return false;
         }
@@ -126,14 +117,16 @@ namespace Game {
         }
 
         if (Bunch.mType == Game::EPawnBunchType::Close) {
+            if (mOwnedPawnChannelId == Bunch.mChannelId) {
+                if (auto* Controller{mLocalPlayerController.Get()}) {
+                    Controller->UnPossessReplicatedPawn();
+                }
+                mOwnedPawnChannelId = 0;
+            }
             if (auto* Pawn{Channel->second.mPawn.Get()}) {
                 World.DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Pawn));
             }
             mPawnChannels.erase(Channel);
-            if (mOwnedPawnChannelId == Bunch.mChannelId) {
-                mOwnedPawnChannelId = 0;
-                mPendingJump = false;
-            }
         } else {
             Channel->second.mTarget = Bunch.mState.mTransform;
         }
@@ -151,11 +144,17 @@ namespace Game {
             return false;
         }
 
+        if (State.mPlayerId == mPlayerId) {
+            auto* Controller{mLocalPlayerController.Get()};
+            if (Controller == nullptr || !Controller->PossessReplicatedPawn(*Pawn)) {
+                World.DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Pawn));
+                return false;
+            }
+            mOwnedPawnChannelId = Bunch.mChannelId;
+            mNextMoveTime = {};
+        }
         mPawnChannels.emplace(Bunch.mChannelId, FPawnChannel{CoreUObject::MakeObjectRef<Engine::APawn>(Pawn), State.mPlayerId, State.mPawnId, State.mTransform});
         mLastPawnChannelId = Bunch.mChannelId;
-        if (State.mPlayerId == mPlayerId) {
-            mOwnedPawnChannelId = Bunch.mChannelId;
-        }
         return true;
     }
 
@@ -171,48 +170,14 @@ namespace Game {
         }
     }
 
-    bool FClientSession::UpdateLocalPlayer(Game::FNetConnection& Connection, const Core::FInput& Input) {
-        const auto Owner{mPawnChannels.find(mOwnedPawnChannelId)};
-        auto* Camera{mCamera.Get()};
-        if (Owner == mPawnChannels.end() || Camera == nullptr) {
-            return true;
-        }
-
-        const auto* Pawn{Owner->second.mPawn.Get()};
-        if (Pawn == nullptr) {
-            return true;
-        }
-        if (!mViewInitialized) {
-            mViewYaw = FRotator{Pawn->GetActorTransform().mRotation}.yaw;
-            mViewPitch = -18.0f;
-            mViewInitialized = true;
-        }
-
-        const bool Focused{Input.IsGameInputEnabled()};
-        if (Focused && Input.IsDown(Core::EKey::MouseRight, Core::EInputRoute::Game)) {
-            const FVector2 Delta{Input.GetMouseDelta(Core::EInputRoute::Game)};
-            mViewYaw = std::remainder(mViewYaw + Delta.x * 0.2f, 360.0f);
-            mViewPitch = std::clamp(mViewPitch - Delta.y * 0.2f, -65.0f, 30.0f);
-        }
-        const FQuat ViewRotation{FRotator{mViewPitch, mViewYaw, 0.0f}};
-        const FVector Focus{Pawn->GetActorLocation() + FVector{0.0f, 0.0f, 0.65f}};
-        Camera->SetActorTransform(FTransform{Focus + ViewRotation.RotateVector(FVector{-5.0f, 0.0f, 0.0f}), ViewRotation, FVector{1.0f, 1.0f, 1.0f}});
-
-        mPendingJump = Focused && (mPendingJump || Input.WasPressed(Core::EKey::Space, Core::EInputRoute::Game));
+    bool FClientSession::SendPlayerMove(Game::FNetConnection& Connection) {
+        auto* Controller{mLocalPlayerController.Get()};
         const auto Now{std::chrono::steady_clock::now()};
-        if (Now < mNextMoveTime || Connection.HasPendingSend()) {
+        if (Controller == nullptr || Controller->GetPawn() == nullptr || mOwnedPawnChannelId == 0 || Now < mNextMoveTime || Connection.HasPendingSend()) {
             return true;
         }
 
-        FVector Direction{};
-        if (Focused) {
-            const float Forward{static_cast<float>(Input.IsDown(Core::EKey::W, Core::EInputRoute::Game)) - static_cast<float>(Input.IsDown(Core::EKey::S, Core::EInputRoute::Game))};
-            const float Right{static_cast<float>(Input.IsDown(Core::EKey::D, Core::EInputRoute::Game)) - static_cast<float>(Input.IsDown(Core::EKey::A, Core::EInputRoute::Game))};
-            Direction = FQuat{FRotator{0.0f, mViewYaw, 0.0f}}.RotateVector(FVector{Forward, Right, 0.0f}.ClampedLength(1.0f));
-        }
-
-        const auto Payload{Game::EncodePlayerMove({Direction, mPendingJump})};
-        mPendingJump = false;
+        const auto Payload{Game::EncodePlayerMove({mOwnedPawnChannelId, Controller->GetMoveDirection(), Controller->ConsumeJumpInput()})};
         mNextMoveTime = Now + MoveInterval;
         return Connection.Queue(Game::ENetMessage::MoveInput, Payload);
     }

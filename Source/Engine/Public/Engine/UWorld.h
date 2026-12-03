@@ -266,6 +266,7 @@ namespace Engine {
 		// 현재 월드의 게임 모드, 플레이어 컨트롤러, HUD 조회
 		Engine::AGameMode* GetAuthGameMode() const;
 		Engine::APlayerController* GetFirstPlayerController() const;
+		bool SetClientPlayerController(Engine::APlayerController* Controller);
 		Engine::AHUD* GetHUD() const;
 
 		// 현재 월드의 설정 객체와 유효 중력 가속도 조회

@@ -8,6 +8,7 @@
 #include <vector>
 
 namespace Engine {
+    class APawn;
     class APlayerController;
     class FProject;
     class UEngine;
@@ -64,6 +65,7 @@ namespace Game {
         bool PollPeer(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
         bool CompleteLogin(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
+        Engine::APawn* GetPawnForMove(const Game::FServerSession::FPeer& Peer, Uint32 PawnChannelId) const;
         void ApplyPlayerMove(Game::FServerSession::FPeer& Peer);
         bool Reject(Game::FServerSession::FPeer& Peer, std::string_view Reason);
         void RemovePlayer(Game::FServerSession::FPeer& Peer);

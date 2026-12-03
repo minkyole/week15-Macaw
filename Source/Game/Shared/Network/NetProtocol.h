@@ -13,10 +13,11 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/3"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/4"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
 
     struct FPlayerMove {
+        Uint32 mPawnChannelId{};
         FVector mDirection{};
         bool mJump{};
     };

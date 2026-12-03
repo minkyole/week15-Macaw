@@ -138,6 +138,15 @@ namespace Engine {
 		return Controller != nullptr && !Controller->IsPendingDestroy() ? Controller : nullptr;
 	}
 
+	bool Engine::UWorld::SetClientPlayerController(Engine::APlayerController* Controller) {
+		if (mNetMode != Engine::ENetMode::Client || !CanAddActor() || (Controller != nullptr && (Controller->GetWorld() != this || Controller->IsPendingDestroy() || !ContainsObject(Controller)))) {
+			return false;
+		}
+
+		mPlayerController = Controller;
+		return true;
+	}
+
 	Engine::AHUD* Engine::UWorld::GetHUD() const {
 		Engine::AHUD* Hud{CoreUObject::Cast<Engine::AHUD>(mHUD.Get())};
 
@@ -1456,6 +1465,17 @@ namespace Engine {
      * @brief 뷰포트 입력을 받아 프레임 시간에 따라 액터의 동작을 갱신합니다.
      */
     bool Engine::UWorld::Input(const Core::FInput& Input, float DeltaTime) {
+        if (mNetMode == Engine::ENetMode::Client) {
+            auto* Controller{GetFirstPlayerController()};
+            if (Controller == nullptr || IsDispatching() || !CanAddActor() || !std::isfinite(DeltaTime) || DeltaTime < 0.0f) {
+                return false;
+            }
+
+            FDispatchScope Scope{this};
+            Controller->Input(Input, DeltaTime);
+            return true;
+        }
+
         if (mNetMode != Engine::ENetMode::Standalone || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE) || mPlayState != Engine::EWorldPlayState::Playing || IsDispatching() || !CanBeginActor() || !std::isfinite(DeltaTime) || DeltaTime < 0.0f) {
             return false;
         }
