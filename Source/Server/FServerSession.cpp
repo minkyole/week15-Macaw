@@ -2,6 +2,9 @@
 #include "GameRuntime.h"
 #include "Network/NetProtocol.h"
 #include "Core/Log/Log.h"
+#include "CoreUObject/Reflection/Cast.h"
+#include "CoreUObject/Reflection/UClass.h"
+#include "Engine/ACharacter.h"
 #include "Engine/AGameMode.h"
 #include "Engine/APawn.h"
 #include "Engine/APlayerController.h"
@@ -10,13 +13,14 @@
 #include "Engine/UWorld.h"
 
 #include <format>
+#include <utility>
 
 namespace Game {
 
     namespace {
         DEFINE_LOG_CATEGORY_STATIC(LogServerSession, Log, All);
-        constexpr std::size_t MaxConnections{16};
         constexpr std::chrono::seconds HandshakeTimeout{60};
+        constexpr std::chrono::milliseconds MoveTimeout{350};
     }
 
     FServerSession::FServerSession(Engine::UEngine& Engine, const Engine::FProject& Project)
@@ -65,12 +69,12 @@ namespace Game {
             MACAW_LOG(LogServerSession, Log, "Server map changed. Listening for new connections.");
         }
 
-        for (std::size_t Index{}; Index < MaxConnections; ++Index) {
+        for (std::size_t Index{}; Index < Game::MaxNetworkPlayers; ++Index) {
             auto Connection{mDriver.Accept()};
             if (Connection == nullptr) {
                 break;
             }
-            if (mPeers.size() < MaxConnections) {
+            if (mPeers.size() < Game::MaxNetworkPlayers) {
                 FPeer& Peer{mPeers.emplace_back()};
                 Peer.mConnection = std::move(Connection);
                 Peer.mDeadline = std::chrono::steady_clock::now() + HandshakeTimeout;
@@ -79,10 +83,43 @@ namespace Game {
 
         for (auto Position{mPeers.begin()}; Position != mPeers.end();) {
             if (PollPeer(*Position, *World)) {
+                if (Position->mState == EState::Joined) {
+                    ApplyPlayerMove(*Position);
+                }
                 ++Position;
             } else {
                 RemovePlayer(*Position);
                 Position = mPeers.erase(Position);
+            }
+        }
+        return true;
+    }
+
+    bool FServerSession::ReplicatePawns(Core::FString& Error) {
+        if (mPeers.empty()) {
+            return true;
+        }
+
+        Core::TArray<Game::FPawnState> Pawns{};
+        Pawns.reserve(mPeers.size());
+        for (const auto& Peer : mPeers) {
+            const auto* Controller{Peer.mController.Get()};
+            const auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+            if (Peer.mState == EState::Joined && Pawn != nullptr) {
+                Pawns.push_back({Peer.mPlayerId, Pawn->GetGuid(), Pawn->GetClass()->GetName(), Pawn->GetActorTransform()});
+            }
+        }
+
+        const auto Snapshot{Game::EncodePawnSnapshot(Pawns)};
+        if (Snapshot.empty()) {
+            Error = "Cannot encode the server pawn snapshot.";
+            return false;
+        }
+
+        for (auto& Peer : mPeers) {
+            if (Peer.mState == EState::Joined && !Peer.mConnection->HasPendingSend() && !Peer.mConnection->Queue(Game::ENetMessage::PawnSnapshot, Snapshot)) {
+                Error = "Cannot queue the server pawn snapshot.";
+                return false;
             }
         }
         return true;
@@ -124,6 +161,16 @@ namespace Game {
     }
 
     bool FServerSession::HandleMessage(FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message) {
+        if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::MoveInput) {
+            Game::FPlayerMove Move{};
+            if (!Game::DecodePlayerMove(Message.mPayload, Move)) {
+                return Reject(Peer, "Invalid player movement input.");
+            }
+            Peer.mMove.mDirection = Move.mDirection;
+            Peer.mMove.mJump |= Move.mJump;
+            Peer.mLastMoveTime = std::chrono::steady_clock::now();
+            return true;
+        }
         if (Peer.mState == EState::AwaitHello && Message.mType == Game::ENetMessage::Hello) {
             if (Message.mPayload != Game::NetProtocolVersion) {
                 return Reject(Peer, "Network protocol version mismatch.");
@@ -152,6 +199,22 @@ namespace Game {
         const auto PawnId{Pawn->GetGuid().ToString()};
         MACAW_LOG(LogServerSession, Log, "Player {} joined with controller {} and pawn {}.", Peer.mPlayerId, Controller->GetGuid().ToString(), PawnId);
         return Peer.mConnection->Queue(Game::ENetMessage::Joined, std::format("{}\n{}", Peer.mPlayerId, PawnId));
+    }
+
+    void FServerSession::ApplyPlayerMove(FPeer& Peer) {
+        if (std::chrono::steady_clock::now() - Peer.mLastMoveTime >= MoveTimeout) {
+            Peer.mMove = {};
+            return;
+        }
+
+        const bool Jump{std::exchange(Peer.mMove.mJump, false)};
+        const auto* Controller{Peer.mController.Get()};
+        if (auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr}) {
+            Pawn->AddMovementInput(Peer.mMove.mDirection);
+            if (auto* Character{CoreUObject::Cast<Engine::ACharacter>(Pawn)}; Jump && Character != nullptr) {
+                Character->Jump();
+            }
+        }
     }
 
     bool FServerSession::Reject(FPeer& Peer, std::string_view Reason) {

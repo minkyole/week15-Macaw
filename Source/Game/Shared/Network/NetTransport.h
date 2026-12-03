@@ -12,7 +12,9 @@ namespace Game {
         Welcome,
         Ready,
         Joined,
-        Rejected
+        Rejected,
+        MoveInput,
+        PawnSnapshot
     };
 
     struct FNetMessage {

@@ -10,8 +10,8 @@ namespace Game {
 
     namespace {
         constexpr std::size_t HeaderSize{3};
-        constexpr std::size_t MaxPayloadSize{2048};
-        constexpr std::size_t MaxBufferSize{8192};
+        constexpr std::size_t MaxPayloadSize{8192};
+        constexpr std::size_t MaxBufferSize{32768};
 
         bool SetNonBlocking(SOCKET Socket) {
             u_long Enabled{1};
@@ -86,6 +86,8 @@ namespace Game {
 
     FNetConnection::FNetConnection(Uint64 Socket)
         : mSocket{Socket} {
+        const int NoDelay{1};
+        setsockopt(static_cast<SOCKET>(mSocket), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&NoDelay), sizeof(NoDelay));
     }
 
     FNetConnection::~FNetConnection() {

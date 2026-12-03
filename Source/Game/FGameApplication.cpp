@@ -13,14 +13,11 @@
 #include "Core/Stats.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "Engine/AActor.h"
-#include "Engine/ACameraActor.h"
 #include "Engine/APlayerCameraManager.h"
-#include "Engine/APlayerStart.h"
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/Landscape/ALandscape.h"
 #include "Engine/SceneSerializer.h"
-#include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
 #include "Network/NetProtocol.h"
 
@@ -57,31 +54,6 @@ namespace Game {
             return false;
         }
 
-        bool PrepareNetworkView(Engine::UWorld& World) {
-            if (World.GetActiveCamera() != nullptr) {
-                return true;
-            }
-
-            FVector Focus{};
-            for (const auto& Actor : World.GetPersistentLevel()->GetActors()) {
-                if (const auto* Start{CoreUObject::Cast<Engine::APlayerStart>(Actor.get())}) {
-                    Focus = Start->GetActorLocation();
-                    break;
-                }
-            }
-
-            auto* Camera{CoreUObject::Cast<Engine::ACameraActor>(World.SpawnActor(Engine::ACameraActor::StaticClass()))};
-            if (Camera == nullptr) {
-                return false;
-            }
-
-            FTransform View{};
-            View.mLocation = Focus + FVector{-8.0f, 0.0f, 5.0f};
-            View.mRotation = FRotator{-28.0f, 0.0f, 0.0f}.Quaternion();
-            Camera->SetActorTransform(View);
-            auto* Component{Camera->GetCameraComponent()};
-            return Component != nullptr && World.SetActiveCamera(Component);
-        }
     }
 
     /**
@@ -115,20 +87,24 @@ namespace Game {
         mTimer.Tick();
 
         while (mPlatform.PumpMessages()) {
-            if (mServerConnection != nullptr && !mServerConnection->Poll()) {
-                MACAW_LOG(LogGame, Warning, "Disconnected from the server.");
-                break;
+            const Core::FTime DeltaTime{mTimer.Tick()};
+            const bool Minimized{mPlatform.IsMinimized()};
+            Core::FInput& Input{mPlatform.GetInput()};
+            Input.SetGameInputEnabled(!Minimized);
+            if (mServerConnection != nullptr) {
+                auto* World{mEngine.GetWorld()};
+                if (World == nullptr || !mClientSession.Tick(*World, *mServerConnection, Input, DeltaTime.GetBase(), Error)) {
+                    MACAW_LOG(LogGame, Warning, "{}", World != nullptr ? Error : "The client lost its game world.");
+                    break;
+                }
             }
-            if (mPlatform.IsMinimized()) {
-                mPlatform.GetInput().SetGameInputEnabled(false);
-                mTimer.Tick();
+            if (Minimized) {
                 MsgWaitForMultipleObjects(0, nullptr, false, 16, QS_ALLINPUT);
 
                 continue;
             }
 
             const Core::FScopedStatFrame StatFrame{};
-            const Core::FTime DeltaTime{mTimer.Tick()};
 
             mRenderer.BeginFrame(mPlatform.GetWidth(), mPlatform.GetHeight());
 
@@ -136,12 +112,10 @@ namespace Game {
                 return ReportFailure("Cannot resize the game viewport");
             }
 
-            mPlatform.GetInput().SetGameInputEnabled(true);
-
 			Engine::UWorld* InputWorld{mEngine.GetWorld()};
 
             if (InputWorld != nullptr && InputWorld->GetPlayState() == Engine::EWorldPlayState::Playing) {
-                mGameClient.ProcessInput(mPlatform.GetInput(), DeltaTime.GetBase());
+                mGameClient.ProcessInput(Input, DeltaTime.GetBase());
             }
 
             mEngine.Tick(DeltaTime, false);
@@ -426,11 +400,6 @@ namespace Game {
         if (!Game::LoadRuntimeWorld(mEngine, mProject, Scene, Engine::ENetMode::Client, Error)) {
             return false;
         }
-        if (!PrepareNetworkView(*mEngine.GetWorld())) {
-            Error = "Cannot create a view for the server map.";
-            return false;
-        }
-
         Game::FNetMessage Joined{};
         mServerConnection->Queue(Game::ENetMessage::Ready, LocalMap);
         if (!WaitForServerMessage(*mServerConnection, Game::ENetMessage::Joined, Joined, Error)) {
@@ -444,6 +413,10 @@ namespace Game {
         Core::FGuid PawnId{};
         if (PlayerSeparator == Core::FString::npos || Parsed.ec != std::errc{} || Parsed.ptr != End || PlayerId == 0 || !Core::FGuid::Parse(Joined.mPayload.substr(PlayerSeparator + 1), PawnId) || !PawnId.IsValid()) {
             Error = "Server returned an invalid player assignment.";
+            return false;
+        }
+        if (!mClientSession.Start(*mEngine.GetWorld(), PlayerId)) {
+            Error = "Cannot create a view for the server map.";
             return false;
         }
 

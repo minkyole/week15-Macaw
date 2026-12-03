@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreUObject/TObjectRef.h"
+#include "Network/NetProtocol.h"
 #include "Network/NetTransport.h"
 
 #include <chrono>
@@ -30,6 +31,8 @@ namespace Game {
             std::unique_ptr<Game::FNetConnection> mConnection{};
             CoreUObject::TObjectRef<Engine::APlayerController> mController{};
             std::chrono::steady_clock::time_point mDeadline{};
+            std::chrono::steady_clock::time_point mLastMoveTime{};
+            Game::FPlayerMove mMove{};
             Game::FServerSession::EState mState{Game::FServerSession::EState::AwaitHello};
             Uint64 mPlayerId{};
         };
@@ -44,11 +47,13 @@ namespace Game {
         bool Listen(const Game::FLaunchOptions& Options, Core::FString& Error);
         std::uint16_t GetListenPort() const;
         bool Tick(Core::FString& Error);
+        bool ReplicatePawns(Core::FString& Error);
 
     private:
         bool RefreshMap(Core::FString& Error);
         bool PollPeer(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
+        void ApplyPlayerMove(Game::FServerSession::FPeer& Peer);
         bool Reject(Game::FServerSession::FPeer& Peer, std::string_view Reason);
         void RemovePlayer(Game::FServerSession::FPeer& Peer);
 
