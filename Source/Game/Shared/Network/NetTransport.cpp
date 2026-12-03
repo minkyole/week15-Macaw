@@ -173,6 +173,15 @@ namespace Game {
         return mListener != INVALID_SOCKET;
     }
 
+    std::uint16_t FNetDriver::GetListenPort() const {
+        sockaddr_in Address{};
+        int Length{sizeof(Address)};
+        if (mListener == INVALID_SOCKET || getsockname(static_cast<SOCKET>(mListener), reinterpret_cast<sockaddr*>(&Address), &Length) != 0) {
+            return 0;
+        }
+        return ntohs(Address.sin_port);
+    }
+
     std::unique_ptr<Game::FNetConnection> FNetDriver::Accept() {
         const SOCKET Socket{accept(static_cast<SOCKET>(mListener), nullptr, nullptr)};
         if (Socket == INVALID_SOCKET) {

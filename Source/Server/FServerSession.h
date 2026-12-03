@@ -42,6 +42,7 @@ namespace Game {
 
     public:
         bool Listen(const Game::FLaunchOptions& Options, Core::FString& Error);
+        std::uint16_t GetListenPort() const;
         bool Tick(Core::FString& Error);
 
     private:

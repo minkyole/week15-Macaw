@@ -5,9 +5,11 @@
  */
 
 #include "Editor/FPlayInEditorSession.h"
+#include "Asset/FAssetManager.h"
 #include "Core/Literals/UnitLiterals.h"
 #include "Editor/FEditorViewport.h"
 #include "FPlayInEditorWindow.h"
+#include "FMultiplayerPlaySession.h"
 #include "Engine/Engine.h"
 #include "Engine/FProject.h"
 #include "Engine/UWorld.h"
@@ -34,7 +36,8 @@ namespace Editor {
      * @brief 전달받은 설정과 의존성으로 FPlayInEditorSession의 초기 상태를 구성합니다.
      */
     Editor::FPlayInEditorSession::FPlayInEditorSession(Engine::UEngine* Engine, Editor::FEditorContext* Context, Editor::FEditorViewport* Viewport)
-		: mEngine{Engine},
+		: mMultiplayerSession{std::make_unique<Editor::FMultiplayerPlaySession>()},
+		  mEngine{Engine},
 		  mContext{Context},
 		  mViewport{Viewport},
 		  mInspectionContext{Engine},
@@ -45,7 +48,7 @@ namespace Editor {
      * @brief 객체의 수명을 끝내고 소유한 자원을 정리합니다.
      */
     Editor::FPlayInEditorSession::~FPlayInEditorSession() {
-        Stop();
+        Stop(true);
     }
 
     const FPlayInEditorSession::FOptions& FPlayInEditorSession::GetOptions() const {
@@ -53,7 +56,7 @@ namespace Editor {
     }
 
     bool FPlayInEditorSession::SetOptions(const FOptions& Options) {
-        if (IsActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320) {
+        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || Options.mClientCount == 0 || Options.mClientCount > Editor::MaxMultiplayerPlayClients) {
             return false;
         }
 
@@ -77,8 +80,12 @@ namespace Editor {
      * @brief 편집 월드와 뷰포트 상태가 PIE 시작 조건을 만족하는지 검사합니다.
      */
     bool Editor::FPlayInEditorSession::CanStart(EMode Mode) const {
-		if (mEngine == nullptr || mContext == nullptr || mViewport == nullptr || IsActive() || mEngine->IsDispatching() || mContext->IsChangingState() || mContext->IsSceneEditActive() || !mContext->CanEditWorld() || mContext->GetWorld()->GetPersistentLevel() == nullptr || mViewport->GetClient()->GetGizmo().IsDragging()) {
+		if (mEngine == nullptr || mContext == nullptr || mViewport == nullptr || IsActive() || IsMultiplayerActive() || mEngine->IsDispatching() || mContext->IsChangingState() || mContext->IsSceneEditActive() || !mContext->CanEditWorld() || mContext->GetWorld()->GetPersistentLevel() == nullptr || mViewport->GetClient()->GetGizmo().IsDragging()) {
 			return false;
+		}
+
+		if (Mode == EMode::Play && mOptions.mMultiplayer) {
+			return mContext->GetProject() != nullptr;
 		}
 
 		if (Mode == EMode::Simulate || mContext->GetWorld()->GetActiveCamera() != nullptr) {
@@ -107,6 +114,10 @@ namespace Editor {
      * @brief 편집 월드를 복제하여 PIE를 시작하고 뷰포트 입력과 조회 대상을 연결합니다.
      */
     bool Editor::FPlayInEditorSession::Start(Core::FInput* Input, EMode Mode) {
+        if (Mode == EMode::Play && mOptions.mMultiplayer) {
+            return CanStart(Mode) && StartMultiplayer();
+        }
+
         const bool Playing{Mode == EMode::Play};
 
         if (!CanStart(Mode)) {
@@ -274,7 +285,12 @@ namespace Editor {
     /**
      * @brief PIE 실행을 종료하고 복제 월드와 객체 대응표를 정리한 뒤 편집 상태를 복원합니다.
      */
-    bool Editor::FPlayInEditorSession::Stop() {
+    bool Editor::FPlayInEditorSession::Stop(bool WaitForMultiplayer) {
+        if (IsMultiplayerActive()) {
+            mMultiplayerSession->Stop(WaitForMultiplayer);
+            return true;
+        }
+
         if (!IsActive()) {
             return false;
         }
@@ -347,6 +363,11 @@ namespace Editor {
      * @brief PIE 월드의 유효성을 검사하고 지연된 종료 요청을 처리합니다.
      */
     void Editor::FPlayInEditorSession::Update() {
+        if (IsMultiplayerActive()) {
+            UpdateMultiplayer();
+            return;
+        }
+
         if (!IsActive() || mTransitioning || mEngine->IsDispatching()) {
             return;
         }
@@ -412,6 +433,12 @@ namespace Editor {
         }
     }
 
+    void Editor::FPlayInEditorSession::UpdateMultiplayer() {
+        if (IsMultiplayerActive()) {
+            mMultiplayerSession->Update(*mContext);
+        }
+    }
+
     /**
      * @brief PIE 게임 뷰포트에 프레임 입력과 경과 시간을 전달합니다.
      */
@@ -445,6 +472,36 @@ namespace Editor {
      */
     bool Editor::FPlayInEditorSession::IsActive() const {
         return mTransitioning || mPlayWorld.IsValid();
+    }
+
+    bool Editor::FPlayInEditorSession::IsMultiplayerActive() const {
+        return mMultiplayerSession->IsActive();
+    }
+
+    Core::FString Editor::FPlayInEditorSession::GetMultiplayerStatus() const {
+        return mMultiplayerSession->GetStatus();
+    }
+
+    bool Editor::FPlayInEditorSession::StartMultiplayer() {
+        const auto& ScenePath{mContext->GetScenePath()};
+        std::error_code Code{};
+        if (ScenePath.empty() || !std::filesystem::is_regular_file(ScenePath, Code)) {
+            mContext->AddLog("Save the current level before starting multiplayer play.");
+            return false;
+        }
+
+        const Engine::FProject& Project{*mContext->GetProject()};
+        Core::FString Error{};
+        const auto Scene{Project.GetAssets()->GetRelativePath(ScenePath, Error)};
+        if (Scene.empty() || !mMultiplayerSession->Start(Project.GetFilePath(), Scene, mOptions.mClientCount, Error)) {
+            mContext->AddLog(Error);
+            return false;
+        }
+
+        if (mContext->HasUnsavedSceneEdits()) {
+            mContext->AddLog("Multiplayer play is using the last saved version of this level.");
+        }
+        return true;
     }
 
     bool Editor::FPlayInEditorSession::IsSimulating() const {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Guid.h"
 #include "Engine/ENetMode.h"
 
 #include <filesystem>
@@ -16,6 +17,8 @@ namespace Game {
     struct FLaunchOptions {
         std::filesystem::path mProjectFile{};
         Core::FString mHost{};
+        Core::FString mMap{};
+        Core::FGuid mEditorSession{Core::FGuid::Null()};
         std::uint16_t mPort{Game::DefaultNetPort};
     };
 

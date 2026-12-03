@@ -29,7 +29,7 @@ end
 
 workspace "Macaw"
     location "."
-    configurations { "Debug", "Release", "ObjViewerDebug", "ObjViewerRelease" }
+    configurations { "Debug", "Release", "ObjViewerDebug", "ObjViewerRelease", "ServerDebug", "ServerRelease" }
     platforms { "x64" }
     defaultplatform "x64"
     startproject "Macaw"
@@ -55,6 +55,7 @@ filter "configurations:ObjViewer*"
 filter {}
 
 local Modules = json.decode(io.readfile("ModuleDependencies.json"))
+local DesktopProjects = { Editor = true, Macaw = true, MacawGame = true, NativeIDE = true, Platform = true, Renderer = true, Shaders = true, TGL = true, Viewer = true }
 
 --[[!
 @brief 모듈과 공개 의존 모듈의 공개·생성 헤더 경로를 중복 없이 추가합니다.
@@ -98,6 +99,14 @@ local function Configure(Name, Kind)
         buildoptions { "/utf-8", "/Zc:preprocessor", "/permissive-" }
         multiprocessorcompile "On"
         warnings "Extra"
+
+    if DesktopProjects[Name] then
+        filter "configurations:Server*"
+            excludefrombuild "On"
+        filter {}
+    else
+        configmap { ServerDebug = "Debug", ServerRelease = "Release" }
+    end
 end
 
 Configure("MacawHeaderTool", "ConsoleApp")
@@ -256,7 +265,7 @@ ConfigureRuntimeExecutable("Macaw", "WindowedApp", "Source/App")
     includedirs { GetGeneratedDirectory("App") }
     UseHeaderTool("App")
     links { "Editor", "oleaut32" }
-    dependson { "MacawGame" }
+    dependson { "MacawGame", "MacawServer" }
     files { "Source/App/**.rc", "Resources/Editor.rc", "Macaw.ico" }
     resincludedirs { "." }
     postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageRuntimeContent.ps1" -RuntimeDirectory "%{cfg.targetdir}" -WorkspaceRoot "%{wks.location}." -IncludeTemplates' }

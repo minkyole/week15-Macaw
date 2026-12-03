@@ -35,8 +35,17 @@ namespace Game {
             return false;
         }
 
-        MACAW_LOG(LogServerSession, Log, "Listening on {}:{} (TCP).", Options.mHost, Options.mPort);
+        const std::uint16_t Port{GetListenPort()};
+        if (Port == 0) {
+            Error = "Cannot determine the listening port.";
+            return false;
+        }
+        MACAW_LOG(LogServerSession, Log, "Listening on {}:{} (TCP).", Options.mHost, Port);
         return true;
+    }
+
+    std::uint16_t FServerSession::GetListenPort() const {
+        return mDriver.GetListenPort();
     }
 
     bool FServerSession::Tick(Core::FString& Error) {

@@ -51,6 +51,7 @@ namespace Game {
 
     public:
         bool Listen(const Core::FString& Host, std::uint16_t Port, Core::FString& Error);
+        std::uint16_t GetListenPort() const;
         std::unique_ptr<Game::FNetConnection> Accept();
         std::unique_ptr<Game::FNetConnection> Connect(const Core::FString& Host, std::uint16_t Port, Core::FString& Error);
 

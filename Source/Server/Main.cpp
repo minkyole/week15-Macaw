@@ -1,6 +1,7 @@
 #include "GameRuntime.h"
 #include "FServerSession.h"
 #include "Core/Base/ErrorHandler.h"
+#include "Core/FEditorPlayChannel.h"
 #include "Core/FilePath.h"
 #include "Core/Log/Log.h"
 #include "Core/Log/OutputDeviceRedirector.h"
@@ -47,7 +48,7 @@ namespace {
         return 1;
     }
 
-    int TickServer(Engine::UEngine& Engine, Game::FServerSession& Session) {
+    int TickServer(Engine::UEngine& Engine, Game::FServerSession& Session, const Core::FEditorPlayChannel& EditorChannel) {
         using FClock = std::chrono::steady_clock;
         constexpr int TickRate{30};
         constexpr Core::FTime DeltaTime{Core::FTime::FromBase(1.0f / TickRate)};
@@ -57,7 +58,7 @@ namespace {
 
         for (;;) {
             std::this_thread::sleep_until(NextTick);
-            if (StopRequested.load()) {
+            if (StopRequested.load() || EditorChannel.IsStopRequested()) {
                 break;
             }
 
@@ -92,6 +93,11 @@ namespace {
     }
 
     int RunServer(const Game::FLaunchOptions& Options) {
+        Core::FEditorPlayChannel EditorChannel{};
+        if (Options.mEditorSession.IsValid() && !EditorChannel.Open(Options.mEditorSession)) {
+            return ReportFailure("Cannot open the editor multiplayer channel");
+        }
+
         Game::RegisterRuntimeTypes();
 
         Engine::FProject Project{};
@@ -106,7 +112,8 @@ namespace {
         if (!Engine.Initialize()) {
             return ReportFailure("Cannot initialize the dedicated server engine");
         }
-        if (!Game::LoadRuntimeWorld(Engine, Project, Project.GetStartupScene(), Engine::ENetMode::DedicatedServer, Error)) {
+        const Core::FString& Scene{Options.mMap.empty() ? Project.GetStartupScene() : Options.mMap};
+        if (!Game::LoadRuntimeWorld(Engine, Project, Scene, Engine::ENetMode::DedicatedServer, Error)) {
             return ReportFailure(Error);
         }
         if (!Engine.GetWorld()->BeginPlay()) {
@@ -118,8 +125,9 @@ namespace {
             return ReportFailure(Error);
         }
 
-        MACAW_LOG(LogServer, Log, "Game world started from '{}'.", Project.GetStartupScene());
-        return TickServer(Engine, Session);
+        MACAW_LOG(LogServer, Log, "Game world started from '{}'.", Scene);
+        EditorChannel.PublishPort(Session.GetListenPort());
+        return TickServer(Engine, Session, EditorChannel);
     }
 
 }
@@ -130,7 +138,7 @@ int wmain(int ArgumentCount, wchar_t** Arguments) {
 
     Game::FLaunchOptions Options{};
     if (!Game::ParseLaunchOptions(ArgumentCount, Arguments, true, Options)) {
-        return ReportFailure("Usage: MacawServer.exe [--project Project.mproject] [--listen IPv4[:port]]");
+        return ReportFailure("Usage: MacawServer.exe [--project Project.mproject] [--listen IPv4[:port]] [--map Maps/Scene.masset]");
     }
 
     const HRESULT ComResult{CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)};
