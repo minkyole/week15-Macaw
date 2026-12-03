@@ -14,6 +14,7 @@
 #include "CoreUObject/FObjectReference.h"
 #include "CoreUObject/UObject.h"
 #include "Engine/EWorldType.h"
+#include "Engine/ENetMode.h"
 #include "Engine/EWorldPlayState.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/FWorldHandle.h"
@@ -140,6 +141,7 @@ namespace Engine {
          * @return 컨텍스트 생성 시 지정한 월드 종류입니다.
          */
         Engine::EWorldType GetWorldType() const;
+        Engine::ENetMode GetNetMode() const;
 
         /**
          * @brief 현재 게임 실행 생명주기 상태를 반환합니다.
@@ -647,6 +649,7 @@ namespace Engine {
          * @brief 컨텍스트 생성 시 지정하는 월드의 용도입니다.
          */
         Engine::EWorldType mWorldType{Engine::EWorldType::Editor};
+        Engine::ENetMode mNetMode{Engine::ENetMode::Standalone};
 
         /**
          * @brief 월드가 관리하는 현재 게임 실행 상태입니다.

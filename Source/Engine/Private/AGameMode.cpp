@@ -40,7 +40,7 @@ namespace Engine {
 	void AGameMode::InitGame(const Core::FString& IncomingPlayerStartTag) {
 		Engine::UWorld* World{GetWorld()};
 
-		if (World == nullptr) {
+		if (World == nullptr || World->GetNetMode() == Engine::ENetMode::DedicatedServer) {
 			return;
 		}
 

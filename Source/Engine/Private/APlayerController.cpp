@@ -75,6 +75,10 @@ namespace Engine {
 		mPawn = InPawn;
 		mControlRotation = FRotator{InPawn->GetActorTransform().mRotation};
 
+		if (World != nullptr && World->GetNetMode() == Engine::ENetMode::DedicatedServer) {
+			return true;
+		}
+
 		if (World != nullptr) {
 			World->SetInputTarget(InPawn);
 		}
