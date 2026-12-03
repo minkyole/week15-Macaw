@@ -26,7 +26,10 @@ namespace Engine {
 		// 월드 BeginPlay 시점에 컨트롤러, HUD, 플레이어 폰을 구성
 		virtual void InitGame(const Core::FString& IncomingPlayerStartTag);
 
+		virtual bool PreLogin(Core::FString& Error) const;
 		virtual Engine::APlayerController* Login();
+		virtual bool PostLogin(Engine::APlayerController* Controller);
+		virtual bool HandleStartingNewPlayer(Engine::APlayerController* Controller);
 		virtual void Logout(Engine::APlayerController* Controller);
 
 		// 태그에 맞는 PlayerStart를 선택
@@ -56,6 +59,7 @@ namespace Engine {
 		Engine::AHUD* EnsureHUD(Engine::APlayerController* Controller);
 
 	private:
+		bool CanAcceptNetworkPlayer() const;
 		Engine::APlayerController* SpawnPlayerController();
 
 	private:

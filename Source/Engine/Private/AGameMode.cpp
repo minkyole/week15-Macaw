@@ -101,19 +101,27 @@ namespace Engine {
 		RestartPlayer(Controller, IncomingPlayerStartTag);
 	}
 
+	bool AGameMode::PreLogin(Core::FString& Error) const {
+		if (!CanAcceptNetworkPlayer()) {
+			Error = "The server world is not accepting players.";
+			return false;
+		}
+		return true;
+	}
+
 	Engine::APlayerController* AGameMode::Login() {
-		Engine::UWorld* World{GetWorld()};
-		if (World == nullptr || World->GetNetMode() != Engine::ENetMode::DedicatedServer || World->GetPlayState() != Engine::EWorldPlayState::Playing) {
-			return nullptr;
-		}
+		return CanAcceptNetworkPlayer() ? SpawnPlayerController() : nullptr;
+	}
 
-		Engine::APlayerController* Controller{SpawnPlayerController()};
-		if (Controller != nullptr && !RestartPlayer(Controller, {})) {
-			Logout(Controller);
-			return nullptr;
-		}
+	bool AGameMode::PostLogin(Engine::APlayerController* Controller) {
+		return CanAcceptNetworkPlayer() && HandleStartingNewPlayer(Controller);
+	}
 
-		return Controller;
+	bool AGameMode::HandleStartingNewPlayer(Engine::APlayerController* Controller) {
+		if (Controller == nullptr || Controller->GetWorld() != GetWorld() || Controller->IsPendingDestroy()) {
+			return false;
+		}
+		return Controller->GetPawn() != nullptr || RestartPlayer(Controller, {});
 	}
 
 	void AGameMode::Logout(Engine::APlayerController* Controller) {
@@ -354,6 +362,11 @@ namespace Engine {
 		}
 
 		return SpawnPlayerController();
+	}
+
+	bool AGameMode::CanAcceptNetworkPlayer() const {
+		const Engine::UWorld* World{GetWorld()};
+		return World != nullptr && World->GetPersistentLevel() != nullptr && World->GetNetMode() == Engine::ENetMode::DedicatedServer && World->GetPlayState() == Engine::EWorldPlayState::Playing;
 	}
 
 	Engine::APlayerController* AGameMode::SpawnPlayerController() {
