@@ -35,6 +35,20 @@ namespace {
     constexpr ImGuiTreeNodeFlags StateTreeRowFlags{ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_FramePadding
         | ImGuiTreeNodeFlags_SpanLabelWidth | ImGuiTreeNodeFlags_DrawLinesFull};
 
+    bool DrawDetailsSection(const char* Label, ImGuiID StorageId = 0) {
+        const ImVec4 Background{ImGui::GetStyleColorVec4(ImGuiCol_WindowBg)};
+        const ImVec4 Text{ImGui::GetStyleColorVec4(ImGuiCol_Text)};
+        ImGui::PushStyleColor(ImGuiCol_Header, ImLerp(Background, Text, 0.055f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImLerp(Background, Text, 0.09f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImLerp(Background, Text, 0.13f));
+        if (StorageId != 0) {
+            ImGui::SetNextItemStorageID(StorageId);
+        }
+        const bool Open{ImGui::CollapsingHeader(Label, ImGuiTreeNodeFlags_DefaultOpen)};
+        ImGui::PopStyleColor(3);
+        return Open;
+    }
+
     ImU32 GetStateColor(const Engine::FStateTreeState& State, bool Entry) {
         if (State.mColor == Engine::FStateTreeState::DefaultColor) {
             return Entry ? EntryStateColor : StateColor;
@@ -405,6 +419,13 @@ void FStateTreeEditorToolkit::DrawToolbar() {
         mIssues = mDefinition.Validate();
         mMessage = mIssues.empty() ? "StateTree is valid." : "Select an issue in Details.";
     }
+    auto& Tabs{GetToolkitHost().GetTabManager()};
+    if (!Tabs.IsVisible("States")) {
+        ImGui::SameLine();
+        if (ImGui::Button("Show States")) {
+            Tabs.TryInvokeTab("States");
+        }
+    }
     if (!mMessage.empty()) {
         ImGui::SameLine();
         ImGui::TextUnformatted(mMessage.c_str());
@@ -432,48 +453,50 @@ void FStateTreeEditorToolkit::DrawStates() {
     const auto* Selected{Selection.size() == 1 ? std::get_if<TGL::FNodeId>(&Selection.front()) : nullptr};
     const Uint32 SelectedState{Selected != nullptr ? static_cast<Uint32>(Selected->Get()) : 0};
     std::optional<FStateInsertion> Insertion{};
-    ImGui::BeginDisabled(!mContext.CanEditWorld());
-    if (ImGui::Button("+ Add State")) {
-        ImGui::OpenPopup("Add state");
-    }
-    ImGui::EndDisabled();
-    if (ImGui::BeginPopup("Add state")) {
-        Insertion = DrawAddStateMenu(mDefinition.FindState(SelectedState));
-        ImGui::EndPopup();
+    constexpr auto AddIcon{EditorStyle::EIcon::Add};
+    if (EditorStyle::LabelButton("Add State", &AddIcon, false, mContext.CanEditWorld(),
+            "Add a state after the selection, or at the top level when no state is selected.")) {
+        const auto* Anchor{mDefinition.FindState(SelectedState)};
+        Insertion = Anchor != nullptr ? FStateInsertion{Anchor->mParent, Anchor->mId} : FStateInsertion{};
     }
     ImGui::Separator();
 
-    FStatesByParent StatesByParent{};
-    for (const auto& State : mDefinition.mStates) {
-        StatesByParent[State.mParent].push_back(&State);
-    }
-    std::unordered_set<Uint32> RevealAncestors{};
-    for (const auto* State{mDefinition.FindState(mRevealState)}; State != nullptr && State->mParent != 0;
-        State = mDefinition.FindState(State->mParent)) {
-        if (!RevealAncestors.insert(State->mParent).second) {
-            break;
+    if (ImGui::BeginChild("##StateList")) {
+        FStatesByParent StatesByParent{};
+        for (const auto& State : mDefinition.mStates) {
+            StatesByParent[State.mParent].push_back(&State);
         }
-    }
+        std::unordered_set<Uint32> RevealAncestors{};
+        for (const auto* State{mDefinition.FindState(mRevealState)}; State != nullptr && State->mParent != 0;
+            State = mDefinition.FindState(State->mParent)) {
+            if (!RevealAncestors.insert(State->mParent).second) {
+                break;
+            }
+        }
 
-    if (mRevealState != 0) {
-        ImGui::SetNextItemOpen(true);
+        if (mRevealState != 0) {
+            ImGui::SetNextItemOpen(true);
+        }
+        const ImGuiID RootId{ImGui::GetID("##Root")};
+        const bool RootOpen{ImGui::TreeNodeEx("##Root", StateTreeRowFlags | ImGuiTreeNodeFlags_DefaultOpen, "%s", "")};
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        if (DrawStateBadge("Root", EditorStyle::EIcon::Outliner, RootColor)) {
+            ImGui::GetStateStorage()->SetInt(RootId, !RootOpen);
+        }
+        ImGui::SetItemTooltip("Top-level states");
+        if (ImGui::BeginPopupContextItem("Root actions")) {
+            if (const auto Action{DrawAddStateMenu(nullptr)}) {
+                Insertion = Action;
+            }
+            ImGui::EndPopup();
+        }
+        if (RootOpen) {
+            DrawStateRows(0, StatesByParent, RevealAncestors, SelectedState, Insertion);
+            ImGui::TreePop();
+        }
+        mRevealState = 0;
     }
-    const ImGuiID RootId{ImGui::GetID("##Root")};
-    const bool RootOpen{ImGui::TreeNodeEx("##Root", StateTreeRowFlags | ImGuiTreeNodeFlags_DefaultOpen, "%s", "")};
-    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
-    if (DrawStateBadge("Root", EditorStyle::EIcon::Outliner, RootColor)) {
-        ImGui::GetStateStorage()->SetInt(RootId, !RootOpen);
-    }
-    ImGui::SetItemTooltip("Top-level states");
-    if (ImGui::BeginPopupContextItem("Root actions")) {
-        Insertion = DrawAddStateMenu(nullptr);
-        ImGui::EndPopup();
-    }
-    if (RootOpen) {
-        DrawStateRows(0, StatesByParent, RevealAncestors, SelectedState, Insertion);
-        ImGui::TreePop();
-    }
-    mRevealState = 0;
+    ImGui::EndChild();
 
     if (Insertion && mContext.CanEditWorld()) {
         const float Offset{static_cast<float>(mDefinition.mStates.size()) * 26.0f};
@@ -650,7 +673,7 @@ bool FStateTreeEditorToolkit::DrawKeyPicker(const char* Label, Uint32& Id, Engin
 }
 
 void FStateTreeEditorToolkit::DrawDetails() {
-    if (!mIssues.empty() && ImGui::CollapsingHeader("Validation issues", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (!mIssues.empty() && DrawDetailsSection("Validation issues")) {
         for (const auto& Issue : mIssues) {
             if (ImGui::Selectable(Issue.mMessage.c_str())) {
                 if (Issue.mTransition != 0) {
@@ -704,9 +727,8 @@ void FStateTreeEditorToolkit::DrawDetails() {
 }
 
 void FStateTreeEditorToolkit::DrawStateDetails(Engine::FStateTreeState& State) {
-    constexpr ImGuiTreeNodeFlags SectionFlags{ImGuiTreeNodeFlags_DefaultOpen};
     bool Changed{};
-    if (ImGui::CollapsingHeader("State", SectionFlags)) {
+    if (DrawDetailsSection("State")) {
         ImGui::BeginDisabled(!mContext.CanEditWorld());
         Changed = EditName("Name", State.mName);
         Changed = EditStateColor(State, State.mId == mDefinition.mEntry) || Changed;
@@ -720,7 +742,7 @@ void FStateTreeEditorToolkit::DrawStateDetails(Engine::FStateTreeState& State) {
         ImGui::Text("Parent: %s", Parent != nullptr ? Parent->mName.c_str() : "Root");
     }
 
-    if (ImGui::CollapsingHeader("Tasks (1)", SectionFlags)) {
+    if (DrawDetailsSection("Tasks (1)")) {
         ImGui::BeginDisabled(!mContext.CanEditWorld());
         Changed = EditEnum("Type", State.mTask, Tasks) || Changed;
         if (State.mTask == Engine::EStateTreeTask::Wait) {
@@ -744,7 +766,6 @@ void FStateTreeEditorToolkit::DrawStateDetails(Engine::FStateTreeState& State) {
 }
 
 void FStateTreeEditorToolkit::DrawStateTransitions(Engine::FStateTreeState& State) {
-    constexpr ImGuiTreeNodeFlags SectionFlags{ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_CollapsingHeader};
     const ImGuiID HeaderId{ImGui::GetID("##Transitions")};
     const float ButtonWidth{ImGui::GetFrameHeight()};
     if (!ImGui::BeginTable("##TransitionsHeader", 2, ImGuiTableFlags_NoSavedSettings | ImGuiTableFlags_NoPadOuterX)) {
@@ -754,8 +775,8 @@ void FStateTreeEditorToolkit::DrawStateTransitions(Engine::FStateTreeState& Stat
     ImGui::TableSetupColumn("Add", ImGuiTableColumnFlags_WidthFixed, ButtonWidth);
 
     ImGui::TableNextColumn();
-    ImGui::SetNextItemStorageID(HeaderId);
-    const bool ShowTransitions{ImGui::TreeNodeEx("##Transitions", SectionFlags, "Transitions (%zu)", State.mTransitions.size())};
+    const auto HeaderLabel{"Transitions (" + std::to_string(State.mTransitions.size()) + ")###Transitions"};
+    const bool ShowTransitions{DrawDetailsSection(HeaderLabel.c_str(), HeaderId)};
 
     ImGui::TableNextColumn();
     ImGui::BeginDisabled(!mContext.CanEditWorld());

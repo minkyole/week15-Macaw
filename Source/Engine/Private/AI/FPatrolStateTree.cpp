@@ -1,6 +1,6 @@
 #include "Engine/AI/FPatrolStateTree.h"
 
-#include "Engine/ACharacter.h"
+#include "Engine/Component/UCharacterMovementComponent.h"
 #include "Engine/Component/UPathFollowingComponent.h"
 
 namespace Engine {
@@ -19,7 +19,7 @@ namespace Engine {
         return true;
     }
 
-    void FPatrolStateTree::Tick(std::span<const FVector, 3> PatrolPoints, ACharacter& Character,
+    void FPatrolStateTree::Tick(std::span<const FVector, 3> PatrolPoints, UCharacterMovementComponent& Movement,
         UPathFollowingComponent& PathFollowing, float DeltaTime) {
         if (mState == nullptr || mDebug.mFinished) {
             return;
@@ -29,8 +29,8 @@ namespace Engine {
         if (TryTransition(EStateTreeTrigger::Tick, "Tick condition passed")) {
             if (WasMoving) {
                 PathFollowing.CancelMove();
-                if (auto* Movement{Character.GetCharacterMovement()}; Movement != nullptr && Movement->IsMovingOnGround()) {
-                    Movement->StopMovementImmediately();
+                if (Movement.IsMovingOnGround()) {
+                    Movement.StopMovementImmediately();
                 }
             }
             return;
@@ -44,7 +44,7 @@ namespace Engine {
                 mTaskReason = "Selected next patrol point";
                 break;
             case EStateTreeTask::MoveTo:
-                Result = UpdateMove(Character, PathFollowing, DeltaTime);
+                Result = UpdateMove(Movement, PathFollowing, DeltaTime);
                 break;
             case EStateTreeTask::Wait:
                 mElapsedWait += DeltaTime;
@@ -69,7 +69,13 @@ namespace Engine {
         }
     }
 
-    FPatrolStateTree::ETaskResult FPatrolStateTree::UpdateMove(ACharacter& Character,
+    void FPatrolStateTree::RestartCurrentMove() {
+        if (mState != nullptr && mState->mTask == EStateTreeTask::MoveTo) {
+            mEnteringState = true;
+        }
+    }
+
+    FPatrolStateTree::ETaskResult FPatrolStateTree::UpdateMove(UCharacterMovementComponent& Movement,
         UPathFollowingComponent& PathFollowing, float DeltaTime) {
         if (mEnteringState) {
             const auto* Destination{std::get_if<FVector>(&mBlackboard.mValues.at(mState->mKey))};
@@ -77,13 +83,13 @@ namespace Engine {
                 mTaskReason = "Destination is unset";
                 return ETaskResult::Failed;
             }
-            if (!PathFollowing.RequestMove(Character, *Destination)) {
+            if (!PathFollowing.RequestMove(Movement, *Destination)) {
                 mTaskReason = "Path request failed";
                 return ETaskResult::Failed;
             }
         }
 
-        const auto Status{PathFollowing.Advance(Character, DeltaTime)};
+        const auto Status{PathFollowing.Advance(Movement, DeltaTime)};
         if (Status == EPathFollowingStatus::Moving) {
             return ETaskResult::Running;
         }
@@ -92,8 +98,8 @@ namespace Engine {
             return ETaskResult::Succeeded;
         }
 
-        if (auto* Movement{Character.GetCharacterMovement()}; Movement != nullptr && Movement->IsMovingOnGround()) {
-            Movement->StopMovementImmediately();
+        if (Movement.IsMovingOnGround()) {
+            Movement.StopMovementImmediately();
         }
         mTaskReason = Status == EPathFollowingStatus::Blocked ? "Movement blocked" : "Movement cancelled";
         return ETaskResult::Failed;

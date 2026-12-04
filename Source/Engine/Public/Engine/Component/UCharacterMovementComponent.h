@@ -23,6 +23,10 @@ namespace Engine {
 		void EndPlay() override;
 		void StopMovementImmediately() override;
 
+		void EnableActorRootMovement();
+		void AddWalkingInput(const FVector& Input);
+		void ClearWalkingInput();
+
 		Engine::EMovementMode GetMovementMode() const;
 		bool SetMovementMode(Engine::EMovementMode Mode);
 
@@ -59,6 +63,9 @@ namespace Engine {
 
 		float GetRotationRateYaw() const;
 		bool SetRotationRateYaw(float RateDegreesPerSecond);
+
+	protected:
+		bool CanUseUpdatedComponent(const Engine::USceneComponent& Component) const override;
 
 	private:
 		FQuat ComputeNextRotation(const FQuat& CurrentRotation, const FVector& HorizontalVelocity, float DeltaTime) const;
@@ -98,6 +105,8 @@ namespace Engine {
 		float mRotationRateYaw{540.0f};
 
 		FVector mWalkingFloorNormal{0.0f, 0.0f, 1.0f};
+		FVector mActorWalkingInput{};
+		bool mAllowActorRootMovement{};
 	};
 
 }

@@ -7,8 +7,10 @@
 
 namespace Engine {
 
+	class AActor;
 	class ACharacter;
 	class FPrimitiveDrawInterface;
+	class UCharacterMovementComponent;
 
 	enum class EPathFollowingStatus : Uint8 {
 		Idle,
@@ -26,13 +28,16 @@ namespace Engine {
 
 	public:
 		bool RequestMove(Engine::ACharacter& Character, const FVector& Goal);
+		bool RequestMove(Engine::UCharacterMovementComponent& Movement, const FVector& Goal);
 		Engine::EPathFollowingStatus Advance(Engine::ACharacter& Character, float DeltaTime);
+		Engine::EPathFollowingStatus Advance(Engine::UCharacterMovementComponent& Movement, float DeltaTime);
 		void CancelMove();
+		bool HasActivePath() const;
 
 		void DrawMovementPath(Engine::FPrimitiveDrawInterface& DrawInterface, float Thickness) const;
 
 	private:
-		CoreUObject::TObjectRef<Engine::ACharacter> mMovingCharacter{};
+		CoreUObject::TObjectRef<Engine::AActor> mMovingActor{};
 		Core::TArray<FVector> mPoints{};
 		Index_t mPointIndex{};
 		float mBestDistance{};
