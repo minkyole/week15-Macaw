@@ -15,8 +15,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 
 using namespace Core::Literals;
@@ -96,6 +99,8 @@ namespace Asset {
         mMeshData = std::move(MeshData);
         mConvexElems.clear();
         mSimpleShapes = PhysicsRuntime::FKAggregateGeom{};
+        mWeldAttributes.clear();
+        mWeldAttributeStride = 0;
 
         ReleaseResources();
         RebuildBodySetup();
@@ -240,6 +245,42 @@ namespace Asset {
     }
 
     /**
+     * @brief GPU 정점 버퍼의 정점 수를 반환합니다.
+     */
+    Uint32 Asset::UStaticMesh::GetGpuVertexCount() const {
+        return static_cast<Uint32>(mGpuVertexSources.size());
+    }
+
+    /**
+     * @brief GPU 정점마다 그 정점을 만든 CPU 정점 번호를 반환합니다.
+     */
+    std::span<const Uint32> Asset::UStaticMesh::GetGpuVertexSources() const {
+        return mGpuVertexSources;
+    }
+
+    /**
+     * @brief 정점을 합칠 때 함께 비교할 정점별 추가 속성을 지정합니다.
+     */
+    bool Asset::UStaticMesh::SetVertexWeldAttributes(Core::TArray<std::byte> Attributes, Uint32 Stride) {
+        if (Stride == mWeldAttributeStride && Attributes == mWeldAttributes) {
+            return false;
+        }
+
+        mWeldAttributes = std::move(Attributes);
+        mWeldAttributeStride = Stride;
+        ReleaseResources();
+
+        return true;
+    }
+
+    /**
+     * @brief 정점을 합칠 때 비교할 추가 속성이 지정되어 있는지 반환합니다.
+     */
+    bool Asset::UStaticMesh::HasVertexWeldAttributes() const {
+        return mWeldAttributeStride > 0;
+    }
+
+    /**
      * @brief 메시에 포함된 UV 채널 수를 반환합니다.
      */
     Uint32 Asset::UStaticMesh::GetUVChannelCount() const {
@@ -298,6 +339,73 @@ namespace Asset {
             }
         }
 
+        // FBX 임포터는 삼각형 꼭짓점마다 정점을 따로 만들어(FFBXImporter.cpp:256) 정점 셰이더가 삼각형당 세 번 돌고 정점 재사용 캐시가 듣지 않습니다.
+        // GPU 버퍼만 모든 속성이 비트 단위로 같은 정점을 합쳐 만들고, CPU 데이터의 정점 번호는 피킹·천·물리가 쓰므로 그대로 둡니다.
+        const std::size_t UVStride{sizeof(Core::TStaticArray<float, 2>) * ChannelCount};
+        const bool HasWeldAttributes{mWeldAttributeStride > 0 && mWeldAttributes.size() == VertexCount * mWeldAttributeStride};
+        const std::size_t KeySize{sizeof(Positions[0]) + sizeof(Tangents[0]) + UVStride + sizeof(Colors[0]) + (HasWeldAttributes ? mWeldAttributeStride : 0)};
+        Core::TArray<char> Keys(VertexCount * KeySize);
+
+        for (Index_t Index{}; Index < VertexCount; ++Index) {
+            char* Key{Keys.data() + Index * KeySize};
+            std::memcpy(Key, Positions[Index].data(), sizeof(Positions[0]));
+            Key += sizeof(Positions[0]);
+            std::memcpy(Key, Tangents[Index].data(), sizeof(Tangents[0]));
+            Key += sizeof(Tangents[0]);
+            std::memcpy(Key, UVs[Index * ChannelCount].data(), UVStride);
+            Key += UVStride;
+            std::memcpy(Key, Colors[Index].data(), sizeof(Colors[0]));
+            Key += sizeof(Colors[0]);
+
+            if (HasWeldAttributes) {
+                std::memcpy(Key, mWeldAttributes.data() + Index * mWeldAttributeStride, mWeldAttributeStride);
+            }
+        }
+
+        Core::TArray<Uint32> Sources{};
+        Core::TArray<Uint32> Remap(VertexCount);
+        std::unordered_map<std::string_view, Uint32> FirstVertex{};
+        Sources.reserve(VertexCount);
+        FirstVertex.reserve(VertexCount);
+
+        for (Index_t Index{}; Index < VertexCount; ++Index) {
+            const std::string_view Key{Keys.data() + Index * KeySize, KeySize};
+            const auto [Found, Inserted]{FirstVertex.try_emplace(Key, static_cast<Uint32>(Sources.size()))};
+
+            if (Inserted) {
+                Sources.push_back(static_cast<Uint32>(Index));
+            }
+
+            Remap[Index] = Found->second;
+        }
+
+        // 처음 나온 순서로 번호를 매겨 인접 삼각형이 가까운 정점을 가리키게 합니다.
+        if (Sources.size() < VertexCount) {
+            Core::TArray<Core::TStaticArray<float, 3>> WeldedPositions(Sources.size());
+            Core::TArray<Core::TStaticArray<float, 7>> WeldedTangents(Sources.size());
+            Core::TArray<Core::TStaticArray<float, 2>> WeldedUVs(Sources.size() * ChannelCount);
+            Core::TArray<Core::TStaticArray<float, 4>> WeldedColors(Sources.size());
+
+            for (Index_t Welded{}; Welded < Sources.size(); ++Welded) {
+                const Index_t Source{Sources[Welded]};
+                WeldedPositions[Welded] = Positions[Source];
+                WeldedTangents[Welded] = Tangents[Source];
+                WeldedColors[Welded] = Colors[Source];
+                std::copy_n(UVs.begin() + Source * ChannelCount, ChannelCount, WeldedUVs.begin() + Welded * ChannelCount);
+            }
+
+            Positions = std::move(WeldedPositions);
+            Tangents = std::move(WeldedTangents);
+            UVs = std::move(WeldedUVs);
+            Colors = std::move(WeldedColors);
+        }
+
+        Core::TArray<Uint32> Indices{mMeshData.GetIndices()};
+
+        for (Uint32& Index : Indices) {
+            Index = Index < VertexCount ? Remap[Index] : Index;
+        }
+
         // 다섯 버퍼를 모두 만든 뒤에 교체하여 실패해도 기존 자원을 유지합니다.
         TMeshShaderVertexBuffer<Core::TStaticArray<float, 3>> PositionBuffer{};
         TMeshShaderVertexBuffer<Core::TStaticArray<float, 7>> TangentBuffer{};
@@ -306,7 +414,7 @@ namespace Asset {
         RenderCore::TIndexBuffer<Uint32> IndexBuffer{};
         Core::FString Error{};
 
-        if (!PositionBuffer.Create(Device, Positions, Error) || !TangentBuffer.Create(Device, Tangents, Error) || !UVBuffer.Create(Device, UVs, Error) || !ColorBuffer.Create(Device, Colors, Error) || !IndexBuffer.Create(Device, mMeshData.GetIndices(), Error)) {
+        if (!PositionBuffer.Create(Device, Positions, Error) || !TangentBuffer.Create(Device, Tangents, Error) || !UVBuffer.Create(Device, UVs, Error) || !ColorBuffer.Create(Device, Colors, Error) || !IndexBuffer.Create(Device, Indices, Error)) {
             return false;
         }
 
@@ -315,6 +423,7 @@ namespace Asset {
         mUVBuffer = std::move(UVBuffer);
         mColorBuffer = std::move(ColorBuffer);
         mIndexBuffer = std::move(IndexBuffer);
+        mGpuVertexSources = std::move(Sources);
 
         return true;
     }
@@ -323,6 +432,7 @@ namespace Asset {
      * @brief 소유한 GPU 리소스와 뷰를 해제하고 메모리 집계를 초기화합니다.
      */
     void Asset::UStaticMesh::ReleaseResources() {
+        mGpuVertexSources.clear();
         mPositionBuffer.Reset();
         mTangentBuffer.Reset();
         mUVBuffer.Reset();

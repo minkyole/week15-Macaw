@@ -17,7 +17,9 @@
 
 #include <d3d11.h>
 #include <filesystem>
+#include <cstddef>
 #include <memory>
+#include <span>
 #include "UStaticMesh.generated.h"
 
 namespace PhysicsRuntime {
@@ -132,6 +134,36 @@ namespace Asset {
          * @return 메시의 인덱스 개수를 나타내는 정수 값입니다.
          */
         Uint32 GetIndexCount() const;
+
+        /**
+         * @brief GPU 정점 버퍼의 정점 수를 반환합니다.
+         * @details 모든 속성이 같은 정점을 합쳐서 만들므로 CPU 정점 수(GetVertexCount)보다 작을 수 있습니다. CreateResources 이후에 유효합니다.
+         * @return GPU 정점 수입니다.
+         */
+        Uint32 GetGpuVertexCount() const;
+
+        /**
+         * @brief GPU 정점마다 그 정점을 만든 CPU 정점 번호를 반환합니다.
+         * @details 메시 밖에서 정점별 GPU 데이터(스킨 가중치, 천 매핑)를 만들 때 같은 순서로 모으는 데 씁니다. CreateResources 이후에 유효합니다.
+         * @return 길이가 GetGpuVertexCount()인 CPU 정점 번호 배열입니다.
+         */
+        std::span<const Uint32> GetGpuVertexSources() const;
+
+        /**
+         * @brief 정점을 합칠 때 함께 비교할 정점별 추가 속성을 지정합니다.
+         * @details 스켈레탈 메시는 위치·법선·UV가 같아도 본 가중치가 다르면 합치면 안 되므로 가중치 바이트를 넘깁니다.
+         *          값이 바뀌면 GPU 자원을 해제해 다음 CreateResources에서 다시 만듭니다.
+         * @param[in] Attributes 정점 수 × Stride 바이트의 추가 속성입니다.
+         * @param[in] Stride 정점 하나의 추가 속성 바이트 수입니다.
+         * @return 값이 바뀌어 GPU 자원을 해제했으면 true입니다.
+         */
+        bool SetVertexWeldAttributes(Core::TArray<std::byte> Attributes, Uint32 Stride);
+
+        /**
+         * @brief 정점을 합칠 때 비교할 추가 속성이 지정되어 있는지 반환합니다.
+         * @return SetMeshData 이후 SetVertexWeldAttributes를 호출했으면 true입니다.
+         */
+        bool HasVertexWeldAttributes() const;
 
         /**
          * @brief 메시에 포함된 UV 채널 수를 반환합니다.
@@ -265,6 +297,21 @@ namespace Asset {
          * @brief 삼각형 인덱스를 보관하는 소유 GPU 버퍼입니다.
          */
         RenderCore::TIndexBuffer<Uint32> mIndexBuffer{};
+
+        /**
+         * @brief GPU 정점마다 그 정점을 만든 CPU 정점 번호입니다.
+         */
+        Core::TArray<Uint32> mGpuVertexSources{};
+
+        /**
+         * @brief 정점을 합칠 때 함께 비교할 정점별 추가 속성 바이트입니다.
+         */
+        Core::TArray<std::byte> mWeldAttributes{};
+
+        /**
+         * @brief mWeldAttributes에서 정점 하나가 차지하는 바이트 수입니다.
+         */
+        Uint32 mWeldAttributeStride{};
     };
 
 }
