@@ -12,8 +12,10 @@ namespace Core {
 }
 
 namespace Engine {
+    class APawn;
     class FProject;
     class FWorldContext;
+    class UCharacterMovementComponent;
     class UEngine;
     class UWorld;
 }
@@ -34,6 +36,7 @@ namespace Game {
     void RegisterRuntimeTypes();
     std::unique_ptr<Engine::FWorldContext> LoadRuntimeWorldContext(const Engine::FProject& Project, const Core::FString& Scene, Engine::EWorldType WorldType, Engine::ENetMode NetMode, Core::FString& Error);
     bool LoadRuntimeWorld(Engine::UEngine& Engine, const Engine::FProject& Project, const Core::FString& Scene, Engine::ENetMode NetMode, Core::FString& Error);
+    Engine::UCharacterMovementComponent* FindNetworkCharacterMovement(const Engine::APawn* Pawn);
     void PublishEditorWorld(Core::FEditorPlayChannel& Channel, const Engine::UWorld& World, std::string_view Scene);
 
 }
