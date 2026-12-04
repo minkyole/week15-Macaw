@@ -47,6 +47,8 @@ namespace Renderer {
     class FShaderInstance;
     class FLightingResources;
     class FGpuSkinCache;
+    class FHzbOcclusion;
+    class FHzbOcclusionView;
     class FShadowResources;
     class FPostProcessResources;
     class FSkyResources;
@@ -290,6 +292,16 @@ namespace Renderer {
 
         void SetMeshLodEnabled(bool Enabled) override;
 
+        bool IsHzbOcclusionEnabled() const override;
+
+        void SetHzbOcclusionEnabled(bool Enabled) override;
+
+        /**
+         * @brief 지금 그리는 카메라 뷰에서 가림 판정에 쓸 HZB를 반환합니다.
+         * @return 불투명·반투명 패스를 그리는 동안만 유효하며, 없으면 nullptr입니다.
+         */
+        const Renderer::FHzbOcclusionView* GetActiveOcclusion() const;
+
         /**
          * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
          * @return 요청한 처리를 완료하면 true, 실패하면 false입니다.
@@ -501,6 +513,16 @@ namespace Renderer {
         std::unique_ptr<Renderer::FGpuSkinCache> mGpuSkinCache{};
 
         /**
+         * @brief 조명 패스 뒤 불투명 깊이로 HZB를 만들어 CPU로 회수하는 컴퓨트 자원입니다.
+         */
+        std::unique_ptr<Renderer::FHzbOcclusion> mHzbOcclusion{};
+
+        /**
+         * @brief 지금 그리는 뷰의 렌더 타깃이 회수한 HZB이며, 메시 패스가 가림 판정에 씁니다.
+         */
+        const Renderer::FHzbOcclusionView* mActiveOcclusion{};
+
+        /**
          * @brief 장면 컬러·깊이를 읽는 후처리 셰이더와 GPU 상태의 소유 객체입니다.
          */
         std::unique_ptr<Renderer::FPostProcessResources> mPostProcessResources{};
@@ -541,6 +563,12 @@ namespace Renderer {
          * @brief 거리에 따라 단순화한 메시 LOD를 고를지 여부이며, 콘솔 r.MeshLOD로 바꿉니다.
          */
         bool mMeshLod{true};
+
+        /**
+         * @brief 앞 프레임 불투명 깊이의 HZB로 가려진 프리미티브를 뺄지 여부이며, 콘솔 r.HZBOcclusion으로 바꿉니다.
+         * @details 언리얼은 기본으로 가림 컬링을 켜고(r.AllowOcclusionQueries), r.HZBOcclusion(SceneVisibility.cpp:123)이 HZB 방식을 고릅니다.
+         */
+        bool mHzbOcclusionCulling{true};
 
         /**
          * @brief 그림자 아틀라스 타일마다 그림자 생성 메시의 깊이를 기록하는 메시 패스입니다.

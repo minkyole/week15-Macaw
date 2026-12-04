@@ -8,6 +8,7 @@
 #include "FMeshPass.h"
 #include "FMeshPassParameters.h"
 
+#include "FHzbOcclusion.h"
 #include "FLandscapeViewLods.h"
 #include "FScene.h"
 #include "FScenePrimitive.h"
@@ -18,6 +19,7 @@
 #include "Core/Math/FBox.h"
 #include "Core/Math/FVector.h"
 #include "Core/Math/FVector4.h"
+#include "Core/Stats.h"
 #include "Engine/FSceneViewFamily.h"
 #include "Engine/Landscape/FLandscapeComponentSceneProxy.h"
 #include "Engine/Particles/FParticleRenderData.h"
@@ -148,6 +150,10 @@ namespace Renderer {
 
         Commands.reserve(Scene.GetPrimitives().size());
 
+        // 그림자 패스는 광원 시점이라 카메라 깊이로 만든 HZB를 쓰지 않습니다.
+        static Core::FStat OccludedPrimitives{"render", "HZB occluded primitives (sum of passes)"};
+        const Renderer::FHzbOcclusionView* Occlusion{GetType() != Renderer::EMeshPass::ShadowDepth && DirectionalShadowCull == nullptr && mRenderer != nullptr ? mRenderer->GetActiveOcclusion() : nullptr};
+
         const auto AddPrimitive{[&](const Renderer::FScenePrimitive& Primitive) {
             if (Primitive.mProxy->mText.has_value() || Primitive.mProxy->mSprite.has_value() || !Includes(Primitive, Family)) {
                 return;
@@ -156,6 +162,12 @@ namespace Renderer {
             const FBox& Bounds{Primitive.mProxy->mBounds};
             const bool Visible{DirectionalShadowCull != nullptr ? DirectionalShadowCull->Intersects(Bounds, Primitive.mProxy->mCastFarShadow) : IsVisible(ViewProjection, Bounds)};
             if (!Visible) {
+                return;
+            }
+
+            if (Occlusion != nullptr && Occlusion->IsOccluded(Bounds)) {
+                OccludedPrimitives.Add();
+
                 return;
             }
 

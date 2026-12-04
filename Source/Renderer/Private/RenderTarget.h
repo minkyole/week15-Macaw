@@ -10,6 +10,7 @@
 #include "Engine/FRenderTarget.h"
 #include "Asset/UTexture2D.h"
 #include "GBuffer.h"
+#include "FHzbOcclusion.h"
 #include "Core/Types.h"
 
 #include <d3d11.h>
@@ -141,6 +142,12 @@ namespace Renderer {
          */
         std::size_t GetResourceBytes() const;
 
+        /**
+         * @brief 이 타깃의 앞 프레임 깊이로 만든 HZB 기록을 반환합니다.
+         * @return 타깃이 소유하는 기록입니다.
+         */
+        Renderer::FHzbHistory& GetHzbHistory();
+
     private:
 
         /**
@@ -197,6 +204,11 @@ namespace Renderer {
          * @brief 데칼 적용 전 노멀을 읽기 위해 소유한 복사 텍스처입니다.
          */
         std::unique_ptr<Asset::UTexture2D> mDecalNormalSource{};
+
+        /**
+         * @brief 앞 프레임 불투명 깊이로 만든 HZB와 CPU 회수 링입니다. 뷰포트마다 카메라가 다르므로 타깃마다 따로 둡니다.
+         */
+        Renderer::FHzbHistory mHzbHistory{};
 
         /**
          * @brief 겹친 데칼의 누적 노멀을 읽기 위해 소유한 중간 텍스처입니다.
