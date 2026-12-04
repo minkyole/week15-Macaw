@@ -264,7 +264,7 @@ local function UpdateAnimation()
     end
     State.mMesh:SetAnimGraphFloat("Speed", State.mSpeed)
     State.mMesh:SetAnimGraphBool("IsInAir", not State.mGrounded)
-    -- 애님 그래프에 HasGun 변수를 추가하면 총 든 자세로 바뀝니다(지금은 변수가 없어 무시됨).
+    -- HasGun이면 애님 그래프가 Pistol Locomotion 상태(총 든 자세)로 바뀝니다.
     State.mMesh:SetAnimGraphBool("HasGun", State.mGunOut)
 end
 
@@ -280,13 +280,59 @@ end
 
 ------------------------------------------------------------------ 이동
 
+-- 스폰 지점이 바위나 지형에 조금이라도 묻히면 스윕 이동이 첫 프레임부터 막힙니다.
+-- 스폰 둘레(가까운 곳부터)에서 캡슐을 조금 위에 띄워 막히지 않는 자리를 찾고, 아래로 스윕해 땅에 내려놓습니다.
+-- World.Raycast는 메시 데이터만 보므로 높이를 셰이더로 올리는 랜드스케이프는 높이 0 평판으로 맞습니다. 그래서 물리 스윕을 씁니다.
+local SpawnLift = 1.5        -- 찾기 시작할 높이(스폰 지점 위)
+local SpawnDrop = 6          -- 아래로 스윕할 최대 거리
+local SpawnClearance = 0.03
+local SpawnProbe = {Vector.new(0.05, 0, 0), Vector.new(-0.05, 0, 0), Vector.new(0, 0.05, 0), Vector.new(0, -0.05, 0)}
+
+local function IsFree(Location)
+    Actor:SetActorLocation(Location)
+    for _, Delta in ipairs(SpawnProbe) do
+        local _, Hit = Actor:AddActorWorldOffset(Delta, true)
+        Actor:SetActorLocation(Location)
+        if Hit.StartPenetrating then
+            return false
+        end
+    end
+    return true
+end
+
+local function PlaceOnGround(Transform)
+    local Origin = Transform.Location
+    local Original = Actor:GetActorLocation()
+    for Ring = 0, 6 do
+        local Count = Ring == 0 and 1 or 8
+        for Index = 0, Count - 1 do
+            local Angle = Index / Count * 2 * math.pi
+            local X, Y = Origin.x + math.cos(Angle) * Ring * 0.75, Origin.y + math.sin(Angle) * Ring * 0.75
+            if IsFree(Vector.new(X, Y, Origin.z + SpawnLift)) then
+                local _, Hit = Actor:AddActorWorldOffset(Vector.new(0, 0, -SpawnDrop), true)
+                local Landed = Actor:GetActorLocation()
+                if Hit.BlockingHit then
+                    Landed = Vector.new(Landed.x, Landed.y, Landed.z + SpawnClearance)
+                end
+                Transform.Location = Landed
+                return Transform
+            end
+        end
+    end
+    Actor:SetActorLocation(Original)
+    return Transform
+end
+
 local function ResetPlayer()
     Actor:SetActorTransform(State.mSpawn)
     State.mVelocity = Vector.new(0, 0, 0)
     State.mVerticalSpeed = 0
-    State.mFacing = 0
-    State.mYaw = 0
-    State.mMoveYaw = 0
+    -- 맵에 놓인 Player의 방향을 시작 방향으로 씁니다(몸·카메라·이동 모두 월드 기준 각도).
+    local Forward = State.mSpawn.Rotation:RotateVector(Vector.new(1, 0, 0))
+    local SpawnYaw = math.atan2(Forward.y, Forward.x)
+    State.mFacing = SpawnYaw
+    State.mYaw = SpawnYaw
+    State.mMoveYaw = SpawnYaw
     State.mPitch = -0.22
     State.mCameraArm = 0
     State.mSpeed = 0
@@ -390,7 +436,7 @@ local function ApplyFacing()
         Facing = Facing + math.sin(State.mClock * 55) * 0.07
     end
     local Player = Actor:GetActorTransform()
-    Player.Rotation = Quat.new(UnitZ, Facing) * State.mSpawn.Rotation
+    Player.Rotation = Quat.new(UnitZ, Facing)
     Actor:SetActorTransform(Player)
 end
 
@@ -635,18 +681,23 @@ local function OnRoleChanged(_, Role)
     Flash(Role == "Hunter" and "헌터가 되었어요. 하이더를 찾아 잡으세요" or Role == "Hider" and "하이더가 되었어요. 군중 속에 섞이세요" or "", 3)
 end
 
-local function OnDown(_, _, Reason)
+local function OnDown(Entry, Duration, Reason)
     State.mGunOut = false
     State.mEmoteMenu = nil
     State.mAction = nil
-    State.mBlind = Reason == "Slapped"
-    PlayAction(Config.Anim.Down, false)
+    State.mBlind = false
+    State.mVelocity = Vector.new(0, 0, 0)
+    State.mVerticalSpeed = 0
+    if not Entry.Ragdoll then PlayAction(Config.Anim.Down, false) end
     State.mAnimMode = "Down"
-    Flash(Reason == "Caught" and "잡혔어요! 곧 헌터로 일어나요" or Reason == "Slapped" and "따귀를 맞았어요!" or "쓰러졌어요", Config.DownTime)
+    Flash(Reason == "Caught" and "잡혔어요! 곧 헌터로 일어나요" or Reason == "NpcAttack" and "NPC에게 공격당했어요! 5초 뒤 일어나요"
+        or Reason == "Slapped" and "공격당했어요! 5초 뒤 일어나요" or "쓰러졌어요", Duration)
 end
 
 local function OnGetUp()
     State.mBlind = false
+    State.mVerticalSpeed = 0
+    State.mVelocity = Vector.new(0, 0, 0)
     UseGraph()
 end
 
@@ -712,6 +763,10 @@ local function UpdateEmoteMenu(MouseX, MouseY)
 end
 
 local function HiderInput()
+    if Input.WasPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
+        local Target = Game.RequestTarget(State.mEntry)
+        Flash(Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
+    end
     if Input.WasPressed(Key.E) then
         FacilityToggle()
     end
@@ -766,7 +821,7 @@ local function HunterInput()
         end
     end
 
-    if Input.WasPressed(Key.T) then
+    if not Config.IsLobby and Input.WasPressed(Key.T) then
         local Origin, Direction = Aim()
         if Game.CooldownLeft(State.mEntry, "Mark") > 0 then
             Flash("표시는 " .. Seconds(Game.CooldownLeft(State.mEntry, "Mark")) .. " 뒤에 쓸 수 있어요")
@@ -819,6 +874,10 @@ local function DrawTop(Entry, Round)
     local TimeLeft = math.max(0, Round.TimeLeft)
     Txt("Timer", string.format("%d:%02d", math.floor(TimeLeft / 60), math.floor(TimeLeft % 60)),
         {AnchorY = 0, Y = 50, Width = 200, Size = 54, Color = TimeLeft <= 30 and Red or Cream, Shadow = true, Z = 2})
+    if Config.Rounds then
+        Txt("RoundNumber", string.format("%d / %d 라운드", math.max(1, Round.Number), Config.Rounds),
+            {AnchorY = 0, Y = 86, Width = 200, Size = 16, Color = Dim, Shadow = true, Z = 2})
+    end
 
     local Hiders, Hunters = CountRoles()
     for Side, Info in pairs({[-1] = {Hiders, "IconDisguise", {1.0, 0.45, 0.4, 1}}, [1] = {Hunters, "IconMark", {1, 1, 1, 1}}}) do
@@ -884,6 +943,8 @@ local function DrawAbilities(Entry)
         Slot("Left", {Icon = "IconEmote", Key = "R", Active = State.mEmoteMenu ~= nil})
         Slot("Right", {Icon = "IconSlap", Key = "좌", Left = Game.CooldownLeft(Entry, "Slap")})
         Slot("Bottom", {Icon = "IconDisguise", Key = "Q", Left = Game.CooldownLeft(Entry, "Disguise")})
+        Ability("AbTarget", {X = 330, Y = -172, Icon = "TargetTaunt", Key = "우"})
+        Txt("TargetLabel", "타깃설정", {AnchorX = 0, AnchorY = 1, X = 330, Y = -110, Size = 16, Width = 150, Color = Cream, Z = 4})
     elseif Entry.Role == "Hunter" then
         Slot("Top", {Icon = "IconMark", Key = "T", Left = Game.CooldownLeft(Entry, "Mark")})
         Slot("Right", {Icon = "IconAmmo", Badge = tostring(Entry.Ammo),
@@ -911,7 +972,7 @@ local function DrawBottom(Entry)
         Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Alt 둘러보기", "Tab 점수판"}
     elseif Entry.Role == "Hider" then
         Keys = State.mAction == "Facility" and {"E 자리에서 일어나기", "움직이면 동작이 끝나요"}
-            or {"E " .. (NearbyFacilityLabel() or "자리 이용"), "Shift 달리기", "Space 점프", "Alt 둘러보기", "Tab 점수판"}
+            or {"우클릭 타깃설정", "E " .. (NearbyFacilityLabel() or "자리 이용"), "Shift 달리기", "Space 점프", "Alt 둘러보기", "Tab 점수판"}
     end
     if Keys then
         PillText("Keys", Keys, {AnchorY = 1, Y = -40, Size = 19, H = 46, Color = Cream})
@@ -919,6 +980,11 @@ local function DrawBottom(Entry)
 end
 
 local function DrawWarnings(Entry, Step)
+    if Entry.Targeted then
+        local Message = Entry.TargetArmLeft > 0 and string.format("타깃설정됨 · %.0f초 뒤 NPC가 공격해요", math.ceil(Entry.TargetArmLeft))
+            or "타깃설정됨 · 근처 NPC를 조심하세요!"
+        PillText("TargetWarning", Message, {AnchorY = 0, Y = 140, Size = 22, Color = Red})
+    end
     if Entry.Role == "Hider" and Entry.Exposed > 0 then
         local Pulse = 0.6 + 0.4 * math.abs(math.sin(State.mClock * 4))
         Img("Vignette", "Vignette", {Stretch = true, Z = -10, Color = {1, 1, 1, Pulse}})
@@ -935,18 +1001,24 @@ local function DrawWarnings(Entry, Step)
 end
 
 local function DrawResult(Round)
-    if Round.State ~= "Ended" then
+    if Round.State ~= "Ended" and Round.State ~= "Leaving" then
         return
     end
     Img("ResultDim", nil, {Stretch = true, Z = 50, Color = {0, 0, 0, 0.45}})
-    Panel("Result", {X = 0, Y = 0, W = 720, H = 250, Z = 51})
+    Panel("Result", {X = 0, Y = 0, W = 720, H = Round.Final and 300 or 250, Z = 51})
     local Center = function(Y, Size, Color)
         return {X = 0, Y = Y, Width = 680, Size = Size, Color = Color, Z = 53}
     end
-    Txt("ResultLabel", "라운드 종료", Center(-80, 18, Gold))
+    local Label = Config.Rounds and string.format("%d / %d 라운드 종료", Round.Number, Config.Rounds) or "라운드 종료"
+    Txt("ResultLabel", Round.Final and "최종 결과" or Label, Center(-80, 18, Gold))
     Txt("ResultTitle", Round.Winner == "Hider" and "하이더 승리" or "헌터 승리", Center(-30, 50, Cream))
     Txt("ResultMessage", Round.Message, Center(30, 22, Dim))
-    Txt("ResultNext", string.format("다음 라운드까지 %d초", math.ceil(Round.RestartLeft)), Center(84, 18, Gold))
+    if Round.Final then
+        Txt("ResultTotal", string.format("내 총점 %d점", State.mEntry.TotalScore or 0), Center(76, 26, Cream))
+        Txt("ResultNext", string.format("%d초 뒤 로비로 돌아갑니다", math.max(0, math.ceil(Round.RestartLeft))), Center(120, 18, Gold))
+    else
+        Txt("ResultNext", string.format("다음 라운드까지 %d초", math.ceil(Round.RestartLeft)), Center(84, 18, Gold))
+    end
 end
 
 local function DrawEmoteMenu()
@@ -1006,6 +1078,14 @@ local function UpdateHUD(Step)
         Scale = ScreenHeight / 1080
     end
 
+    if Config.IsLobby then
+        if State.mGunOut and not Shared.Lobby.InputBlocked then
+            Img("Crosshair", "Crosshair", {Width = 48, Height = 48, Z = 5})
+        end
+        EndHUD()
+        return
+    end
+
     DrawTop(Entry, Round)
     DrawStatus(Entry)
     DrawAbilities(Entry)
@@ -1023,12 +1103,14 @@ end
 ------------------------------------------------------------------ 수명
 
 function BeginPlay()
-    Config = assert(Shared.Config, "Game Mode must be the first actor in the map.")
+    -- Some saved maps list Player before Game Mode. Retry on the first Tick after the shared rules exist.
+    if Shared.Config == nil or Shared.Game == nil then return end
+    Config = Shared.Config
     Game = Shared.Game
     State.mMesh = assert(Actor:GetComponentByClass("USkeletalMeshComponent"), "The player needs a skeletal mesh.")
     State.mCamera = assert(World.FindActor("Follow Camera"), "The follow camera is missing.")
     assert(World.SetActiveCamera(State.mCamera), "The follow camera needs a camera component.")
-    State.mSpawn = Actor:GetActorTransform()
+    State.mSpawn = PlaceOnGround(Actor:GetActorTransform())
     -- 스크립트를 다시 불러왔을 때 이전 동작 애니메이션이 남지 않도록 항상 그래프로 시작합니다.
     State.mAnimMode = nil
     UseGraph()
@@ -1045,9 +1127,14 @@ function BeginPlay()
 
     ResetPlayer()
     UpdateCamera(0)
+    State.mInitialized = true
 end
 
 function Tick(DeltaTime)
+    if not State.mInitialized then
+        BeginPlay()
+        if not State.mInitialized then return end
+    end
     local Step = Clamp(DeltaTime, 0, 0.05)
     local Entry = State.mEntry
     State.mClock = State.mClock + Step
@@ -1055,7 +1142,19 @@ function Tick(DeltaTime)
 
     local MouseX, MouseY = Input.GetMouseDelta()
     local Down = Game.IsDown(Entry)
-    local Playing = Shared.Round.State == "Playing"
+    local Playing = Shared.Round.State == "Playing" or Config.IsLobby
+
+    -- The lobby controller runs before the player, so opening/closing a menu consumes that frame's input.
+    if Config.IsLobby and Shared.Lobby.InputBlocked then
+        State.mGunOut = false
+        State.mVelocity = Vector.new(0, 0, 0)
+        State.mSpeed = 0
+        UpdateAnimation()
+        UpdateGun()
+        UpdateBullets(Step)
+        EndHUD()
+        return
+    end
 
     -- 동작 메뉴가 열려 있으면 마우스는 메뉴 선택에만 씁니다.
     local MenuOpen = false
@@ -1084,10 +1183,10 @@ function Tick(DeltaTime)
         State.mWasFreeLook = true
     end
 
-    if Input.WasPressed(Key.Backspace) then
+    if not Down and Input.WasPressed(Key.Backspace) then
         ResetPlayer()
     end
-    if Input.WasPressed(Key.P) then
+    if not Config.IsLobby and Input.WasPressed(Key.P) then
         Game.StartRound(Entry.Role == "Hunter" and "Hider" or "Hunter")
     end
 
@@ -1119,8 +1218,10 @@ function Tick(DeltaTime)
         State.mVerticalSpeed = Settings.JumpSpeed
     end
 
-    MovePlayer(Step, CanMove)
-    UpdateAnimation()
+    if not Entry.Ragdoll then
+        MovePlayer(Step, CanMove)
+        UpdateAnimation()
+    end
     UpdateCamera(Step)
     UpdateGun()
     UpdateBullets(Step)
