@@ -420,7 +420,8 @@ namespace Renderer {
     bool Renderer::FScene::IsMovableCaster(const Renderer::FScenePrimitive& Primitive) {
         const Engine::EVertexFactoryType FactoryType{Primitive.mProxy->GetVertexFactoryType()};
 
-        return Primitive.mMoved || FactoryType == Engine::EVertexFactoryType::Skinned || FactoryType == Engine::EVertexFactoryType::SkinCached;
+        // 지형은 카메라 거리에 따라 실수 LOD로 모핑해 거의 매 프레임 실루엣이 바뀌므로 정적 캐시에 넣지 않고 매 프레임 그립니다.
+        return Primitive.mMoved || FactoryType == Engine::EVertexFactoryType::Skinned || FactoryType == Engine::EVertexFactoryType::SkinCached || FactoryType == Engine::EVertexFactoryType::Landscape;
     }
 
     /**

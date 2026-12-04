@@ -154,11 +154,12 @@ namespace Renderer {
         const Renderer::FViewFrustum Frustum{ViewProjection};
 
         const auto AddPrimitive{[&](const Renderer::FScenePrimitive& Primitive) {
-            if (Primitive.mProxy->mText.has_value() || Primitive.mProxy->mSprite.has_value() || !Includes(Primitive, Family)) {
+            // 정적·움직이는 캐스터 패스는 대부분이 반대쪽 캐스터이므로 이 검사로 먼저 걸러 가상 호출을 줄입니다.
+            if (CasterMobility != Renderer::EShadowCasterMobility::All && Renderer::FScene::IsMovableCaster(Primitive) != (CasterMobility == Renderer::EShadowCasterMobility::Movable)) {
                 return;
             }
 
-            if (CasterMobility != Renderer::EShadowCasterMobility::All && Renderer::FScene::IsMovableCaster(Primitive) != (CasterMobility == Renderer::EShadowCasterMobility::Movable)) {
+            if (Primitive.mProxy->mText.has_value() || Primitive.mProxy->mSprite.has_value() || !Includes(Primitive, Family)) {
                 return;
             }
 

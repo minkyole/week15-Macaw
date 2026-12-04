@@ -2386,7 +2386,7 @@ namespace Renderer {
             if (mShadowResources->UsesStaticCache(Index) && DepthPipeline != nullptr) {
                 mShadowResources->BindDepth(mContext.Get(), Index);
 
-                if (mShadowResources->NeedsStaticRedraw(Index, DepthShaderRevision, LandscapeLods.mShadowRevision)) {
+                if (mShadowResources->NeedsStaticRedraw(Index, DepthShaderRevision)) {
                     Renderer::FMeshPassParameters StaticParameters{ShadowParameters};
                     StaticParameters.mTarget = mShadowResources->GetStaticTarget(mDevice.Get(), Index);
                     StaticParameters.mCasterMobility = Renderer::EShadowCasterMobility::Static;
@@ -2396,7 +2396,7 @@ namespace Renderer {
                         mContext->ClearDepthStencilView(StaticParameters.mTarget.mDepth, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
 
                         if (DrawMeshPass(*mShadowDepthPass, Scene, Family, StaticParameters)) {
-                            mShadowResources->CommitStaticCascade(Index, DepthShaderRevision, LandscapeLods.mShadowRevision);
+                            mShadowResources->CommitStaticCascade(Index, DepthShaderRevision);
                             RedrawnStaticCascades.Add(1.0);
                         }
                     }
