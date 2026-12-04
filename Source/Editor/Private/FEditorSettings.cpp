@@ -824,6 +824,18 @@ void FEditorSettings::SerializeSettings(Serialization::FJsonArchive& Archive) {
         if (!Archive.IsLoading() || Archive.HasField("ServerDebugDrawing")) {
             Archive.Serialize("ServerDebugDrawing", Options.mServerDebugDrawing);
         }
+        if (!Archive.IsLoading() || Archive.HasField("ConnectToServer")) {
+            Archive.Serialize("ConnectToServer", Options.mConnectToServer);
+        }
+        if (!Archive.IsLoading() || Archive.HasField("RemoteServerAddress")) {
+            Archive.Serialize("RemoteServerAddress", Options.mRemoteServerAddress);
+        }
+        if (!Archive.IsLoading() || Archive.HasField("RemoteServerPort")) {
+            Archive.Serialize("RemoteServerPort", Options.mRemoteServerPort);
+        }
+        if (!Archive.IsLoading() || Archive.HasField("RemoteClientCount")) {
+            Archive.Serialize("RemoteClientCount", Options.mRemoteClientCount);
+        }
         Archive.EndObject();
 
         if (Archive.IsLoading() && !Archive.HasError()) {

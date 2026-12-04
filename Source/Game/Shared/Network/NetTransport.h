@@ -16,7 +16,9 @@ namespace Game {
         MoveInput,
         PawnBunches,
         PlayerControllerState,
-        OwnerMoveState
+        OwnerMoveState,
+        GameAction,
+        GameSnapshot
     };
 
     struct FNetMessage {

@@ -1,9 +1,12 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <Windows.h>
+
 #include "FMultiplayerPlaySession.h"
 #include "Core/FilePath.h"
 #include "Editor/FEditorContext.h"
 #include "GameRuntime.h"
 
-#include <Windows.h>
 #include <format>
 
 namespace Editor {
@@ -11,6 +14,8 @@ namespace Editor {
     namespace {
         constexpr std::chrono::seconds StartupTimeout{60};
         constexpr std::chrono::seconds ShutdownTimeout{3};
+        constexpr std::wstring_view ServerExecutable{L"ServerRuntime/MacawServer.exe"};
+        constexpr std::wstring_view GameExecutable{L"GameRuntime/MacawGame.exe"};
 
         bool IsRunning(HANDLE Process) {
             return WaitForSingleObject(Process, 0) == WAIT_TIMEOUT;
@@ -30,7 +35,50 @@ namespace Editor {
     }
 
     bool FMultiplayerPlaySession::Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, bool DebugDrawing, std::uint16_t ListenPort, Core::FString& Error) {
-        if (IsActive() || (ListenPort == 0 && ClientCount == 0)) {
+        const bool DedicatedServer{ListenPort == 0};
+        if (!Prepare(Project, ClientCount, DedicatedServer, Error)) {
+            return false;
+        }
+
+        mChannel.SetDebugDrawingEnabled(DebugDrawing);
+        if (DedicatedServer) {
+            const auto Arguments{L" --map \"" + Core::FilePath::FromUtf8(Scene).wstring() + L"\" --editor-session " + Core::FilePath::FromUtf8(mSessionId.ToString()).wstring()};
+            mServer = Launch(mRuntimeDirectory / ServerExecutable, Arguments, true, Error);
+            if (mServer == nullptr) {
+                Reset();
+                return false;
+            }
+        } else {
+            mChannel.PublishPort(ListenPort);
+        }
+
+        mPhase = EPhase::Starting;
+        mDeadline = std::chrono::steady_clock::now() + StartupTimeout;
+        return true;
+    }
+
+    bool FMultiplayerPlaySession::StartRemote(const std::filesystem::path& Project, const Core::FString& ServerAddress, std::uint16_t Port, Uint32 ClientCount, Core::FString& Error) {
+        IN_ADDR Address{};
+        if (ServerAddress.find('\0') != Core::FString::npos || InetPtonA(AF_INET, ServerAddress.c_str(), &Address) != 1 || Address.s_addr == 0) {
+            Error = "Enter a valid IPv4 address in Play > Connect to Server.";
+            return false;
+        }
+
+        if (!Prepare(Project, ClientCount, false, Error)) {
+            return false;
+        }
+
+        mRemoteEndpoint = std::format("{}:{}", ServerAddress, Port);
+        if (!LaunchClients(mRemoteEndpoint, Error)) {
+            Reset();
+            return false;
+        }
+
+        return true;
+    }
+
+    bool FMultiplayerPlaySession::Prepare(const std::filesystem::path& Project, Uint32 ClientCount, bool DedicatedServer, Core::FString& Error) {
+        if (IsActive() || (DedicatedServer && ClientCount == 0)) {
             return false;
         }
 
@@ -42,11 +90,9 @@ namespace Editor {
         }
 
         const auto Runtime{std::filesystem::path{Executable.data()}.parent_path()};
-        const auto Server{Runtime / "ServerRuntime" / "MacawServer.exe"};
-        const auto Game{Runtime / "GameRuntime" / "MacawGame.exe"};
         std::error_code Code{};
-        if ((ClientCount != 0 && !std::filesystem::is_regular_file(Game, Code)) || (ListenPort == 0 && !std::filesystem::is_regular_file(Server, Code))) {
-            Error = ListenPort == 0 ? "Both MacawServer and MacawGame must be built in the editor's configuration." : "MacawGame must be built in the editor's configuration.";
+        if ((ClientCount != 0 && !std::filesystem::is_regular_file(Runtime / GameExecutable, Code)) || (DedicatedServer && !std::filesystem::is_regular_file(Runtime / ServerExecutable, Code))) {
+            Error = DedicatedServer ? "Both MacawServer and MacawGame must be built in the editor's configuration." : "MacawGame must be built in the editor's configuration.";
             return false;
         }
 
@@ -61,22 +107,8 @@ namespace Editor {
         }
 
         mProject = Project;
-        mGameExecutable = Game;
+        mRuntimeDirectory = Runtime;
         mClientCount = ClientCount;
-        mChannel.SetDebugDrawingEnabled(DebugDrawing);
-        if (ListenPort == 0) {
-            const auto Arguments{L" --map \"" + Core::FilePath::FromUtf8(Scene).wstring() + L"\" --editor-session " + Core::FilePath::FromUtf8(mSessionId.ToString()).wstring()};
-            mServer = Launch(Server, Arguments, true, Error);
-            if (mServer == nullptr) {
-                Reset();
-                return false;
-            }
-        } else {
-            mChannel.PublishPort(ListenPort);
-        }
-
-        mPhase = EPhase::Starting;
-        mDeadline = std::chrono::steady_clock::now() + StartupTimeout;
         return true;
     }
 
@@ -85,7 +117,7 @@ namespace Editor {
             return;
         }
 
-        if (mServer == nullptr) {
+        if (mServer == nullptr && mRemoteEndpoint.empty()) {
             Reset();
             return;
         }
@@ -97,7 +129,11 @@ namespace Editor {
             mDeadline = std::chrono::steady_clock::now() + ShutdownTimeout;
         }
         if (Wait) {
-            WaitForSingleObject(mServer, 1000);
+            if (mServer != nullptr) {
+                WaitForSingleObject(mServer, 1000);
+            } else if (!mClients.empty()) {
+                WaitForMultipleObjects(static_cast<DWORD>(mClients.size()), mClients.data(), TRUE, 1000);
+            }
             Reset();
         }
     }
@@ -124,7 +160,7 @@ namespace Editor {
         }
 
         if (mPhase == EPhase::Stopping) {
-            if ((!ServerRunning && mClients.empty()) || Now >= mDeadline) {
+            if (((mServer == nullptr || !ServerRunning) && mClients.empty()) || Now >= mDeadline) {
                 Reset();
                 Context.AddLog("Multiplayer play stopped");
             }
@@ -137,7 +173,7 @@ namespace Editor {
         }
         mChannel.ReadWorld(mWorldSnapshot);
         if (mPhase == EPhase::Running) {
-            if (mClients.empty() && mServer != nullptr) {
+            if (mClients.empty() && (mServer != nullptr || !mRemoteEndpoint.empty())) {
                 Stop();
             }
             return;
@@ -152,20 +188,30 @@ namespace Editor {
             return;
         }
 
-        const std::wstring Arguments{std::format(L" --connect 127.0.0.1:{} --editor-session {}", Port, Core::FilePath::FromUtf8(mSessionId.ToString()).wstring())};
+        const Core::FString Endpoint{std::format("127.0.0.1:{}", Port)};
+        Core::FString Error{};
+        if (!LaunchClients(Endpoint, Error)) {
+            Context.AddLog(Error);
+            Stop();
+            return;
+        }
+
+        Context.AddLog(std::format("Multiplayer play launched {} client(s) on {}", mClients.size(), Endpoint));
+    }
+
+    bool FMultiplayerPlaySession::LaunchClients(const Core::FString& Endpoint, Core::FString& Error) {
+        const std::wstring Arguments{std::format(L" --connect {} --editor-session {}", Core::FilePath::FromUtf8(Endpoint).wstring(), Core::FilePath::FromUtf8(mSessionId.ToString()).wstring())};
+        const auto Executable{mRuntimeDirectory / GameExecutable};
         for (Uint32 Index{}; Index < mClientCount; ++Index) {
-            Core::FString Error{};
-            const HANDLE Client{Launch(mGameExecutable, Arguments, false, Error)};
+            const HANDLE Client{Launch(Executable, Arguments, false, Error)};
             if (Client == nullptr) {
-                Context.AddLog(Error);
-                Stop();
-                return;
+                return false;
             }
             mClients.push_back(Client);
         }
 
         mPhase = EPhase::Running;
-        Context.AddLog(std::format("Multiplayer play launched {} client(s) on 127.0.0.1:{}", mClients.size(), Port));
+        return true;
     }
 
     bool FMultiplayerPlaySession::IsActive() const {
@@ -177,6 +223,9 @@ namespace Editor {
         case EPhase::Starting:
             return mServer != nullptr ? "Starting dedicated server" : "Starting listen server clients";
         case EPhase::Running:
+            if (!mRemoteEndpoint.empty()) {
+                return std::format("Remote Server {} ({} clients)", mRemoteEndpoint, mClients.size());
+            }
             return std::format("{} ({} clients)", mServer != nullptr ? "Dedicated Server" : "Listen Server", mClients.size());
         case EPhase::Stopping:
             return "Stopping multiplayer";
@@ -239,6 +288,7 @@ namespace Editor {
             CloseHandle(Client);
         }
         mClients.clear();
+        mRemoteEndpoint.clear();
         mChannel.Close();
         mSessionId = Core::FGuid::Null();
         mWorldSnapshot = {};

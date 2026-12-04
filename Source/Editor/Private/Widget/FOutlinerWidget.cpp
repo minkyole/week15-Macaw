@@ -160,7 +160,7 @@ namespace Editor {
      * @brief 패널 고유의 ImGui 위젯과 내용을 그립니다.
      */
     void Editor::FOutlinerWidget::DrawContent(float) {
-        if (mPlaySession->IsMultiplayerActive()) {
+        if (mPlaySession->CanInspectServer()) {
             const bool InspectServer{mPlaySession->IsInspectingServer()};
             const char* LocalWorld{mPlaySession->IsListenServerActive() ? "PIE World" : "Editor World"};
             ImGui::AlignTextToFramePadding();

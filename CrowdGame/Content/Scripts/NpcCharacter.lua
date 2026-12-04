@@ -38,16 +38,24 @@ local function TakeWorkSlot()
     end
 end
 
+local function PlayAnimation(Path, Looping, PlayRate)
+    Entry.Animation, Entry.AnimationLoop, Entry.AnimationRate = Path, Looping, PlayRate
+    Entry.AnimationId = (Entry.AnimationId or 0) + 1
+    if not Entry.Ragdoll then
+        Mesh:PlayAnimation(Path, Looping, PlayRate)
+    end
+end
+
 local function PlayLoop()
     OneShot = false
     PatrolWalking = false
-    Mesh:PlayAnimation(Loop, true, Rate)
+    PlayAnimation(Loop, true, Rate)
 end
 
 local function PlayOnce(Path)
     if Patrol then Patrol:SetPatrolPaused(true) end
     OneShot = true
-    Mesh:PlayAnimation(Path, false, 1)
+    PlayAnimation(Path, false, 1)
 end
 
 local Removed = false
@@ -66,10 +74,10 @@ function BeginPlay()
 
     Entry = Shared.Game.Register(Actor, "NPC")
 
-    Entry.OnDown = function(DownEntry)
+    Entry.OnDown = function()
         if Patrol then Patrol:SetPatrolPaused(true) end
         OneShot = false
-        if not DownEntry.Ragdoll then Mesh:PlayAnimation(Config.Anim.Down, false, 1) end
+        PlayAnimation(Config.Anim.Down, false, 1)
     end
     Entry.OnAttack = function(_, Target)
         local Offset = Target.Actor:GetActorLocation() - Actor:GetActorLocation()
@@ -100,7 +108,7 @@ function BeginPlay()
 end
 
 function Tick(DeltaTime)
-    if Removed then
+    if Removed or Entry == nil then
         return
     end
     if Shared.Game.IsDown(Entry) then return end
@@ -113,7 +121,7 @@ function Tick(DeltaTime)
         local Moving = Patrol:IsPatrolMoving()
         if Moving and not PatrolWalking then
             PatrolWalking = true
-            Mesh:PlayAnimation(WalkAnimation, true, 1)
+            PlayAnimation(WalkAnimation, true, 1)
         elseif not Moving and PatrolWalking then
             PlayLoop()
         end

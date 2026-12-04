@@ -62,7 +62,8 @@ namespace Editor {
 
     bool FPlayInEditorSession::SetOptions(const FOptions& Options) {
         const bool MissingDedicatedClient{Options.mMultiplayer && !Options.mListenServer && Options.mClientCount == 0};
-        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || MissingDedicatedClient || Options.mClientCount > Editor::MaxMultiplayerPlayClients) {
+        const bool InvalidRemoteOptions{Options.mRemoteServerPort == 0 || Options.mRemoteServerPort > 65535 || Options.mRemoteClientCount == 0 || Options.mRemoteClientCount > Editor::MaxMultiplayerPlayClients};
+        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || MissingDedicatedClient || Options.mClientCount > Editor::MaxMultiplayerPlayClients || InvalidRemoteOptions) {
             return false;
         }
 
@@ -86,7 +87,15 @@ namespace Editor {
      * @brief 편집 월드와 뷰포트 상태가 PIE 시작 조건을 만족하는지 검사합니다.
      */
     bool Editor::FPlayInEditorSession::CanStart(EMode Mode) const {
-		if (mEngine == nullptr || mContext == nullptr || mViewport == nullptr || IsActive() || IsMultiplayerActive() || mEngine->IsDispatching() || mContext->IsChangingState() || mContext->IsSceneEditActive() || !mContext->CanEditWorld() || mContext->GetWorld()->GetPersistentLevel() == nullptr || mViewport->GetClient()->GetGizmo().IsDragging()) {
+		if (mEngine == nullptr || mContext == nullptr || IsActive() || IsMultiplayerActive() || mEngine->IsDispatching() || mContext->IsChangingState()) {
+			return false;
+		}
+
+		if (Mode == EMode::Play && mOptions.mConnectToServer) {
+			return mContext->GetProject() != nullptr;
+		}
+
+		if (mViewport == nullptr || mContext->IsSceneEditActive() || !mContext->CanEditWorld() || mContext->GetWorld()->GetPersistentLevel() == nullptr || mViewport->GetClient()->GetGizmo().IsDragging()) {
 			return false;
 		}
 
@@ -120,6 +129,10 @@ namespace Editor {
      * @brief 편집 월드를 복제하여 PIE를 시작하고 뷰포트 입력과 조회 대상을 연결합니다.
      */
     bool Editor::FPlayInEditorSession::Start(Core::FInput* Input, EMode Mode) {
+        if (Mode == EMode::Play && mOptions.mConnectToServer) {
+            return CanStart(Mode) && StartRemoteMultiplayer();
+        }
+
         if (Mode == EMode::Play && mOptions.mMultiplayer && !mOptions.mListenServer) {
             return CanStart(Mode) && StartMultiplayer();
         }
@@ -538,15 +551,19 @@ namespace Editor {
         return mMultiplayerSession->GetStatus();
     }
 
+    bool Editor::FPlayInEditorSession::CanInspectServer() const {
+        return IsMultiplayerActive() && !mOptions.mConnectToServer;
+    }
+
     void Editor::FPlayInEditorSession::SetInspectingServer(bool Inspect) {
-        mInspectServer = Inspect;
-        if (!Inspect) {
+        mInspectServer = Inspect && CanInspectServer();
+        if (!mInspectServer) {
             mSelectedServerActor = Core::FGuid::Null();
         }
     }
 
     bool Editor::FPlayInEditorSession::IsInspectingServer() const {
-        return IsMultiplayerActive() && mInspectServer;
+        return CanInspectServer() && mInspectServer;
     }
 
     void Editor::FPlayInEditorSession::SelectServerActor(const Core::FGuid& ActorId) {
@@ -594,6 +611,18 @@ namespace Editor {
         }
         mDedicatedEditorScenePath = ScenePath;
         mDedicatedScene = Scene;
+        return true;
+    }
+
+    bool Editor::FPlayInEditorSession::StartRemoteMultiplayer() {
+        const auto& Project{*mContext->GetProject()};
+        Core::FString Error{};
+        if (!mMultiplayerSession->StartRemote(Project.GetFilePath(), mOptions.mRemoteServerAddress, static_cast<std::uint16_t>(mOptions.mRemoteServerPort), mOptions.mRemoteClientCount, Error)) {
+            mContext->AddLog(Error);
+            return false;
+        }
+
+        mContext->AddLog(std::format("Launched {} client(s) for {}:{}.", mOptions.mRemoteClientCount, mOptions.mRemoteServerAddress, mOptions.mRemoteServerPort));
         return true;
     }
 

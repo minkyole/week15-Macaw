@@ -153,6 +153,47 @@ namespace Engine {
 		return Hud != nullptr && !Hud->IsPendingDestroy() ? Hud : nullptr;
 	}
 
+    bool Engine::UWorld::HasLuaNetworkGame() const {
+        return mLuaRuntime != nullptr && mLuaRuntime->HasNetworkGame();
+    }
+
+    std::optional<Core::FString> Engine::UWorld::CallLuaNetworkGame(const char* Event, Engine::AActor& Pawn, Uint64 PlayerId, std::string_view Action, const FVector& Direction) {
+        if (mLuaRuntime == nullptr || Pawn.GetWorld() != this || Pawn.IsPendingDestroy()) {
+            return std::nullopt;
+        }
+
+        FDispatchScope Scope{this};
+        return mLuaRuntime->CallNetworkGame(Event, Pawn, PlayerId, Action, Direction);
+    }
+
+    bool Engine::UWorld::StartLuaNetworkClient(std::span<const std::string_view> Scripts) {
+        auto* Controller{GetFirstPlayerController()};
+        if (mNetMode != Engine::ENetMode::Client || Controller == nullptr || mLuaRuntime != nullptr) {
+            return false;
+        }
+
+        auto* Hud{CoreUObject::Cast<Engine::AHUD>(SpawnActor(Engine::AHUD::StaticClass()))};
+        if (Hud == nullptr) {
+            return false;
+        }
+
+        mHUD = Hud;
+        Controller->SetHUD(Hud);
+        mLuaRuntime = std::make_unique<Engine::FLuaRuntime>(*this);
+
+        FDispatchScope Scope{this};
+        return mLuaRuntime->StartNetworkClient(*Controller, Scripts);
+    }
+
+    bool Engine::UWorld::TickLuaNetworkClient(const Core::FInput& Input, float DeltaTime, std::string_view Snapshot, std::span<const std::pair<Uint64, Engine::AActor*>> Pawns, Core::TArray<Core::FString>& Actions) {
+        if (mNetMode != Engine::ENetMode::Client || mLuaRuntime == nullptr) {
+            return false;
+        }
+
+        FDispatchScope Scope{this};
+        return mLuaRuntime->TickNetworkClient(Input, DeltaTime, Snapshot, Pawns, Actions);
+    }
+
 	Engine::UWorldSettings* Engine::UWorld::GetWorldSettings() const {
 		if (mWorldSettings == nullptr) {
 			mWorldSettings = CoreUObject::NewObject<Engine::UWorldSettings>();
@@ -318,7 +359,7 @@ namespace Engine {
      * @brief 천 시뮬레이션을 만들 때 쓸 천 시스템 모듈을 반환합니다.
      */
     PhysicsRuntime::FClothingSystemRuntimeModuleNv* Engine::UWorld::GetClothingSystem() const {
-        return mClothingSystem;
+        return GetNetMode() == Engine::ENetMode::DedicatedServer ? nullptr : mClothingSystem;
     }
 
     /**
