@@ -47,11 +47,14 @@ namespace Game {
             CoreUObject::TObjectRef<Engine::APlayerController> mController{};
             std::chrono::steady_clock::time_point mDeadline{};
             std::chrono::steady_clock::time_point mLastMoveTime{};
+            std::chrono::steady_clock::time_point mNextGameSnapshot{};
+            std::chrono::steady_clock::time_point mActionWindowEnd{};
             Game::FPlayerMove mMove{};
             CoreUObject::TObjectRef<Engine::UCharacterMovementComponent> mNetworkMovement{};
             std::deque<Game::FServerSession::FQueuedPlayerMove> mPendingMoves{};
             Uint32 mLastReceivedMove{};
             Uint32 mAcknowledgedMove{};
+            Uint32 mActionsInWindow{};
             Game::FServerSession::EState mState{Game::FServerSession::EState::AwaitHello};
             Uint64 mPlayerId{};
             Core::TArray<Game::FServerSession::FPawnChannel> mPawnChannels{};
@@ -76,6 +79,8 @@ namespace Game {
         bool ReplicatePeerPawns(Game::FServerSession::FPeer& Peer, std::span<const Game::FPawnState> Pawns, Uint64 ServerTimeMicroseconds, Core::FString& Error);
         bool PollPeer(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
+        bool HandleGameAction(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, std::string_view Payload);
+        bool ReplicateGame(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         bool CompleteLogin(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         Engine::APawn* GetPawnForMove(const Game::FServerSession::FPeer& Peer, Uint32 PawnChannelId) const;
         void ExpirePlayerMoves(Game::FServerSession::FPeer& Peer, std::size_t Steps);
@@ -95,6 +100,7 @@ namespace Game {
         Uint64 mLastPlayerId{};
         float mMoveAccumulator{};
         bool mHasLocalPlayer{};
+        bool mHasLuaNetworkGame{};
     };
 
 }

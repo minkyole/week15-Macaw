@@ -36,11 +36,15 @@ end
 
 local function PlayLoop()
     OneShot = false
+    Entry.Animation, Entry.AnimationLoop, Entry.AnimationRate = Loop, true, Rate
+    Entry.AnimationId = (Entry.AnimationId or 0) + 1
     Mesh:PlayAnimation(Loop, true, Rate)
 end
 
 local function PlayOnce(Path)
     OneShot = true
+    Entry.Animation, Entry.AnimationLoop, Entry.AnimationRate = Path, false, 1
+    Entry.AnimationId = (Entry.AnimationId or 0) + 1
     Mesh:PlayAnimation(Path, false, 1)
 end
 
@@ -62,6 +66,8 @@ function BeginPlay()
 
     Entry.OnDown = function(DownEntry)
         OneShot = false
+        DownEntry.Animation, DownEntry.AnimationLoop, DownEntry.AnimationRate = Config.Anim.Down, false, 1
+        DownEntry.AnimationId = (DownEntry.AnimationId or 0) + 1
         if not DownEntry.Ragdoll then Mesh:PlayAnimation(Config.Anim.Down, false, 1) end
     end
     Entry.OnAttack = function(_, Target)
@@ -86,7 +92,7 @@ function BeginPlay()
 end
 
 function Tick(DeltaTime)
-    if Removed then
+    if Removed or Entry == nil then
         return
     end
     if Shared.Game.IsDown(Entry) then return end

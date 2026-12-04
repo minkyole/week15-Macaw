@@ -25,6 +25,8 @@ namespace Game {
         constexpr std::size_t OwnerMoveStateSize{2 * sizeof(Uint32) + TransformSize + 6 * sizeof(float) + 1};
         constexpr std::size_t MaxClassNameSize{255};
         constexpr std::size_t ControllerStateSize{16 + sizeof(Uint32)};
+        constexpr std::size_t GameActionDirectionSize{3 * sizeof(float)};
+        constexpr std::size_t MaxGameActionNameSize{24};
 
         void WriteInteger(Core::FString& Payload, Uint64 Value, std::size_t Size) {
             for (std::size_t Index{Size}; Index > 0; --Index) {
@@ -134,6 +136,33 @@ namespace Game {
             }
             return false;
         }
+    }
+
+    Core::FString EncodeGameAction(std::string_view Action, const FVector& Direction) {
+        Core::FString Payload{};
+        WriteFloat(Payload, Direction.x);
+        WriteFloat(Payload, Direction.y);
+        WriteFloat(Payload, Direction.z);
+        Payload.append(Action);
+        return Payload;
+    }
+
+    bool DecodeGameAction(std::string_view Payload, std::string_view& Action, FVector& Direction) {
+        if (Payload.size() <= GameActionDirectionSize || Payload.size() > GameActionDirectionSize + MaxGameActionNameSize) {
+            return false;
+        }
+
+        const FVector Decoded{ReadFloat(Payload), ReadFloat(Payload), ReadFloat(Payload)};
+        const bool ValidName{std::ranges::all_of(Payload, [](char Value) {
+            return (Value >= 'A' && Value <= 'Z') || (Value >= 'a' && Value <= 'z') || (Value >= '0' && Value <= '9');
+        })};
+        if (!ValidName || !Decoded.IsFinite() || Decoded.Dot(Decoded) < 0.99f || Decoded.Dot(Decoded) > 1.01f) {
+            return false;
+        }
+
+        Action = Payload;
+        Direction = Decoded;
+        return true;
     }
 
     Core::FString DescribeNetMap(const Engine::FProject& Project, const Core::FString& Scene, Core::FString& Error) {

@@ -73,6 +73,11 @@ namespace Editor {
             Uint32 mClientCount{2};
             bool mListenServer{};
             bool mServerDebugDrawing{};
+
+            bool mConnectToServer{};
+            Core::FString mRemoteServerAddress{};
+            Uint32 mRemoteServerPort{7777};
+            Uint32 mRemoteClientCount{2};
         };
 
         /** @brief 에디터에 복제한 월드의 실행 모드입니다. */
@@ -186,6 +191,7 @@ namespace Editor {
         bool IsListenServerActive() const;
         Core::FString GetMultiplayerStatus() const;
 
+        bool CanInspectServer() const;
         void SetInspectingServer(bool Inspect);
         bool IsInspectingServer() const;
         void SelectServerActor(const Core::FGuid& ActorId);
@@ -242,6 +248,7 @@ namespace Editor {
 
     private:
         bool StartMultiplayer();
+        bool StartRemoteMultiplayer();
         Core::FString GetSavedMultiplayerScene(Core::FString& Error) const;
         bool StartListenServer(const Core::FString& Scene, Core::FString& Error);
 

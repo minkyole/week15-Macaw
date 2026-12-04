@@ -6,6 +6,7 @@
 
 #include "FGameApplication.h"
 #include "GameRuntime.h"
+#include "Asset/Animation/UAnimGraph.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Core/FilePath.h"
 #include "Core/Guid.h"
@@ -31,6 +32,27 @@ namespace Game {
     DEFINE_LOG_CATEGORY_STATIC(LogGame, Log, All);
 
     namespace {
+        void LoadAnimationGraphAssets(Asset::FAssetManager& Assets, const Asset::UAnimGraph& Graph) {
+            Core::FString Error{};
+            for (const auto& Node : Graph.GetNodes()) {
+                if (Node.mType == "SequencePlayer") {
+                    if (const auto* Path{Node.FindParameter("Sequence")}; Path != nullptr && !Path->empty()) {
+                        Assets.LoadAnimSequence(Core::FilePath::FromUtf8(*Path), Error);
+                    }
+                } else if (Node.mType == "BlendSpacePlayer") {
+                    if (const auto* Path{Node.FindParameter("BlendSpace")}; Path != nullptr && !Path->empty()) {
+                        Assets.LoadBlendSpace(Core::FilePath::FromUtf8(*Path), Error);
+                    }
+                } else if (const auto* Machine{Graph.FindStateMachine(Node.mId)}) {
+                    for (const auto& State : Machine->GetStates()) {
+                        if (State.mGraph != nullptr) {
+                            LoadAnimationGraphAssets(Assets, *State.mGraph);
+                        }
+                    }
+                }
+            }
+        }
+
         bool WaitForServerMessage(Game::FNetConnection& Connection, Game::ENetMessage Expected, Game::FNetMessage& Message, Core::FString& Error) {
             const auto Deadline{std::chrono::steady_clock::now() + std::chrono::seconds{10}};
             while (std::chrono::steady_clock::now() < Deadline) {
@@ -407,6 +429,17 @@ namespace Game {
             Error = "Client map does not match the server map.";
             return false;
         }
+
+        if (const auto* Defaults{mProject.GetDefaultPlayerCharacter()}) {
+            auto& Assets{*mProject.GetAssets()};
+            Core::FString AnimationError{};
+            Assets.LoadSkeletalMesh(Core::FilePath::FromUtf8(Defaults->mMesh), AnimationError);
+            Assets.LoadSkeleton(Core::FilePath::FromUtf8(Defaults->mSkeleton), AnimationError);
+            if (const auto* Graph{Assets.LoadAnimGraph(Core::FilePath::FromUtf8(Defaults->mAnimGraph), AnimationError)}) {
+                LoadAnimationGraphAssets(Assets, *Graph);
+            }
+        }
+
         if (!Game::LoadRuntimeWorld(mEngine, mProject, Scene, Engine::ENetMode::Client, Error)) {
             return false;
         }
