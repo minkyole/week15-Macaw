@@ -15,6 +15,7 @@
 #include "CoreUObject/Reflection/Cast.h"
 #include "Engine/AActor.h"
 #include "Engine/APlayerCameraManager.h"
+#include "Engine/APlayerController.h"
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/Landscape/ALandscape.h"
@@ -178,6 +179,8 @@ namespace Game {
                 mGameClient.SetServerDebugSnapshot(nullptr);
             }
 
+            UpdateMouseCapture(LoadingScene);
+
             const bool Capturing{!mCapture.mDirectory.empty() && !LoadingScene};
 
             if (Capturing) {
@@ -296,6 +299,28 @@ namespace Game {
         MACAW_LOG(LogGame, Log, "Game world started from '{}'.", Scene);
 
         return true;
+    }
+
+    void Game::FGameApplication::UpdateMouseCapture(bool LoadingScene) {
+        const Core::FInput& Input{mPlatform.GetInput()};
+
+        if (Input.WasPressed(Core::EKey::Escape)) {
+            mWantsMouseCapture = false;
+        } else if (Input.WasPressed(Core::EKey::MouseLeft)) {
+            mWantsMouseCapture = true;
+        }
+
+        const Engine::UWorld* World{mEngine.GetWorld()};
+        const Engine::APlayerController* Controller{World != nullptr ? World->GetFirstPlayerController() : nullptr};
+        const bool ControllerShowsCursor{Controller != nullptr && Controller->ShouldShowMouseCursor()};
+
+        // 포커스를 잃으면 CaptureMouse가 스스로 풀고, 창으로 돌아오면 다시 잡습니다.
+        if (mWantsMouseCapture && !ControllerShowsCursor && Input.IsFocused() && mCapture.mDirectory.empty() && !LoadingScene && !mPlatform.IsMinimized()) {
+            const RECT Bounds{0, 0, static_cast<LONG>(mPlatform.GetWidth()), static_cast<LONG>(mPlatform.GetHeight())};
+            mPlatform.CaptureMouse(Bounds);
+        } else {
+            mPlatform.ReleaseMouseCapture();
+        }
     }
 
     void Game::FGameApplication::SetCaptureOptions(Game::FCaptureOptions Options) {
