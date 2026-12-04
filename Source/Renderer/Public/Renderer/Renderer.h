@@ -48,7 +48,7 @@ namespace Renderer {
     class FLightingResources;
     class FGpuSkinCache;
     class FHzbOcclusion;
-    class FHzbOcclusionView;
+    class FViewVisibility;
     class FShadowResources;
     class FPostProcessResources;
     class FSkyResources;
@@ -297,10 +297,10 @@ namespace Renderer {
         void SetHzbOcclusionEnabled(bool Enabled) override;
 
         /**
-         * @brief 지금 그리는 카메라 뷰에서 가림 판정에 쓸 HZB를 반환합니다.
-         * @return 불투명·반투명 패스를 그리는 동안만 유효하며, 없으면 nullptr입니다.
+         * @brief 지금 그리는 카메라 뷰의 절두체·가림 판정 결과를 반환합니다.
+         * @return 그림자 준비와 불투명·반투명 패스를 그리는 동안만 유효하며, 없으면 nullptr입니다.
          */
-        const Renderer::FHzbOcclusionView* GetActiveOcclusion() const;
+        const Renderer::FViewVisibility* GetActiveVisibility() const;
 
         /**
          * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
@@ -518,9 +518,14 @@ namespace Renderer {
         std::unique_ptr<Renderer::FHzbOcclusion> mHzbOcclusion{};
 
         /**
-         * @brief 지금 그리는 뷰의 렌더 타깃이 회수한 HZB이며, 메시 패스가 가림 판정에 씁니다.
+         * @brief 뷰마다 다시 채우는 절두체·가림 판정 결과입니다.
          */
-        const Renderer::FHzbOcclusionView* mActiveOcclusion{};
+        std::unique_ptr<Renderer::FViewVisibility> mViewVisibility{};
+
+        /**
+         * @brief 지금 그리는 뷰의 판정 결과이며, 메시 패스와 그림자 준비가 읽습니다.
+         */
+        const Renderer::FViewVisibility* mActiveVisibility{};
 
         /**
          * @brief 장면 컬러·깊이를 읽는 후처리 셰이더와 GPU 상태의 소유 객체입니다.

@@ -11,6 +11,7 @@
 #include "FMeshPass.h"
 #include "FScene.h"
 #include "FScenePrimitive.h"
+#include "FViewVisibility.h"
 #include "CoreUObject/Reflection/NewObject.h"
 #include "Core/GuidHash.h"
 #include "Core/Stats.h"
@@ -445,7 +446,7 @@ namespace Renderer {
     /**
      * @brief 광원 우선순위에 따라 그림자 타일과 캐스케이드·큐브 면 행렬을 구성합니다.
      */
-    void Renderer::FShadowResources::Build(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, RenderCore::FRenderStats& Stats) {
+    void Renderer::FShadowResources::Build(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, RenderCore::FRenderStats& Stats) {
         mAllocator.Reset();
         mMaps.clear();
         mTileDepths.clear();
@@ -458,7 +459,16 @@ namespace Renderer {
         Core::TArray<FBox> CasterBounds{};
         Core::TArray<FBox> ReceiverBounds{};
 
-        for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
+        const auto& Primitives{Scene.GetPrimitives()};
+        if (Visibility != nullptr && !Visibility->Matches(Family.mView.mViewProjection)) {
+            Visibility = nullptr;
+        }
+
+        const Renderer::FViewFrustum Frustum{Family.mView.mViewProjection};
+
+        for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+            const Renderer::FScenePrimitive& Primitive{Primitives[Index]};
+
             if (Primitive.mProxy->mSprite.has_value() || Primitive.mProxy->mText.has_value()) {
                 continue;
             }
@@ -467,7 +477,7 @@ namespace Renderer {
                 CasterBounds.push_back(Primitive.mProxy->mBounds);
             }
 
-            if (Primitive.mProxy->mReceiveShadow && Renderer::FMeshPass::IsVisible(Family.mView.mViewProjection, Primitive.mProxy->mBounds)) {
+            if (Primitive.mProxy->mReceiveShadow && (Visibility != nullptr ? Visibility->IsInFrustum(Index) : Frustum.Intersects(Primitive.mProxy->mBounds))) {
                 ReceiverBounds.push_back(Primitive.mProxy->mBounds);
             }
         }
@@ -658,7 +668,7 @@ namespace Renderer {
     /**
      * @brief 현재 뷰에 필요한 광원별 그림자 타일과 행렬을 구성하고 샘플링 정보를 업로드합니다.
      */
-    bool Renderer::FShadowResources::Prepare(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const RenderCore::FShadowSettings& Settings, RenderCore::FRenderStats& Stats) {
+    bool Renderer::FShadowResources::Prepare(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, const RenderCore::FShadowSettings& Settings, RenderCore::FRenderStats& Stats) {
         Unbind(Context);
 
         mSettings = Settings;
@@ -709,7 +719,7 @@ namespace Renderer {
         const bool SupportsShadows{Family.mViewMode == Engine::EViewMode::Lit_Lambert || Family.mViewMode == Engine::EViewMode::Lit_Phong};
 
         if (SupportsShadows && Family.mShowFlags.mShadows && Family.mShowFlags.mPrimitives) {
-            Build(Scene, Family, Stats);
+            Build(Scene, Family, Visibility, Stats);
         }
 
         if (mMaps.empty()) {
@@ -790,6 +800,7 @@ namespace Renderer {
 
             for (Index_t Index{First}; Index < End; ++Index) {
                 const FMatrix& ViewProjection{mMaps[Index].mViewProjection};
+                const Renderer::FViewFrustum Frustum{ViewProjection};
                 Uint64 Sum{};
                 Uint64 Count{};
 
@@ -798,7 +809,7 @@ namespace Renderer {
                 for (const Index_t Candidate : Candidates) {
                     const Renderer::FScenePrimitive& Primitive{Primitives[Candidate]};
 
-                    if (!Renderer::FMeshPass::IsVisible(ViewProjection, Primitive.mProxy->mBounds)) {
+                    if (!Frustum.Intersects(Primitive.mProxy->mBounds)) {
                         continue;
                     }
 
