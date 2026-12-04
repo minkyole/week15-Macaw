@@ -47,6 +47,9 @@ namespace Engine {
 		// 현재 HUD에 등록된 가시 위젯을 드로우 리스트에 수집
 		virtual void CollectHUDDrawCommands(Engine::FWidgetDrawList& OutDrawList, const FVector2& ViewportSize) const;
 
+		// 마지막으로 HUD를 그린 화면 크기(픽셀). 아직 그리지 않았으면 0, 0
+		const FVector2& GetLastViewportSize() const;
+
 		// 포인터 이동 및 클릭 입력을 활성 위젯에 전달
 		virtual bool HandlePointerMove(const FVector2& PointerPosition, const FVector2& ViewportSize);
 		virtual bool HandlePointerDown(const FVector2& PointerPosition, const FVector2& ViewportSize);
@@ -58,6 +61,7 @@ namespace Engine {
 
 		CoreUObject::TObjectRef<Engine::APlayerController> mPlayerOwner{};
 		Core::TArray<std::unique_ptr<Engine::UUserWidget>> mWidgets{};
+		mutable FVector2 mLastViewportSize{};
 	};
 
 }

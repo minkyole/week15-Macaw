@@ -145,6 +145,7 @@ namespace Engine {
 			return;
 		}
 
+		mLastViewportSize = ViewportSize;
 		const Engine::FWidgetRect FullViewport{0.0f, 0.0f, ViewportSize.x, ViewportSize.y};
 
 		for (const auto& Widget : mWidgets) {
@@ -152,6 +153,10 @@ namespace Engine {
 				Widget->CollectDrawCommands(FullViewport, 1.0f, 0, OutDrawList);
 			}
 		}
+	}
+
+	const FVector2& AHUD::GetLastViewportSize() const {
+		return mLastViewportSize;
 	}
 
 	bool AHUD::HandlePointerMove(const FVector2& PointerPosition, const FVector2& ViewportSize) {

@@ -1,10 +1,16 @@
--- 군중 잠입 게임의 기본 플레이어 이동: WASD 걷기, Shift 달리기, Space 점프, 마우스 카메라, Backspace 시작 위치로.
--- 애님 그래프(Animation/AG_Player.masset)에는 Speed(m/s)와 IsInAir만 넘깁니다.
+-- 로컬 플레이어: 이동, 카메라, 역할별 입력, HUD.
+-- 판정(탄약, 점수, 쿨다운, 역할 전환)은 하지 않고 Scripts/GameMode.lua의 Shared.Game에 요청만 보냅니다.
+--
+-- 공통   WASD 이동(카메라 기준) · Shift 달리기 · Space 점프 · Alt 누르는 동안 카메라만 회전 · Tab 점수판
+-- 하이더 E 시설 이용/종료 · R 누른 채 마우스로 동작 선택 · 좌클릭 따귀 · Q 변장 · T 도발
+-- 헌터   우클릭 누른 채 조준 · 좌클릭 발사 · T 용의자 표시
+-- 테스트 P 역할 바꾸고 라운드 다시 시작 · Backspace 시작 위치로
 
 local Settings = {
     -- 걷기·달리기 속도는 Mixamo 애니메이션의 원래 이동 속도입니다. 바꾸면 Animation/BS_Locomotion.masset 샘플도 같이 맞추세요.
     WalkSpeed = 1.55,
     RunSpeed = 4.07,
+    AimSpeed = 1.55,
     Acceleration = 12.0,
     JumpSpeed = 5.0,
     Gravity = 15.0,
@@ -13,11 +19,40 @@ local Settings = {
     WalkableFloorZ = 0.7,
     CameraDistance = 4.0,
     CameraHeight = 0.5,
+    AimDistance = 2.0,
+    AimSide = 0.55,
     LookSensitivity = 0.003,
+    FreeLookReturn = 12.0,
+    EmoteMenuRadius = 60,     -- 마우스를 이만큼(px) 움직이면 동작이 골라집니다.
+    StartModel = "Ch38_nonPBR",
+    -- 헌터가 총을 꺼내면(우클릭) 오른손 본에 붙이는 총입니다. 위치·회전은 손 본 기준 보정값입니다.
+    Gun = {
+        Mesh = "Meshes/RayGun/Ray Gun/Ray Gun.masset",
+        Bone = "RightHand",       -- Mixamo 본 이름의 콜론 뒤 부분(앞의 mixamorig, mixamorig5 등은 모델마다 다름)
+        Offset = {0, 0, 0},       -- m, 손 본 위치에서 조준 방향 기준(앞, 오른쪽, 위)
+        Rotation = {0, 0, math.pi / 2}, -- 라디안, 총 모델을 총구가 앞(+X)을 보도록 돌리는 X, Y, Z 축 회전
+        Scale = 0.08,
+    },
+    -- 발사할 때 총구에서 맞은 곳까지 날아가는 총알입니다(보이기만 하고 판정은 GameMode의 레이캐스트).
+    Bullet = {
+        Mesh = "Meshes/Bullet/bullet/bullet.masset",
+        -- 카메라 바로 뒤에서 보면 총알이 점으로만 보여서, 예광탄처럼 길고 가늘게 늘립니다.
+        Length = 1.2,             -- m
+        Width = 0.06,             -- m
+        Speed = 30,               -- m/s
+        MaxDistance = 80,         -- m, 아무것도 안 맞았을 때 날아가는 거리
+        Flip = false,             -- 총알 머리가 뒤를 보면 true
+    },
 }
 
-local State = {}
+-- 숨긴 총·총알은 땅 아래로 치웁니다. World.Raycast는 숨김과 상관없이 모든 메시를 검사해서, 근처에 두면 사격을 가로막습니다.
+local Parked = Vector.new(0, 0, -1000)
 
+local State = {}
+local Config
+local Game
+
+local UnitX = Vector.new(1, 0, 0)
 local UnitY = Vector.new(0, 1, 0)
 local UnitZ = Vector.new(0, 0, 1)
 local Back = Vector.new(-1, 0, 0)
@@ -47,10 +82,203 @@ local function IsDownAny(...)
     return false
 end
 
+local function Seconds(Value)
+    return string.format("%d초", math.ceil(Value))
+end
+
+------------------------------------------------------------------ HUD
+
+-- 즉시 모드 HUD: 매 프레임 보일 것만 부르고, 그 프레임에 부르지 않은 위젯은 EndHUD가 숨깁니다.
+-- 텍스처는 Content/UI/*.png(어두운 바탕 + 금색 테두리)입니다.
+local Widgets = {}
+
+local Gold = {0.86, 0.71, 0.40, 1}
+local Cream = {0.97, 0.92, 0.82, 1}
+local Dim = {0.72, 0.66, 0.56, 1}
+local Red = {1.0, 0.42, 0.36, 1}
+
+local function Mark(Id)
+    local Widget = Widgets[Id]
+    if Widget == nil then
+        Widget = {}
+        Widgets[Id] = Widget
+    end
+    Widget.Used = true
+    Widget.Shown = true
+end
+
+local function EndHUD()
+    for Id, Widget in pairs(Widgets) do
+        if not Widget.Used and Widget.Shown then
+            UI.SetVisible(Id, false)
+            Widget.Shown = false
+        end
+        Widget.Used = false
+    end
+end
+
+-- 배치 숫자는 화면 높이 1080 기준입니다. 실제 화면 높이에 맞춰 Img/Txt에서 한 번에 키웁니다.
+local Scale = 1
+
+local function ApplyScale(Options, Keys)
+    for _, Key in ipairs(Keys) do
+        if Options[Key] then
+            Options[Key] = Options[Key] * Scale
+        end
+    end
+end
+
+-- Texture가 nil이면 단색 사각형(Color)입니다.
+local function Img(Id, Texture, Options)
+    Mark(Id)
+    Options.Width = Options.Width or 64
+    Options.Height = Options.Height or 64
+    ApplyScale(Options, {"X", "Y", "Width", "Height"})
+    UI.SetImage(Id, Texture and ("UI/" .. Texture .. ".png") or "", Options)
+end
+
+-- Options.Shadow면 아래에 검은 글자를 2px 어긋나게 깔아 배경 위에서도 읽히게 합니다.
+local function Txt(Id, Value, Options)
+    if Value == nil or Value == "" then
+        return
+    end
+    Options.Size = Options.Size or 24
+    Options.Width = Options.Width or 600
+    Options.Height = Options.Height or Options.Size * 1.6
+    ApplyScale(Options, {"X", "Y", "Width", "Height", "Size"})
+    if Options.Shadow then
+        local Back = {}
+        for K, V in pairs(Options) do
+            Back[K] = V
+        end
+        Back.X = (Options.X or 0) + 2 * Scale
+        Back.Y = (Options.Y or 0) + 2 * Scale
+        Back.Color = {0, 0, 0, 0.7}
+        Back.Z = (Options.Z or 0) - 1
+        Mark(Id .. "~")
+        UI.SetText(Id .. "~", Value, Back)
+    end
+    Mark(Id)
+    UI.SetText(Id, Value, Options)
+end
+
+-- 글자 폭 어림값(px). 한글은 거의 정사각형, 영문·숫자는 절반쯤입니다.
+local function TextWidth(Value, Size)
+    -- 이 Lua에는 utf8 라이브러리가 없어서 UTF-8 첫 바이트로 셉니다(한글은 3바이트).
+    local Width = 0
+    for Index = 1, #Value do
+        local Byte = Value:byte(Index)
+        if Byte >= 0xE0 then
+            Width = Width + 0.98 * Size
+        elseif Byte == 32 then
+            Width = Width + 0.3 * Size
+        elseif Byte < 0x80 or Byte >= 0xC0 then
+            Width = Width + 0.56 * Size
+        end
+    end
+    return Width
+end
+
+-- 9조각 패널(Panel.png, 모서리 24px). X, Y는 Align 기준점입니다.
+local PanelUV = {0, 0.25, 0.75, 1}
+local function Panel(Id, P)
+    local C = P.Corner or 24
+    local Left = P.X - (P.AlignX or 0.5) * P.W
+    local Top = P.Y - (P.AlignY or 0.5) * P.H
+    local Xs = {Left, Left + C, Left + P.W - C}
+    local Ys = {Top, Top + C, Top + P.H - C}
+    local Ws = {C, P.W - 2 * C, C}
+    local Hs = {C, P.H - 2 * C, C}
+    for Row = 1, 3 do
+        for Col = 1, 3 do
+            Img(Id .. Row .. Col, "Panel", {AnchorX = P.AnchorX, AnchorY = P.AnchorY, X = Xs[Col], Y = Ys[Row],
+                Width = Ws[Col], Height = Hs[Row], AlignX = 0, AlignY = 0, Z = P.Z or 0, Color = P.Color,
+                UV = {PanelUV[Col], PanelUV[Row], PanelUV[Col + 1], PanelUV[Row + 1]}})
+        end
+    end
+end
+
+-- 양 끝 마름모 알약(Pill.png, 160x52, 양 끝 30px). X, Y는 가운데입니다.
+local function Pill(Id, P)
+    local H = P.H or 52
+    local Cap = 30 * H / 52
+    local Left = P.X - P.W / 2
+    local Pieces = {
+        {Left, Cap, 0, 0.1875},
+        {Left + Cap, P.W - 2 * Cap, 0.1875, 0.8125},
+        {Left + P.W - Cap, Cap, 0.8125, 1},
+    }
+    for Index, Piece in ipairs(Pieces) do
+        Img(Id .. Index, "Pill", {AnchorX = P.AnchorX or 0.5, AnchorY = P.AnchorY or 0, X = Piece[1], Y = P.Y,
+            Width = Piece[2], Height = H, AlignX = 0, AlignY = 0.5, Z = P.Z or 0, Color = P.Color,
+            UV = {Piece[3], 0, Piece[4], 1}})
+    end
+end
+
+-- 글자에 맞춘 알약 안내문. Value가 표이면 항목 사이에 금색 마름모를 넣습니다(폰트에 ◆가 없어서).
+local function PillText(Id, Value, P)
+    local Size = P.Size or 22
+    local Parts = type(Value) == "table" and Value or {Value}
+    local Gap = 40
+    local Widths, Total = {}, 0
+    for Index, Part in ipairs(Parts) do
+        Widths[Index] = TextWidth(Part, Size)
+        Total = Total + Widths[Index] + (Index > 1 and Gap or 0)
+    end
+    Pill(Id .. "Bg", {AnchorX = P.AnchorX, AnchorY = P.AnchorY, X = P.X or 0, Y = P.Y, W = Total + 90, H = P.H, Z = P.Z, Color = P.Tint})
+    local Cursor = (P.X or 0) - Total / 2
+    for Index, Part in ipairs(Parts) do
+        if Index > 1 then
+            Img(Id .. "Sep" .. Index, "Diamond", {AnchorX = P.AnchorX or 0.5, AnchorY = P.AnchorY or 0, X = Cursor + Gap / 2, Y = P.Y,
+                Width = 14, Height = 14, Z = (P.Z or 0) + 2})
+            Cursor = Cursor + Gap
+        end
+        Txt(Id .. Index, Part, {AnchorX = P.AnchorX or 0.5, AnchorY = P.AnchorY or 0, X = Cursor + Widths[Index] / 2, Y = P.Y,
+            Size = Size, Width = Widths[Index] + 40, Color = P.Color or Cream, Z = (P.Z or 0) + 2})
+        Cursor = Cursor + Widths[Index]
+    end
+end
+
+local function Flash(Message, Duration)
+    State.mFlash = Message
+    State.mFlashLeft = Duration or 1.5
+end
+
+------------------------------------------------------------------ 애니메이션
+
+local function UseGraph()
+    if State.mAnimMode ~= "Graph" then
+        State.mMesh:UseAnimGraph()
+        State.mAnimMode = "Graph"
+    end
+end
+
+local function PlayAction(Path, Looping)
+    State.mMesh:PlayAnimation(Path, Looping, 1)
+    State.mAnimMode = Looping and "Loop" or "Once"
+end
+
 local function UpdateAnimation()
+    if State.mAnimMode ~= "Graph" then
+        return
+    end
     State.mMesh:SetAnimGraphFloat("Speed", State.mSpeed)
     State.mMesh:SetAnimGraphBool("IsInAir", not State.mGrounded)
+    -- 애님 그래프에 HasGun 변수를 추가하면 총 든 자세로 바뀝니다(지금은 변수가 없어 무시됨).
+    State.mMesh:SetAnimGraphBool("HasGun", State.mGunOut)
 end
+
+-- 시설 이용과 동작을 끝내고 이동 애니메이션으로 돌아갑니다.
+local function StopAction()
+    if State.mEntry then
+        Game.LeaveFacility(State.mEntry)
+        Game.SetAction(State.mEntry, nil)
+    end
+    State.mAction = nil
+    UseGraph()
+end
+
+------------------------------------------------------------------ 이동
 
 local function ResetPlayer()
     Actor:SetActorTransform(State.mSpawn)
@@ -58,11 +286,12 @@ local function ResetPlayer()
     State.mVerticalSpeed = 0
     State.mFacing = 0
     State.mYaw = 0
+    State.mMoveYaw = 0
     State.mPitch = -0.22
     State.mCameraArm = 0
     State.mSpeed = 0
     State.mGrounded = true
-
+    StopAction()
     UpdateAnimation()
 end
 
@@ -154,24 +383,46 @@ local function MoveVertical(VerticalDistance)
     State.mGrounded = false
 end
 
-local function MovePlayer(Step)
-    -- 이동 방향은 캐릭터가 아니라 카메라 기준입니다.
-    local Forward = Vector.new(math.cos(State.mYaw), math.sin(State.mYaw), 0)
+local function ApplyFacing()
+    local Facing = State.mFacing
+    -- 오래 가만히 있어 노출된 동안 몸을 떱니다.
+    if State.mShakeLeft > 0 then
+        Facing = Facing + math.sin(State.mClock * 55) * 0.07
+    end
+    local Player = Actor:GetActorTransform()
+    Player.Rotation = Quat.new(UnitZ, Facing) * State.mSpawn.Rotation
+    Actor:SetActorTransform(Player)
+end
+
+local function MovePlayer(Step, CanMove)
+    -- 이동 방향은 카메라 기준입니다. Alt 자유 시점 중에는 누르기 직전 방향을 유지합니다.
+    local Forward = Vector.new(math.cos(State.mMoveYaw), math.sin(State.mMoveYaw), 0)
     local Right = Vector.new(-Forward.y, Forward.x, 0)
-    local Direction = Forward * Axis(Key.W, Key.S) + Right * Axis(Key.D, Key.A)
-    if Direction:LengthSquared() > 1 then
-        Direction = Direction:Normalized()
+    local Direction = Vector.new(0, 0, 0)
+    if CanMove then
+        Direction = Forward * Axis(Key.W, Key.S) + Right * Axis(Key.D, Key.A)
+        if Direction:LengthSquared() > 1 then
+            Direction = Direction:Normalized()
+        end
     end
 
-    local Running = IsDownAny(Key.Shift, Key.LeftShift, Key.RightShift)
-    local Desired = Direction * (Running and Settings.RunSpeed or Settings.WalkSpeed)
+    local Running = not State.mGunOut and IsDownAny(Key.Shift, Key.LeftShift, Key.RightShift)
+    local Speed = State.mGunOut and Settings.AimSpeed or (Running and Settings.RunSpeed or Settings.WalkSpeed)
+    local Desired = Direction * Speed
 
     local Difference = Desired - State.mVelocity
     local Change = Settings.Acceleration * (State.mGrounded and 1 or 0.35) * Step
     State.mVelocity = State.mVelocity + (Difference:LengthSquared() > Change * Change and Difference:Normalized() * Change or Difference)
 
-    if Direction:LengthSquared() > 0.0001 then
-        local Turn = WrapAngle(math.atan2(Direction.y, Direction.x) - State.mFacing)
+    -- 조준 중에는 시선 방향을 바라봅니다.
+    local Want = nil
+    if State.mGunOut then
+        Want = State.mYaw
+    elseif Direction:LengthSquared() > 0.0001 then
+        Want = math.atan2(Direction.y, Direction.x)
+    end
+    if Want then
+        local Turn = WrapAngle(Want - State.mFacing)
         local MaxTurn = Settings.TurnSpeed * Step
         State.mFacing = WrapAngle(State.mFacing + Clamp(Turn, -MaxTurn, MaxTurn))
     end
@@ -191,17 +442,33 @@ local function MovePlayer(Step)
         return
     end
 
-    local Player = Actor:GetActorTransform()
-    Player.Rotation = Quat.new(UnitZ, State.mFacing) * State.mSpawn.Rotation
-    Actor:SetActorTransform(Player)
+    ApplyFacing()
+end
+
+------------------------------------------------------------------ 카메라
+
+local function CameraRotation()
+    return (Quat.new(UnitZ, State.mYaw) * Quat.new(UnitY, -State.mPitch)):Normalized()
 end
 
 local function UpdateCamera(Step)
-    local Rotation = (Quat.new(UnitZ, State.mYaw) * Quat.new(UnitY, -State.mPitch)):Normalized()
-    local Target = Actor:GetActorLocation() + UnitZ * Settings.CameraHeight
+    local Rotation = CameraRotation()
+    local Aiming = State.mGunOut
+    local Side = Aiming and Settings.AimSide or 0
+    local Distance = Aiming and Settings.AimDistance or Settings.CameraDistance
+    local Right = Vector.new(-math.sin(State.mYaw), math.cos(State.mYaw), 0)
+    local Target = Actor:GetActorLocation() + UnitZ * Settings.CameraHeight + Right * Side
     local Direction = Rotation:RotateVector(Back)
+
+    -- 따귀를 맞은 헌터는 쓰러져 있는 동안 발밑만 봅니다.
+    if State.mBlind then
+        Rotation = (Quat.new(UnitZ, State.mYaw) * Quat.new(UnitY, 1.45)):Normalized()
+        Direction = Rotation:RotateVector(Back)
+        Distance = 1.2
+    end
+
     local Obstacle = World.Raycast(Target, Direction, Actor)
-    local Limit = Obstacle.IsHit and Clamp(Obstacle.Distance - 0.20, 0.20, Settings.CameraDistance) or Settings.CameraDistance
+    local Limit = Obstacle.IsHit and Clamp(Obstacle.Distance - 0.20, 0.20, Distance) or Distance
     State.mCameraArm = State.mCameraArm <= 0 and Limit or math.min(Limit, State.mCameraArm + Step * 8)
 
     local Camera = State.mCamera:GetActorTransform()
@@ -210,11 +477,558 @@ local function UpdateCamera(Step)
     State.mCamera:SetActorTransform(Camera)
 end
 
+-- 엔진에 소켓이 없어서 매 프레임 손 본의 월드 변환을 읽어 총 액터를 옮깁니다.
+local function GunActor()
+    if State.mGun == nil or not State.mGun:IsValid() then
+        State.mGun = World.FindActor("Player Gun") or World.SpawnStaticMesh("Player Gun", Settings.Gun.Mesh, Actor:GetActorTransform(), false)
+        State.mGunMesh = State.mGun and State.mGun:GetComponentByClass("UStaticMeshComponent")
+    end
+    return State.mGun
+end
+
+local function UpdateGun()
+    local Gun = GunActor()
+    if Gun == nil or State.mGunMesh == nil then
+        return
+    end
+    State.mGunMesh:SetHiddenInGame(not State.mGunOut)
+    if not State.mGunOut then
+        if not State.mGunParked then
+            Gun:SetActorLocation(Parked)
+            State.mGunParked = true
+        end
+        return
+    end
+    State.mGunParked = false
+    -- 모델마다 본 이름 앞부분이 달라서(mixamorig:, mixamorig5: 등) 처음 한 번 찾아 기억합니다.
+    if State.mHandBone == nil then
+        for Index = -1, 9 do
+            local Name = (Index < 0 and "" or ("mixamorig" .. (Index == 0 and "" or Index) .. ":")) .. Settings.Gun.Bone
+            if State.mMesh:GetBoneWorldTransform(Name) then
+                State.mHandBone = Name
+                break
+            end
+        end
+    end
+    local Hand = State.mHandBone and State.mMesh:GetBoneWorldTransform(State.mHandBone)
+    if Hand == nil then
+        return
+    end
+    -- 위치는 손을 따라가고, 방향은 조준 방향(카메라)을 봅니다. 총은 조준할 때만 보이기 때문입니다.
+    local O, R = Settings.Gun.Offset, Settings.Gun.Rotation
+    local AimRotation = CameraRotation()
+    local Model = Quat.new(UnitX, R[1]) * Quat.new(UnitY, R[2]) * Quat.new(UnitZ, R[3])
+    local Placed = Transform.new()
+    Placed.Location = Hand.Location + AimRotation:RotateVector(Vector.new(O[1], O[2], O[3]))
+    Placed.Rotation = (AimRotation * Model):Normalized()
+    Placed.Scale = Vector.new(Settings.Gun.Scale, Settings.Gun.Scale, Settings.Gun.Scale)
+    local Ok = Gun:SetActorTransform(Placed)
+end
+
+------------------------------------------------------------------ 총알(보이기용)
+
+local Bullets = {}  -- {Actor, From, To, Travel, Length}
+
+-- 총알 모델의 가장 긴 축을 앞(+X)으로 돌리고 Settings.Bullet.Length 길이가 되게 하는 보정입니다. 처음 한 번 잽니다.
+local BulletFit
+
+local function MeasureBullet(Actor)
+    local Mesh = Actor:GetComponentByClass("UStaticMeshComponent")
+    local Probe = Transform.new()
+    Probe.Location = Parked
+    Actor:SetActorTransform(Probe)
+    local Min, Max = Mesh:GetWorldBounds()
+    local Size = {Max.x - Min.x, Max.y - Min.y, Max.z - Min.z}
+    local Longest = math.max(Size[1], Size[2], Size[3])
+    local Thin = Settings.Bullet.Width / math.max(math.min(Size[1], Size[2], Size[3]), 0.0001)
+    local Long = Settings.Bullet.Length / math.max(Longest, 0.0001)
+    -- 스케일은 모델 축 기준이라, 가장 긴 축만 길게 늘립니다.
+    local Scale = Vector.new(Longest == Size[1] and Long or Thin, Longest == Size[2] and Long or Thin, Longest == Size[3] and Long or Thin)
+    local Turn = Quat.new(UnitZ, 0)
+    if Longest == Size[3] then
+        Turn = Quat.new(UnitY, math.pi / 2)
+    elseif Longest == Size[2] then
+        Turn = Quat.new(UnitZ, -math.pi / 2)
+    end
+    if Settings.Bullet.Flip then
+        Turn = Quat.new(UnitZ, math.pi) * Turn
+    end
+    -- 모델 원점이 메시 가운데가 아닐 수 있어서, 가운데가 총알 위치에 오도록 보정합니다.
+    local Center = (Min + Max) * 0.5 - Parked
+    BulletFit = {Turn = Turn, Scale = Scale, Center = Vector.new(Center.x * Scale.x, Center.y * Scale.y, Center.z * Scale.z)}
+end
+
+local function TakeBullet()
+    for _, Bullet in ipairs(Bullets) do
+        if Bullet.To == nil then
+            return Bullet
+        end
+    end
+    local Name = "Player Bullet " .. (#Bullets + 1)
+    local Actor = World.FindActor(Name) or World.SpawnStaticMesh(Name, Settings.Bullet.Mesh, Transform.new(), false)
+    if Actor == nil then
+        return nil
+    end
+    if BulletFit == nil then
+        MeasureBullet(Actor)
+    end
+    local Bullet = {Actor = Actor}
+    table.insert(Bullets, Bullet)
+    return Bullet
+end
+
+local function PlaceBullet(Bullet, Location, Rotation)
+    local Placed = Transform.new()
+    Placed.Rotation = (Rotation * BulletFit.Turn):Normalized()
+    Placed.Location = Location - Placed.Rotation:RotateVector(BulletFit.Center)
+    Placed.Scale = BulletFit.Scale
+    Bullet.Actor:SetActorTransform(Placed)
+end
+
+-- 총구에서 조준선이 닿는 곳까지 날립니다. 맞은 곳은 발사 전에 따로 재서, 날아가는 총알이 판정을 가리지 않게 합니다.
+local function FireBullet(Origin, Direction, HitDistance)
+    local Bullet = TakeBullet()
+    if Bullet == nil then
+        return
+    end
+    local Target = Origin + Direction * (HitDistance or Settings.Bullet.MaxDistance)
+    local From = State.mGun and State.mGun:GetActorLocation() or Origin
+    local Path = Target - From
+    local Length = math.sqrt(Dot(Path, Path))
+    if Length < 0.05 then
+        return
+    end
+    Bullet.From, Bullet.To, Bullet.Length, Bullet.Travel = From, Target, Length, 0
+    Bullet.Direction = Path * (1 / Length)
+    -- 총구→목표 방향으로 눕힙니다(카메라 회전과 같은 Yaw·Pitch 규칙).
+    local D = Bullet.Direction
+    Bullet.Rotation = (Quat.new(UnitZ, math.atan2(D.y, D.x)) * Quat.new(UnitY, -math.asin(Clamp(D.z, -1, 1)))):Normalized()
+    PlaceBullet(Bullet, From, Bullet.Rotation)
+end
+
+local function UpdateBullets(Step)
+    for _, Bullet in ipairs(Bullets) do
+        if Bullet.To then
+            Bullet.Travel = Bullet.Travel + Settings.Bullet.Speed * Step
+            if Bullet.Travel >= Bullet.Length then
+                Bullet.To = nil
+                Bullet.Actor:SetActorLocation(Parked)
+            else
+                PlaceBullet(Bullet, Bullet.From + Bullet.Direction * Bullet.Travel, Bullet.Rotation)
+            end
+        end
+    end
+end
+
+local function Aim()
+    local Camera = State.mCamera:GetActorTransform()
+    return Camera.Location, Camera.Rotation:RotateVector(UnitX)
+end
+
+------------------------------------------------------------------ 역할 콜백(GameMode가 부름)
+
+local function OnRoleChanged(_, Role)
+    State.mGunOut = false
+    State.mEmoteMenu = nil
+    State.mShakeLeft = 0
+    StopAction()
+    Flash(Role == "Hunter" and "헌터가 되었어요. 하이더를 찾아 잡으세요" or Role == "Hider" and "하이더가 되었어요. 군중 속에 섞이세요" or "", 3)
+end
+
+local function OnDown(_, _, Reason)
+    State.mGunOut = false
+    State.mEmoteMenu = nil
+    State.mAction = nil
+    State.mBlind = Reason == "Slapped"
+    PlayAction(Config.Anim.Down, false)
+    State.mAnimMode = "Down"
+    Flash(Reason == "Caught" and "잡혔어요! 곧 헌터로 일어나요" or Reason == "Slapped" and "따귀를 맞았어요!" or "쓰러졌어요", Config.DownTime)
+end
+
+local function OnGetUp()
+    State.mBlind = false
+    UseGraph()
+end
+
+local function OnShaking(_, Duration)
+    State.mShakeLeft = Duration
+end
+
+------------------------------------------------------------------ 하이더 입력
+
+local function FacilityToggle()
+    if State.mAction == "Facility" then
+        StopAction()
+        return
+    end
+
+    local Slot = Game.TryUseFacility(State.mEntry)
+    if Slot == nil then
+        Flash("가까이에 이용할 자리가 없어요")
+        return
+    end
+
+    local Here = Actor:GetActorLocation()
+    Actor:SetActorLocation(Vector.new(Slot.Location.x, Slot.Location.y, Here.z))
+    State.mFacing = Slot.Yaw
+    State.mVelocity = Vector.new(0, 0, 0)
+    State.mAction = "Facility"
+    PlayAction(Slot.Animation, true)
+end
+
+local function EmoteIndex(X, Y)
+    if X * X + Y * Y < Settings.EmoteMenuRadius * Settings.EmoteMenuRadius then
+        return nil
+    end
+    -- 화면 위(마우스 위로 = -Y)가 첫 번째, 시계 방향으로 이어집니다.
+    local Angle = math.atan2(X, -Y) % (2 * math.pi)
+    local Count = #Config.Emotes
+    return math.floor(Angle / (2 * math.pi) * Count + 0.5) % Count + 1
+end
+
+local function UpdateEmoteMenu(MouseX, MouseY)
+    if Input.WasPressed(Key.R) and State.mAnimMode ~= "Once" then
+        State.mEmoteMenu = {X = 0, Y = 0}
+    end
+    local Menu = State.mEmoteMenu
+    if Menu == nil then
+        return false
+    end
+
+    Menu.X = Clamp(Menu.X + MouseX, -150, 150)
+    Menu.Y = Clamp(Menu.Y + MouseY, -150, 150)
+
+    if not Input.IsDown(Key.R) then
+        local Index = EmoteIndex(Menu.X, Menu.Y)
+        State.mEmoteMenu = nil
+        if Index then
+            StopAction()
+            State.mAction = "Emote"
+            Game.SetAction(State.mEntry, Config.Emotes[Index].Name)
+            PlayAction(Config.Emotes[Index].Animation, true)
+        end
+    end
+    return true
+end
+
+local function HiderInput()
+    if Input.WasPressed(Key.E) then
+        FacilityToggle()
+    end
+
+    if Input.WasPressed(Key.MouseLeft) and State.mAnimMode ~= "Once" then
+        StopAction()
+        Game.RequestSlap(State.mEntry)
+        PlayAction(Config.Anim.Slap, false)
+    end
+
+    if Input.WasPressed(Key.Q) then
+        local Model = Game.RequestDisguise(State.mEntry)
+        if Model then
+            State.mMesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset",
+                                        "Characters/" .. Model .. "/" .. Model .. "_Skeleton.masset")
+            Flash("변장했어요")
+        else
+            Flash("변장은 " .. Seconds(Game.CooldownLeft(State.mEntry, "Disguise")) .. " 뒤에 쓸 수 있어요")
+        end
+    end
+
+    if Input.WasPressed(Key.T) and State.mAnimMode ~= "Once" then
+        local Points = Game.RequestTaunt(State.mEntry)
+        if Points then
+            StopAction()
+            PlayAction(Config.Anim.Taunt, false)
+            Flash("도발 성공 +" .. Points .. "점")
+        else
+            Flash("도발은 " .. Seconds(Game.CooldownLeft(State.mEntry, "Taunt")) .. " 뒤에 쓸 수 있어요")
+        end
+    end
+end
+
+------------------------------------------------------------------ 헌터 입력
+
+local function HunterInput()
+    State.mGunOut = Input.IsDown(Key.MouseRight)
+
+    if State.mGunOut and Input.WasPressed(Key.MouseLeft) then
+        if State.mEntry.Ammo <= 0 then
+            Flash("탄약이 없어요")
+        else
+            local Origin, Direction = Aim()
+            local Hit = World.Raycast(Origin, Direction, Actor)
+            local Target = Game.RequestShoot(State.mEntry, Origin, Direction)
+            FireBullet(Origin, Direction, Hit.IsHit and Hit.Distance or nil)
+            if Target and Target.Role == "Hider" then
+                Flash("하이더를 잡았어요! +" .. Config.CatchScore .. "점")
+            elseif Target then
+                Flash("일반 시민이었어요")
+            end
+        end
+    end
+
+    if Input.WasPressed(Key.T) then
+        local Origin, Direction = Aim()
+        if Game.CooldownLeft(State.mEntry, "Mark") > 0 then
+            Flash("표시는 " .. Seconds(Game.CooldownLeft(State.mEntry, "Mark")) .. " 뒤에 쓸 수 있어요")
+        elseif Game.RequestMark(State.mEntry, Origin, Direction) then
+            Flash("용의자를 표시했어요")
+        else
+            Flash("표시할 사람을 바라보세요")
+        end
+    end
+end
+
+------------------------------------------------------------------ HUD 갱신
+
+local EmoteLabels = {Dance = "춤추기", Talk = "대화하기", React = "반응하기", Eat = "먹기", Drink = "마시기", ["Warm Up"] = "불 쬐기"}
+local RoleLabels = {Hider = "하이더", Hunter = "헌터", None = "시민"}
+local HintLabels = {Warm = {"따뜻함", {1.0, 0.55, 0.3, 1}}, Normal = {"보통", {0.95, 0.95, 0.95, 1}}, Cold = {"차가움", {0.45, 0.75, 1.0, 1}}}
+
+-- 왼쪽 아래 능력 원. P = {X, Y(화면 왼쪽 아래 기준 중심), Icon, Key, Left(남은 쿨다운), Badge(열쇠 자리 숫자), Active}
+local function Ability(Id, P)
+    local Options = function(Size, Dx, Dy, Z, Color)
+        return {AnchorX = 0, AnchorY = 1, X = P.X + (Dx or 0), Y = P.Y + (Dy or 0), Width = Size, Height = Size, Z = Z, Color = Color}
+    end
+    local Waiting = (P.Left or 0) > 0
+    Img(Id .. "Ring", "Ring", Options(108, 0, 0, 10, P.Active and {1.25, 1.15, 0.9, 1} or {1, 1, 1, 1}))
+    Img(Id .. "Icon", P.Icon, Options(62, 0, 0, 11, Waiting and {0.45, 0.42, 0.38, 1} or {1, 1, 1, 1}))
+    if Waiting then
+        Img(Id .. "Shade", "Circle", Options(88, 0, 0, 12, {0, 0, 0, 0.45}))
+        Txt(Id .. "Left", tostring(math.ceil(P.Left)), {AnchorX = 0, AnchorY = 1, X = P.X, Y = P.Y, Width = 100, Size = 36,
+            Color = Cream, Z = 14, Shadow = true})
+    end
+    Img(Id .. "Key", "KeyBadge", Options(36, 34, 34, 15))
+    Txt(Id .. "KeyText", P.Badge or P.Key, {AnchorX = 0, AnchorY = 1, X = P.X + 34, Y = P.Y + 34, Width = 36,
+        Size = (P.Badge or #P.Key == 1) and 17 or 13, Color = Gold, Z = 16})
+end
+
+local function CountRoles()
+    local Hiders, Hunters = 0, 0
+    for Entry in Game.Each() do
+        local Role = Entry.PendingRole or Entry.Role
+        if Role == "Hider" then
+            Hiders = Hiders + 1
+        elseif Role == "Hunter" then
+            Hunters = Hunters + 1
+        end
+    end
+    return Hiders, Hunters
+end
+
+local function DrawTop(Entry, Round)
+    local TimeLeft = math.max(0, Round.TimeLeft)
+    Txt("Timer", string.format("%d:%02d", math.floor(TimeLeft / 60), math.floor(TimeLeft % 60)),
+        {AnchorY = 0, Y = 50, Width = 200, Size = 54, Color = TimeLeft <= 30 and Red or Cream, Shadow = true, Z = 2})
+
+    local Hiders, Hunters = CountRoles()
+    for Side, Info in pairs({[-1] = {Hiders, "IconDisguise", {1.0, 0.45, 0.4, 1}}, [1] = {Hunters, "IconMark", {1, 1, 1, 1}}}) do
+        local X = Side * 128
+        Panel("Team" .. Side, {AnchorX = 0.5, AnchorY = 0, X = X, Y = 20, W = 92, H = 60, AlignY = 0, Corner = 20})
+        Txt("TeamCount" .. Side, tostring(Info[1]), {AnchorY = 0, X = X + Side * 18, Y = 50, Width = 40, Size = 30, Color = Cream, Z = 2})
+        Img("TeamIcon" .. Side, Info[2], {AnchorY = 0, X = X - Side * 18, Y = 50, Width = 38, Height = 38, Z = 2, Color = Info[3]})
+    end
+
+    -- 헌터의 거리 감지
+    local Hint = Entry.Role == "Hunter" and Entry.Hint and HintLabels[Entry.Hint.Text]
+    if Hint then
+        Pill("HintBg", {X = 0, Y = 112, W = 170, H = 46})
+        Img("HintDot", "Circle", {AnchorY = 0, X = -38, Y = 112, Width = 16, Height = 16, Color = Hint[2], Z = 2})
+        Txt("Hint", Hint[1], {AnchorY = 0, X = 14, Y = 112, Width = 100, Size = 24, Color = Hint[2], Z = 2})
+    end
+end
+
+-- 왼쪽 위: 역할과 목표, 점수
+local function DrawStatus(Entry)
+    Panel("Status", {AnchorX = 0, AnchorY = 0, X = 24, Y = 24, W = 280, H = 104, AlignX = 0, AlignY = 0})
+    local Role = Entry.PendingRole or Entry.Role
+    local Goal, Detail
+    if Role == "Hunter" then
+        Goal = "하이더를 찾아 잡으세요"
+        Detail = Entry.Ammo > 0 and string.format("탄약 %d발", Entry.Ammo)
+            or string.format("탄약 회복까지 %s", Seconds(Config.AmmoRecoverTime - Entry.AmmoRecover))
+    elseif Role == "Hider" then
+        Goal = "군중 속에 섞이세요"
+        local Still = Entry.Action and 0 or Entry.IdleTime
+        Detail = Still > 3 and string.format("가만히 %d / %d초", math.floor(Still), Config.IdleLimit) or "움직이거나 동작을 하세요"
+    else
+        Goal = "관전 중"
+    end
+    local Left = {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left", Width = 250, Z = 2}
+    local function At(T, Y, Size, Color)
+        local O = {}
+        for K, V in pairs(Left) do
+            O[K] = V
+        end
+        O.X, O.Y, O.Size, O.Color = 44, Y, Size, Color
+        for K, V in pairs(T or {}) do
+            O[K] = V
+        end
+        return O
+    end
+    Txt("StatusRole", RoleLabels[Role] or Role, At(nil, 36, 17, Dim))
+    Txt("StatusScore", "+" .. Entry.Score, At({X = 34, Align = "Right", Width = 250}, 36, 20, Gold))
+    Txt("StatusGoal", Goal, At(nil, 62, 22, Cream))
+    Txt("StatusDetail", Detail, At(nil, 94, 16, Dim))
+end
+
+-- 왼쪽 아래 능력 원 네 개(마름모 배치)
+local Slots = {Top = {150, -250}, Left = {72, -172}, Right = {228, -172}, Bottom = {150, -94}}
+
+local function DrawAbilities(Entry)
+    local function Slot(Name, P)
+        P.X, P.Y = Slots[Name][1], Slots[Name][2]
+        Ability("Ab" .. Name, P)
+    end
+    if Entry.Role == "Hider" then
+        Slot("Top", {Icon = "IconTaunt", Key = "T", Left = Game.CooldownLeft(Entry, "Taunt")})
+        Slot("Left", {Icon = "IconEmote", Key = "R", Active = State.mEmoteMenu ~= nil})
+        Slot("Right", {Icon = "IconSlap", Key = "좌", Left = Game.CooldownLeft(Entry, "Slap")})
+        Slot("Bottom", {Icon = "IconDisguise", Key = "Q", Left = Game.CooldownLeft(Entry, "Disguise")})
+    elseif Entry.Role == "Hunter" then
+        Slot("Top", {Icon = "IconMark", Key = "T", Left = Game.CooldownLeft(Entry, "Mark")})
+        Slot("Right", {Icon = "IconAmmo", Badge = tostring(Entry.Ammo),
+                       Left = Entry.Ammo <= 0 and (Config.AmmoRecoverTime - Entry.AmmoRecover) or 0})
+        Slot("Bottom", {Icon = "IconLook", Key = "우", Active = State.mGunOut})
+    end
+end
+
+local function DrawBottom(Entry)
+    local Keys
+    if Entry.Role == "Hunter" then
+        Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Alt 둘러보기", "Tab 점수판"}
+    elseif Entry.Role == "Hider" then
+        Keys = State.mAction == "Facility" and {"E 자리에서 일어나기", "움직이면 동작이 끝나요"}
+            or {"E 자리 이용", "Shift 달리기", "Space 점프", "Alt 둘러보기", "Tab 점수판"}
+    end
+    if Keys then
+        PillText("Keys", Keys, {AnchorY = 1, Y = -40, Size = 19, H = 46, Color = Cream})
+    end
+end
+
+local function DrawWarnings(Entry, Step)
+    if Entry.Role == "Hider" and Entry.Exposed > 0 then
+        local Pulse = 0.6 + 0.4 * math.abs(math.sin(State.mClock * 4))
+        Img("Vignette", "Vignette", {Stretch = true, Z = -10, Color = {1, 1, 1, Pulse}})
+        PillText("Warning", "몸이 떨리고 있어요! 헌터에게 보여요", {AnchorY = 0.7, Y = 0, Size = 22, Color = Red, Tint = {1, 0.6, 0.55, 1}})
+    elseif Entry.Role == "Hider" and Entry.Action == nil and Entry.IdleTime > Config.IdleLimit - 5 then
+        PillText("Warning", string.format("%d초 뒤에 몸이 떨려요. 움직이세요", math.ceil(Config.IdleLimit - Entry.IdleTime)),
+                 {AnchorY = 0.7, Y = 0, Size = 22, Color = Red})
+    end
+
+    State.mFlashLeft = (State.mFlashLeft or 0) - Step
+    if State.mFlashLeft > 0 and State.mFlash ~= "" then
+        PillText("Flash", State.mFlash, {AnchorY = 0, Y = 176, Size = 22})
+    end
+end
+
+local function DrawResult(Round)
+    if Round.State ~= "Ended" then
+        return
+    end
+    Img("ResultDim", nil, {Stretch = true, Z = 50, Color = {0, 0, 0, 0.45}})
+    Panel("Result", {X = 0, Y = 0, W = 720, H = 250, Z = 51})
+    local Center = function(Y, Size, Color)
+        return {X = 0, Y = Y, Width = 680, Size = Size, Color = Color, Z = 53}
+    end
+    Txt("ResultLabel", "라운드 종료", Center(-80, 18, Gold))
+    Txt("ResultTitle", Round.Winner == "Hider" and "하이더 승리" or "헌터 승리", Center(-30, 50, Cream))
+    Txt("ResultMessage", Round.Message, Center(30, 22, Dim))
+    Txt("ResultNext", string.format("다음 라운드까지 %d초", math.ceil(Round.RestartLeft)), Center(84, 18, Gold))
+end
+
+local function DrawEmoteMenu()
+    local Menu = State.mEmoteMenu
+    if Menu == nil then
+        return
+    end
+    local Selected = EmoteIndex(Menu.X, Menu.Y)
+    local Count = #Config.Emotes
+    Img("Wheel", "Wheel", {Width = 400, Height = 400, Z = 30})
+    if Selected then
+        Img("WheelSelect", "WheelSelect", {Width = 400, Height = 400, Z = 31,
+            UV = {(Selected - 1) / Count, 0, Selected / Count, 1}})
+    end
+    for Index, Emote in ipairs(Config.Emotes) do
+        local Angle = (Index - 1) / Count * 2 * math.pi
+        Txt("Emote" .. Index, EmoteLabels[Emote.Name] or Emote.Name, {X = math.sin(Angle) * 136, Y = -math.cos(Angle) * 136,
+            Width = 120, Size = 20, Color = Index == Selected and Cream or Dim, Z = 32})
+    end
+    Txt("EmoteCenter", Selected and (EmoteLabels[Config.Emotes[Selected].Name] or "") or "동작", {Width = 140, Size = 20, Color = Gold, Z = 32})
+end
+
+local function DrawScoreboard()
+    if not Input.IsDown(Key.Tab) then
+        return
+    end
+    local Rows = Game.Scoreboard()
+    local Shown = math.min(#Rows, 12)
+    local Height = 120 + Shown * 38
+    local Top = -Height / 2
+    Panel("Board", {X = 0, Y = 0, W = 620, H = Height, Z = 40})
+    Txt("BoardTitle", "점수판", {X = 0, Y = Top + 38, Width = 300, Size = 26, Color = Gold, Z = 42})
+    local Columns = {{"이름", -250, "Left"}, {"역할", 70, "Center"}, {"점수", 250, "Right"}}
+    for Index, Column in ipairs(Columns) do
+        Txt("BoardHead" .. Index, Column[1], {X = Column[2], Y = Top + 80, Width = 160, AlignX = Column[3] == "Left" and 0 or Column[3] == "Right" and 1 or 0.5,
+            Align = Column[3], Size = 16, Color = Dim, Z = 42})
+    end
+    for Index = 1, Shown do
+        local Row = Rows[Index]
+        local Y = Top + 80 + Index * 38
+        local Color = Row.Name == "You" and Gold or Row.Down and Dim or Cream
+        local Name = Row.Name == "You" and "나" or Row.Name:gsub("^Bot ", "봇 ")
+        if Index % 2 == 0 then
+            Img("BoardStripe" .. Index, nil, {X = 0, Y = Y, Width = 560, Height = 34, Z = 41, Color = {1, 1, 1, 0.04}})
+        end
+        Txt("BoardName" .. Index, Name .. (Row.Down and "  (쓰러짐)" or ""), {X = -250, Y = Y, Width = 300, AlignX = 0, Align = "Left", Size = 20, Color = Color, Z = 42})
+        Txt("BoardRole" .. Index, RoleLabels[Row.Role] or Row.Role, {X = 70, Y = Y, Width = 160, Size = 20, Color = Row.Role == "Hunter" and Red or Color, Z = 42})
+        Txt("BoardScore" .. Index, tostring(Row.Score), {X = 250, Y = Y, Width = 160, AlignX = 1, Align = "Right", Size = 20, Color = Color, Z = 42})
+    end
+end
+
+local function UpdateHUD(Step)
+    local Entry = State.mEntry
+    local Round = Shared.Round
+    local _, ScreenHeight = UI.GetScreenSize()
+    if ScreenHeight > 0 then
+        Scale = ScreenHeight / 1080
+    end
+
+    DrawTop(Entry, Round)
+    DrawStatus(Entry)
+    DrawAbilities(Entry)
+    DrawBottom(Entry)
+    if State.mGunOut then
+        Img("Crosshair", "Crosshair", {Width = 48, Height = 48, Z = 5})
+    end
+    DrawWarnings(Entry, Step)
+    DrawEmoteMenu()
+    DrawScoreboard()
+    DrawResult(Round)
+    EndHUD()
+end
+
+------------------------------------------------------------------ 수명
+
 function BeginPlay()
+    Config = assert(Shared.Config, "Game Mode must be the first actor in the map.")
+    Game = Shared.Game
     State.mMesh = assert(Actor:GetComponentByClass("USkeletalMeshComponent"), "The player needs a skeletal mesh.")
     State.mCamera = assert(World.FindActor("Follow Camera"), "The follow camera is missing.")
     assert(World.SetActiveCamera(State.mCamera), "The follow camera needs a camera component.")
     State.mSpawn = Actor:GetActorTransform()
+    -- 스크립트를 다시 불러왔을 때 이전 동작 애니메이션이 남지 않도록 항상 그래프로 시작합니다.
+    State.mAnimMode = nil
+    UseGraph()
+    State.mClock = 0
+    State.mShakeLeft = 0
+    State.mGunOut = false
+
+    State.mEntry = Game.Register(Actor, "Player")
+    State.mEntry.Model = Settings.StartModel
+    State.mEntry.OnRoleChanged = OnRoleChanged
+    State.mEntry.OnDown = OnDown
+    State.mEntry.OnGetUp = OnGetUp
+    State.mEntry.OnShaking = OnShaking
 
     ResetPlayer()
     UpdateCamera(0)
@@ -222,21 +1036,80 @@ end
 
 function Tick(DeltaTime)
     local Step = Clamp(DeltaTime, 0, 0.05)
-    local MouseX, MouseY = Input.GetMouseDelta()
+    local Entry = State.mEntry
+    State.mClock = State.mClock + Step
+    State.mShakeLeft = math.max(0, State.mShakeLeft - Step)
 
-    State.mYaw = WrapAngle(State.mYaw + MouseX * Settings.LookSensitivity)
-    State.mPitch = Clamp(State.mPitch - MouseY * Settings.LookSensitivity, -1.15, 0.9)
+    local MouseX, MouseY = Input.GetMouseDelta()
+    local Down = Game.IsDown(Entry)
+    local Playing = Shared.Round.State == "Playing"
+
+    -- 동작 메뉴가 열려 있으면 마우스는 메뉴 선택에만 씁니다.
+    local MenuOpen = false
+    if Entry.Role == "Hider" and Playing and not Down then
+        MenuOpen = UpdateEmoteMenu(MouseX, MouseY)
+    else
+        State.mEmoteMenu = nil
+    end
+
+    if not MenuOpen then
+        State.mYaw = WrapAngle(State.mYaw + MouseX * Settings.LookSensitivity)
+        State.mPitch = Clamp(State.mPitch - MouseY * Settings.LookSensitivity, -1.15, 0.9)
+    end
+
+    -- Alt: 몸 방향과 이동 기준은 그대로 두고 카메라만 돌립니다. 떼면 카메라가 이동 방향으로 돌아옵니다.
+    local FreeLook = IsDownAny(Key.Alt, Key.LeftAlt, Key.RightAlt) and not State.mGunOut
+    if not FreeLook then
+        local Offset = WrapAngle(State.mYaw - State.mMoveYaw)
+        if math.abs(Offset) > 0.01 and State.mWasFreeLook then
+            State.mYaw = WrapAngle(State.mMoveYaw + Offset * math.exp(-Settings.FreeLookReturn * Step))
+        else
+            State.mWasFreeLook = false
+            State.mMoveYaw = State.mYaw
+        end
+    else
+        State.mWasFreeLook = true
+    end
 
     if Input.WasPressed(Key.Backspace) then
         ResetPlayer()
     end
+    if Input.WasPressed(Key.P) then
+        Game.StartRound(Entry.Role == "Hunter" and "Hider" or "Hunter")
+    end
 
-    if Input.WasPressed(Key.Space) and State.mGrounded then
+    -- 역할별 입력
+    if Playing and not Down and not MenuOpen then
+        if Entry.Role == "Hider" then
+            HiderInput()
+        elseif Entry.Role == "Hunter" then
+            HunterInput()
+        end
+    else
+        State.mGunOut = false
+    end
+
+    -- 한 번 재생하는 동작이 끝나면 이동 애니메이션으로 돌아갑니다.
+    if State.mAnimMode == "Once" and not State.mMesh:IsAnimationPlaying() then
+        UseGraph()
+    end
+
+    -- 움직이면 시설 이용과 동작이 끝납니다.
+    local WantsMove = Axis(Key.W, Key.S) ~= 0 or Axis(Key.D, Key.A) ~= 0
+    if WantsMove and State.mAction ~= nil then
+        StopAction()
+    end
+
+    local CanMove = not Down and State.mAction == nil and State.mAnimMode ~= "Once" and not MenuOpen
+    if CanMove and Input.WasPressed(Key.Space) and State.mGrounded then
         State.mGrounded = false
         State.mVerticalSpeed = Settings.JumpSpeed
     end
 
-    MovePlayer(Step)
+    MovePlayer(Step, CanMove)
     UpdateAnimation()
     UpdateCamera(Step)
+    UpdateGun()
+    UpdateBullets(Step)
+    UpdateHUD(Step)
 end

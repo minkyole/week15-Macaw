@@ -7,6 +7,7 @@
 #include "Core/Math/FTransform.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "CoreUObject/Reflection/FReflectionRegistry.h"
+#include "CoreUObject/Reflection/NewObject.h"
 #include "Engine/AActor.h"
 #include "Engine/ACharacter.h"
 #include "Engine/AGameMode.h"
@@ -26,11 +27,18 @@
 #include "Engine/Component/UVehicleMovementComponent.h"
 #include "Engine/FWorldHit.h"
 #include "Engine/Navigation/UNavigationSystem.h"
+#include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
+#include "Engine/Animation/UAnimSingleNodeInstance.h"
+#include "Engine/UI/UCanvasPanel.h"
+#include "Engine/UI/UImage.h"
+#include "Engine/UI/UTextBlock.h"
+#include "Engine/UI/UUserWidget.h"
 #include "PhysicsRuntime/FPhysicsRuntime.h"
 #include "PhysicsRuntime/FVehicleManager.h"
 
 #include "Asset/FAssetManager.h"
+#include "Asset/UTexture2D.h"
 #include "Core/FilePath.h"
 
 #include <PxMaterial.h>
@@ -42,6 +50,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <string>
 #include <tuple>
 
@@ -79,6 +89,84 @@ namespace {
         }
         throw sol::error{"Actor needs a Projectile Movement component for Velocity"};
     }
+
+    // Lua UI 테이블이 만든 HUD 텍스트와 이미지입니다. HUD가 바뀌면(씬 전환) 위젯을 새로 만듭니다.
+    struct FLuaHUDTexts {
+        CoreUObject::TObjectRef<Engine::AHUD> mHud{};
+        Engine::UCanvasPanel* mCanvas{};
+        std::map<Core::FString, Engine::UTextBlock*> mTexts{};
+        std::map<Core::FString, Engine::UImage*> mImages{};
+        // HUD 텍스처는 백버퍼(UNORM)에 그대로 쓰도록 sRGB 변환 없이 읽습니다.
+        std::map<Core::FString, std::unique_ptr<Asset::UTexture2D>> mTextures{};
+
+        Asset::UTexture2D* LoadTexture(Engine::UWorld& World, const Core::FString& Path) {
+            if (Path.empty()) {
+                return nullptr;
+            }
+            if (const auto Found{mTextures.find(Path)}; Found != mTextures.end()) {
+                return Found->second.get();
+            }
+
+            Core::FString Error{};
+            const auto* Assets{World.GetAssets()};
+            const auto Resolved{Assets != nullptr ? Assets->ResolvePath(Core::FilePath::FromUtf8(Path), Error) : std::filesystem::path{}};
+            auto Texture{CoreUObject::NewObject<Asset::UTexture2D>()};
+            if (Resolved.empty() || Texture == nullptr || !Texture->LoadFromFile(Resolved, false)) {
+                throw sol::error{"Cannot load UI texture: " + Path};
+            }
+
+            Asset::UTexture2D* Result{Texture.get()};
+            mTextures.insert_or_assign(Path, std::move(Texture));
+            return Result;
+        }
+
+        Engine::UWidget* FindWidget(Engine::UWorld& World, const Core::FString& Id) {
+            if (Engine::UTextBlock* Block{Find(World, Id)}) {
+                return Block;
+            }
+            const auto Found{mImages.find(Id)};
+            return Found != mImages.end() ? Found->second : nullptr;
+        }
+
+        Engine::UCanvasPanel* EnsureCanvas(Engine::UWorld& World) {
+            Engine::AHUD* Hud{World.GetHUD()};
+            if (Hud == nullptr) {
+                return nullptr;
+            }
+            if (mCanvas != nullptr && mHud.Get() == Hud) {
+                return mCanvas;
+            }
+
+            mTexts.clear();
+            mImages.clear();
+            mCanvas = nullptr;
+
+            auto Widget{CoreUObject::NewObject<Engine::UUserWidget>()};
+            auto Canvas{CoreUObject::NewObject<Engine::UCanvasPanel>()};
+            if (Widget == nullptr || Canvas == nullptr) {
+                return nullptr;
+            }
+
+            Canvas->SetAnchors({0.0f, 0.0f}, {1.0f, 1.0f});
+            Canvas->SetOffsets(0.0f, 0.0f, 0.0f, 0.0f);
+            auto* RawCanvas{static_cast<Engine::UCanvasPanel*>(Widget->SetRootWidget(std::move(Canvas)))};
+            if (RawCanvas == nullptr || !Hud->AddWidget(std::move(Widget), 100)) {
+                return nullptr;
+            }
+
+            mHud = CoreUObject::MakeObjectRef(Hud);
+            mCanvas = RawCanvas;
+            return mCanvas;
+        }
+
+        Engine::UTextBlock* Find(Engine::UWorld& World, const Core::FString& Id) {
+            if (EnsureCanvas(World) == nullptr) {
+                return nullptr;
+            }
+            const auto Found{mTexts.find(Id)};
+            return Found != mTexts.end() ? Found->second : nullptr;
+        }
+    };
 
     physx::PxShape* GetSinglePhysicsShape(const Engine::UPrimitiveComponent* Component) {
         const auto* Body{Component != nullptr ? Component->GetBodyInstance().GetPxRigidActor() : nullptr};
@@ -221,6 +309,14 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     RaycastHit["Position"] = sol::readonly(&Engine::FWorldHit::mPosition);
     RaycastHit["Distance"] = sol::property([](const Engine::FWorldHit& Value) {
         return Value.mDistance.GetBase();
+    });
+    // 맞은 액터입니다. 맞지 않았으면 nil입니다.
+    RaycastHit["Actor"] = sol::property([](const Engine::FWorldHit& Value) -> sol::optional<FActorRef> {
+        const auto* Target{Value.mActor.Get()};
+        if (Target == nullptr || Target->IsPendingDestroy()) {
+            return sol::nullopt;
+        }
+        return FActorRef{Value.mActor};
     });
 
     auto Component{Lua.new_usertype<FLuaComponentRef>("Component", sol::no_constructor)};
@@ -411,7 +507,16 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         }
         return sol::nullopt;
     };
-    Component["GetDriveState"] = [](const FLuaComponentRef& Ref) {
+    // 본의 월드 위치·회전입니다. 손에 든 물건을 매 프레임 본에 맞춰 옮길 때 씁니다. 예: Mesh:GetBoneWorldTransform("mixamorig:RightHand")
+    Component["GetBoneWorldTransform"] = [](const FLuaComponentRef& Ref, const Core::FString& BoneName) -> sol::optional<FTransform> {
+        const auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
+        FTransform Transform{};
+        if (Mesh != nullptr && Mesh->GetBoneWorldTransform(Mesh->GetBoneIndex(BoneName), Transform)) {
+            return Transform;
+        }
+        return sol::nullopt;
+    };
+    Component["GetDriveState"] =[](const FLuaComponentRef& Ref) {
         const auto* Movement{CoreUObject::Cast<Engine::UVehicleMovementComponent>(&Ref.Resolve())};
         return Movement != nullptr ? std::tuple{Movement->GetCurrentGear(), Movement->GetForwardSpeed().GetBase()} : std::tuple{Int32{}, 0.0f};
     };
@@ -536,6 +641,37 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         FTransform Transform{Scene->GetTransform()};
         Transform.mScale = Scale;
         return Scene->SetTransform(Transform);
+    };
+    // 애님 그래프 대신 시퀀스 하나를 직접 재생합니다(앉기, 춤, 쓰러짐 같은 행동용). UseAnimGraph로 그래프에 돌아갑니다.
+    Component["PlayAnimation"] = [](const FLuaComponentRef& Ref, const Core::FString& Path, sol::optional<bool> Looping, sol::optional<float> PlayRate) {
+        auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
+        if (Mesh == nullptr) {
+            return false;
+        }
+
+        Mesh->SetLooping(Looping.value_or(true));
+        Mesh->SetPlayRate(PlayRate.value_or(1.0f));
+        if (!Mesh->GetAnimClass().empty() && !Mesh->SetAnimClass("")) {
+            return false;
+        }
+        return Mesh->SetAnimationPath(Path);
+    };
+    Component["UseAnimGraph"] = [](const FLuaComponentRef& Ref, sol::optional<Core::FString> ClassName) {
+        auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
+        return Mesh != nullptr && Mesh->SetAnimClass(ClassName.value_or("UAnimGraphInstance"));
+    };
+    Component["IsAnimationPlaying"] = [](const FLuaComponentRef& Ref) {
+        const auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
+        const auto* SingleNode{Mesh != nullptr ? CoreUObject::Cast<Engine::UAnimSingleNodeInstance>(Mesh->GetAnimInstance()) : nullptr};
+        return SingleNode != nullptr && SingleNode->IsPlaying();
+    };
+    Component["SetTextColor"] = [](const FLuaComponentRef& Ref, float R, float G, float B, sol::optional<float> A) {
+        auto* Billboard{CoreUObject::Cast<Engine::UBillboardTextComponent>(&Ref.Resolve())};
+        if (Billboard == nullptr) {
+            return false;
+        }
+        Billboard->SetTextColor(FVector4{R, G, B, A.value_or(1.0f)});
+        return true;
     };
     Lua["SkeletalMeshComponent"] = Lua.get<sol::table>("Component");
     Lua["CameraComponent"] = Lua.get<sol::table>("Component");
@@ -669,6 +805,21 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
         return FActorRef{Handle};
     };
+    // 이름이 Prefix로 시작하는 살아 있는 액터를 배열로 돌려줍니다. 예: World.FindActorsByPrefix("NPC_")
+    World["FindActorsByPrefix"] = [this](const Core::FString& Prefix, sol::this_state State) {
+        sol::table Result{sol::state_view{State}.create_table()};
+        for (Engine::ULevel* Level : mWorld.GetActiveLevels()) {
+            if (Level == nullptr) {
+                continue;
+            }
+            for (const auto& Actor : Level->GetActors()) {
+                if (!Actor->IsPendingDestroy() && Actor->GetName().starts_with(Prefix)) {
+                    Result.add(FActorRef{CoreUObject::MakeObjectRef(Actor.get())});
+                }
+            }
+        }
+        return Result;
+    };
     World["DestroyActor"] = [this](const FActorRef& Ref) {
         return mWorld.DestroyActor(Ref.mActor);
     };
@@ -754,7 +905,139 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 		return GameInstance != nullptr && GameInstance->SetSessionValue(Key, Value);
 	};
 
-    Lua.new_enum<Core::EKey>("Key", {{"W", Core::EKey::W}, {"A", Core::EKey::A}, {"S", Core::EKey::S}, {"D", Core::EKey::D}, {"C", Core::EKey::C}, {"V", Core::EKey::V}, {"F", Core::EKey::F}, {"Q", Core::EKey::Q}, {"R", Core::EKey::R}, {"E", Core::EKey::E}, {"X", Core::EKey::X}, {"K", Core::EKey::K}, {"H", Core::EKey::H}, {"Z", Core::EKey::Z}, {"Space", Core::EKey::Space}, {"Backspace", Core::EKey::Backspace}, {"Delete", Core::EKey::Delete}, {"Shift", Core::EKey::Shift}, {"LeftShift", Core::EKey::LeftShift}, {"RightShift", Core::EKey::RightShift}, {"MouseLeft", Core::EKey::MouseLeft}, {"MouseRight", Core::EKey::MouseRight}});
+    Lua.new_enum<Core::EKey>("Key", {{"W", Core::EKey::W}, {"A", Core::EKey::A}, {"S", Core::EKey::S}, {"D", Core::EKey::D}, {"C", Core::EKey::C}, {"V", Core::EKey::V}, {"F", Core::EKey::F}, {"Q", Core::EKey::Q}, {"R", Core::EKey::R}, {"E", Core::EKey::E}, {"X", Core::EKey::X}, {"K", Core::EKey::K}, {"H", Core::EKey::H}, {"Z", Core::EKey::Z}, {"Space", Core::EKey::Space}, {"Backspace", Core::EKey::Backspace}, {"Delete", Core::EKey::Delete}, {"Shift", Core::EKey::Shift}, {"LeftShift", Core::EKey::LeftShift}, {"RightShift", Core::EKey::RightShift}, {"MouseLeft", Core::EKey::MouseLeft}, {"MouseRight", Core::EKey::MouseRight},
+        {"B", Core::EKey::B}, {"G", Core::EKey::G}, {"I", Core::EKey::I}, {"J", Core::EKey::J}, {"L", Core::EKey::L}, {"M", Core::EKey::M}, {"N", Core::EKey::N}, {"O", Core::EKey::O}, {"P", Core::EKey::P}, {"T", Core::EKey::T}, {"U", Core::EKey::U}, {"Y", Core::EKey::Y},
+        {"Tab", Core::EKey::Tab}, {"Enter", Core::EKey::Enter}, {"Escape", Core::EKey::Escape}, {"Control", Core::EKey::Control},
+        {"Alt", Core::EKey::Alt}, {"LeftAlt", Core::EKey::LeftAlt}, {"RightAlt", Core::EKey::RightAlt}, {"MouseMiddle", Core::EKey::MouseMiddle}});
+
+    // 모든 스크립트가 함께 보는 테이블입니다. 스크립트마다 전역 환경이 따로라서, 캐릭터 목록이나 라운드 상태처럼 나눠 쓸 값은 여기에 둡니다.
+    Lua["Shared"] = Lua.create_table();
+
+    // HUD 텍스트입니다. 같은 Id로 다시 부르면 내용과 옵션만 바꿉니다.
+    // 예: UI.SetText("Ammo", "Ammo 10", {AnchorX = 1, AnchorY = 1, X = -20, Y = -20, AlignX = 1, AlignY = 1, Size = 28, Align = "Right"})
+    auto HUDTexts{std::make_shared<FLuaHUDTexts>()};
+    auto UI{Lua.create_named_table("UI")};
+    UI["SetText"] = [this, HUDTexts](const Core::FString& Id, const Core::FString& Text, sol::optional<sol::table> Options) {
+        Engine::UCanvasPanel* Canvas{HUDTexts->EnsureCanvas(mWorld)};
+        if (Canvas == nullptr) {
+            return false;
+        }
+
+        Engine::UTextBlock* Block{HUDTexts->Find(mWorld, Id)};
+        if (Block == nullptr) {
+            Block = static_cast<Engine::UTextBlock*>(Canvas->AddChild(CoreUObject::NewObject<Engine::UTextBlock>()));
+            if (Block == nullptr) {
+                return false;
+            }
+            HUDTexts->mTexts.insert_or_assign(Id, Block);
+            Block->SetAnchors({0.5f, 0.5f}, {0.5f, 0.5f});
+            Block->SetOffsets(0.0f, 0.0f, 600.0f, 40.0f);
+            Block->SetAlignment({0.5f, 0.5f});
+            Block->SetHorizontalAlignment(Engine::EWidgetHorizontalAlignment::Center);
+        }
+
+        if (Options) {
+            const auto& Values{*Options};
+            const FVector2 Anchor{Values.get_or("AnchorX", 0.5f), Values.get_or("AnchorY", 0.5f)};
+            Block->SetAnchors(Anchor, Anchor);
+            Block->SetOffsets(Values.get_or("X", 0.0f), Values.get_or("Y", 0.0f), Values.get_or("Width", 600.0f), Values.get_or("Height", 40.0f));
+            Block->SetAlignment({Values.get_or("AlignX", 0.5f), Values.get_or("AlignY", 0.5f)});
+            if (const auto Size{Values.get<sol::optional<float>>("Size")}) {
+                Block->SetFontSize(*Size);
+            }
+            if (const auto Align{Values.get<sol::optional<Core::FString>>("Align")}) {
+                Block->SetHorizontalAlignment(*Align == "Left" ? Engine::EWidgetHorizontalAlignment::Left : *Align == "Right" ? Engine::EWidgetHorizontalAlignment::Right : Engine::EWidgetHorizontalAlignment::Center);
+            }
+            if (const auto Color{Values.get<sol::optional<sol::table>>("Color")}) {
+                Block->SetColorAndOpacity(FVector4{Color->get_or(1, 1.0f), Color->get_or(2, 1.0f), Color->get_or(3, 1.0f), Color->get_or(4, 1.0f)});
+            }
+            if (const auto Z{Values.get<sol::optional<Int32>>("Z")}) {
+                Block->SetZOrder(*Z);
+            }
+        }
+
+        Block->SetVisibility(Engine::ESlateVisibility::HitTestInvisible);
+        return Block->SetText(Text);
+    };
+    // HUD 이미지입니다. Texture는 Content 기준 PNG 경로이고 ""이면 단색 사각형입니다.
+    // Options는 SetText와 같은 배치(AnchorX, AnchorY, X, Y, Width, Height, AlignX, AlignY, Z)에 Color, UV = {U0, V0, U1, V1}을 더합니다.
+    // 예: UI.SetImage("Frame", "UI/Frame.png", {AnchorX = 0, AnchorY = 0, X = 20, Y = 20, Width = 200, Height = 80, AlignX = 0, AlignY = 0})
+    UI["SetImage"] = [this, HUDTexts](const Core::FString& Id, const Core::FString& Texture, sol::optional<sol::table> Options) {
+        Engine::UCanvasPanel* Canvas{HUDTexts->EnsureCanvas(mWorld)};
+        if (Canvas == nullptr) {
+            return false;
+        }
+
+        Engine::UImage* Image{};
+        if (const auto Found{HUDTexts->mImages.find(Id)}; Found != HUDTexts->mImages.end()) {
+            Image = Found->second;
+        } else {
+            Image = static_cast<Engine::UImage*>(Canvas->AddChild(CoreUObject::NewObject<Engine::UImage>()));
+            if (Image == nullptr) {
+                return false;
+            }
+            HUDTexts->mImages.insert_or_assign(Id, Image);
+            Image->SetAnchors({0.5f, 0.5f}, {0.5f, 0.5f});
+            Image->SetOffsets(0.0f, 0.0f, 64.0f, 64.0f);
+            Image->SetAlignment({0.5f, 0.5f});
+        }
+
+        Image->SetTexture(HUDTexts->LoadTexture(mWorld, Texture));
+
+        if (Options) {
+            const auto& Values{*Options};
+            if (Values.get_or("Stretch", false)) {
+                // 화면 전체를 덮습니다(비네트, 어둡게 깔기).
+                Image->SetAnchors({0.0f, 0.0f}, {1.0f, 1.0f});
+                Image->SetOffsets(0.0f, 0.0f, 0.0f, 0.0f);
+                Image->SetAlignment({0.0f, 0.0f});
+            } else {
+                const FVector2 Anchor{Values.get_or("AnchorX", 0.5f), Values.get_or("AnchorY", 0.5f)};
+                Image->SetAnchors(Anchor, Anchor);
+                Image->SetOffsets(Values.get_or("X", 0.0f), Values.get_or("Y", 0.0f), Values.get_or("Width", 64.0f), Values.get_or("Height", 64.0f));
+                Image->SetAlignment({Values.get_or("AlignX", 0.5f), Values.get_or("AlignY", 0.5f)});
+            }
+            if (const auto Color{Values.get<sol::optional<sol::table>>("Color")}) {
+                Image->SetColorAndOpacity(FVector4{Color->get_or(1, 1.0f), Color->get_or(2, 1.0f), Color->get_or(3, 1.0f), Color->get_or(4, 1.0f)});
+            }
+            if (const auto UV{Values.get<sol::optional<sol::table>>("UV")}) {
+                Image->SetUVRect(FVector4{UV->get_or(1, 0.0f), UV->get_or(2, 0.0f), UV->get_or(3, 1.0f), UV->get_or(4, 1.0f)});
+            }
+            if (const auto Z{Values.get<sol::optional<Int32>>("Z")}) {
+                Image->SetZOrder(*Z);
+            }
+        }
+
+        return Image->SetVisibility(Engine::ESlateVisibility::HitTestInvisible);
+    };
+    // HUD를 그린 화면 크기(픽셀)입니다. 첫 프레임 전이나 HUD가 없으면 0, 0.
+    UI["GetScreenSize"] = [this]() {
+        const Engine::AHUD* Hud{mWorld.GetHUD()};
+        const FVector2 Size{Hud != nullptr ? Hud->GetLastViewportSize() : FVector2{}};
+        return std::make_tuple(Size.x, Size.y);
+    };
+    UI["SetVisible"] = [this, HUDTexts](const Core::FString& Id, bool Visible) {
+        Engine::UWidget* Widget{HUDTexts->FindWidget(mWorld, Id)};
+        return Widget != nullptr && Widget->SetVisibility(Visible ? Engine::ESlateVisibility::HitTestInvisible : Engine::ESlateVisibility::Collapsed);
+    };
+    UI["SetColor"] = [this, HUDTexts](const Core::FString& Id, float R, float G, float B, sol::optional<float> A) {
+        const FVector4 Color{R, G, B, A.value_or(1.0f)};
+        if (Engine::UTextBlock* Block{HUDTexts->Find(mWorld, Id)}) {
+            return Block->SetColorAndOpacity(Color);
+        }
+        const auto Found{HUDTexts->mImages.find(Id)};
+        return Found != HUDTexts->mImages.end() && Found->second->SetColorAndOpacity(Color);
+    };
+    // 이미 만든 텍스트나 이미지의 자리만 옮깁니다(크기는 그대로). 예: 동작 메뉴 강조, 진행 막대.
+    UI["SetRect"] = [this, HUDTexts](const Core::FString& Id, float X, float Y, sol::optional<float> Width, sol::optional<float> Height) {
+        Engine::UWidget* Widget{HUDTexts->FindWidget(mWorld, Id)};
+        if (Widget == nullptr) {
+            return false;
+        }
+        const auto& Data{Widget->GetAnchorData()};
+        Widget->SetOffsets(X, Y, Width.value_or(Data.mOffsetRight), Height.value_or(Data.mOffsetBottom));
+        return true;
+    };
 
     // 배경 음악 하나를 틀고 끕니다. 경로는 스크립트처럼 Content 기준입니다. 예: Audio.PlayMusic("Audio/BGM.mp3", 0.8, true, 5) — 5초 지점부터
     auto Audio{Lua.create_named_table("Audio")};
