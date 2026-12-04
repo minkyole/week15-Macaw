@@ -185,7 +185,7 @@ namespace Engine {
 		for (const auto& Candidate : mPersistentLevel->GetActors()) {
 			Engine::APlayerStart* Start{CoreUObject::Cast<Engine::APlayerStart>(Candidate.get())};
 
-			if (Start == nullptr || Start->IsPendingDestroy()) {
+			if (Start == nullptr || Start->IsPendingDestroy() || !Start->IsEnabledForNetMode(mNetMode)) {
 				continue;
 			}
 
@@ -1255,7 +1255,7 @@ namespace Engine {
 				HasInitialPos = true;
 			} else if (mPersistentLevel != nullptr) {
 				for (const auto& Candidate : mPersistentLevel->GetActors()) {
-					if (const Engine::APlayerStart* Start{CoreUObject::Cast<Engine::APlayerStart>(Candidate.get())}; Start != nullptr && !Start->IsPendingDestroy()) {
+					if (const Engine::APlayerStart* Start{CoreUObject::Cast<Engine::APlayerStart>(Candidate.get())}; Start != nullptr && !Start->IsPendingDestroy() && Start->IsEnabledForNetMode(mNetMode)) {
 						InitialPos = Start->GetActorLocation();
 						HasInitialPos = true;
 						break;
