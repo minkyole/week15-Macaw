@@ -611,6 +611,13 @@ namespace Asset {
         Core::TMap<Core::FString, std::unique_ptr<Asset::UMaterial>> mMaterials{};
 
         /**
+         * @brief 호출자가 넘긴 경로 문자열별로 이미 해석한 머티리얼입니다.
+         * @details 캐시 히트에서도 경로 해석이 리다이렉터 확인을 위해 파일 헤더를 읽으므로, 같은 경로의 재조회는 이 표에서 끝냅니다.
+         *          경로와 에셋의 대응이 바뀔 수 있는 RetireAssets와 ReleaseLevelCaches에서 비웁니다.
+         */
+        Core::TMap<Core::FString, Asset::UMaterial*> mMaterialLookups{};
+
+        /**
          * @brief 경로별로 캐시한 시퀀스의 소유 저장소입니다.
          */
         Core::TMap<Core::FString, std::unique_ptr<Asset::ULevelSequence>> mSequences{};

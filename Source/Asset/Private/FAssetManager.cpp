@@ -2615,6 +2615,9 @@ namespace Asset {
      * @details 각 캐시의 소유권을 mRetired로 이전하며 파일은 변경하지 않습니다.
      */
     void Asset::FAssetManager::RetireAssets(const std::filesystem::path& Path) {
+        // 이동·삭제·리다이렉터 설치로 경로가 가리키는 에셋이 달라질 수 있으므로 경로 조회 결과를 모두 버립니다.
+        mMaterialLookups.clear();
+
         Core::FString Error{};
         const Core::FString Relative{GetRelativePath(Path, Error)};
 
@@ -2657,6 +2660,15 @@ namespace Asset {
      */
     Asset::UMaterial* Asset::FAssetManager::LoadMaterial(const std::filesystem::path& Path, Core::FString& Error) {
         const Core::FScopedStatTimer StatTimer{Asset::AssetStats::MaterialLoad};
+        const Core::FString Lookup{Core::FilePath::ToGenericUtf8(Path)};
+
+        // 같은 경로 문자열로 이미 해석했다면 파일 시스템을 거치지 않고 돌려줍니다.
+        if (const auto Found{mMaterialLookups.find(Lookup)}; Found != mMaterialLookups.end()) {
+            Asset::AssetStats::AssetCacheHits.Add();
+
+            return Found->second;
+        }
+
         Core::FString Key{};
         const auto ResolvedPath{ResolveAssetLoadPath(Path, Key, Error)};
 
@@ -2668,6 +2680,7 @@ namespace Asset {
 
         if (Existing != mMaterials.end()) {
             Asset::AssetStats::AssetCacheHits.Add();
+            mMaterialLookups.emplace(Lookup, Existing->second.get());
 
             return Existing->second.get();
         }
@@ -2695,6 +2708,7 @@ namespace Asset {
         Asset::UMaterial* Result{Material.get()};
 
         mMaterials.emplace(Key, std::move(Material));
+        mMaterialLookups.emplace(Lookup, Result);
 
         if (Type == Asset::EAssetType::Material && Result->GetMaterialGraph()) {
             for (const auto& Entry : mMaterials) {
@@ -3580,6 +3594,7 @@ namespace Asset {
 		mTextures.clear();
 		mNormalMaps.clear();
 		mMaterials.clear();
+		mMaterialLookups.clear();
 		mSequences.clear();
 		mBlendSpaces.clear();
 		mAnimGraphs.clear();
