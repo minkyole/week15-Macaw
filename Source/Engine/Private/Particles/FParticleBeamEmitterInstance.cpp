@@ -197,7 +197,10 @@ namespace Engine {
 
         Payload.mSourcePoint = World.TransformPosition({});
 
-        if (mBeamTypeData->GetBeamMethod() == Engine::EBeamMethod::Distance) {
+        // 컴포넌트에 월드 끝점이 정해져 있으면(게임 스크립트의 총 빔 등) 에셋 설정보다 먼저 씁니다.
+        if (FVector Override{}; mComponent->GetBeamTarget(Override)) {
+            Payload.mTargetPoint = Override;
+        } else if (mBeamTypeData->GetBeamMethod() == Engine::EBeamMethod::Distance) {
             Payload.mTargetPoint = Payload.mSourcePoint + World.TransformVector({1.0f, 0.0f, 0.0f}).Normalized() * mBeamTypeData->GetDistance().GetBase();
         } else {
             // 에미터 기준 위치라 액터를 옮기거나 돌려도 시작점과의 관계가 유지됩니다.

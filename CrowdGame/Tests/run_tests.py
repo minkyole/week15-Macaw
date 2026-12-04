@@ -30,7 +30,8 @@ try:
     setup = "TEST_SCRIPT_ROOT = " + json.dumps(scripts.as_posix() + "/")
     check(lua.luaL_loadstring(state, setup.encode()))
     check(lua.lua_pcall(state, 0, 0, 0))
-    check(lua.luaL_loadfile(state, str(Path(__file__).with_name("TargetCombat.spec.lua")).encode("utf-8")))
-    check(lua.lua_pcall(state, 0, 0, 0))
+    for spec in sorted(Path(__file__).parent.glob("*.spec.lua")):
+        check(lua.luaL_loadfile(state, str(spec).encode("utf-8")))
+        check(lua.lua_pcall(state, 0, 0, 0))
 finally:
     lua.lua_close(state)

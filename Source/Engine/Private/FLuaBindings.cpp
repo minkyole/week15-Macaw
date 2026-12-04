@@ -15,6 +15,8 @@
 #include "Engine/APlayerController.h"
 #include "Engine/AStaticMeshActor.h"
 #include "Engine/ADecalActor.h"
+#include "Engine/AParticleSystemActor.h"
+#include "Engine/Component/UParticleSystemComponent.h"
 #include "Engine/Component/UDecalComponent.h"
 #include "Engine/UGameInstance.h"
 #include "Engine/Component/UActorComponent.h"
@@ -643,6 +645,45 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
         return Mesh != nullptr && Mesh->AddImpulseAtLocationToBody(BoneName, Impulse, Location);
     };
+    // 파티클 시스템 컴포넌트 제어. 파티클 컴포넌트가 아니면 false/nil을 돌려줍니다.
+    Component["ActivateSystem"] = [](const FLuaComponentRef& Ref, sol::optional<bool> Reset) {
+        auto* Particles{CoreUObject::Cast<Engine::UParticleSystemComponent>(&Ref.Resolve())};
+        if (Particles == nullptr) { return false; }
+        Particles->ActivateSystem(Reset.value_or(true));
+        return true;
+    };
+    Component["DeactivateSystem"] = [](const FLuaComponentRef& Ref) {
+        auto* Particles{CoreUObject::Cast<Engine::UParticleSystemComponent>(&Ref.Resolve())};
+        if (Particles == nullptr) { return false; }
+        Particles->DeactivateSystem();
+        return true;
+    };
+    Component["ResetParticles"] = [](const FLuaComponentRef& Ref) {
+        auto* Particles{CoreUObject::Cast<Engine::UParticleSystemComponent>(&Ref.Resolve())};
+        if (Particles == nullptr) { return false; }
+        Particles->ResetParticles();
+        return true;
+    };
+    Component["SetParticleTemplate"] = [](const FLuaComponentRef& Ref, const Core::FString& TemplatePath) {
+        auto* Particles{CoreUObject::Cast<Engine::UParticleSystemComponent>(&Ref.Resolve())};
+        return Particles != nullptr && Particles->SetTemplatePath(TemplatePath) && Particles->GetTemplate() != nullptr;
+    };
+    Component["SetBeamTarget"] = [](const FLuaComponentRef& Ref, const FVector& WorldPoint) {
+        auto* Particles{CoreUObject::Cast<Engine::UParticleSystemComponent>(&Ref.Resolve())};
+        if (Particles == nullptr || !WorldPoint.IsFinite()) { return false; }
+        Particles->SetBeamTarget(WorldPoint);
+        return true;
+    };
+    Component["ClearBeamTarget"] = [](const FLuaComponentRef& Ref) {
+        auto* Particles{CoreUObject::Cast<Engine::UParticleSystemComponent>(&Ref.Resolve())};
+        if (Particles == nullptr) { return false; }
+        Particles->ClearBeamTarget();
+        return true;
+    };
+    Component["GetActiveParticleCount"] = [](const FLuaComponentRef& Ref) -> Int32 {
+        auto* Particles{CoreUObject::Cast<Engine::UParticleSystemComponent>(&Ref.Resolve())};
+        return Particles != nullptr ? Particles->GetActiveParticleCount() : 0;
+    };
     Component["SetHiddenInGame"] = [](const FLuaComponentRef& Ref, bool Hidden) {
         auto* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(&Ref.Resolve())};
         if (Primitive == nullptr) {
@@ -841,6 +882,27 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
             return sol::nullopt;
         }
         Decal->SetSortOrder(100);
+        return FActorRef{Handle};
+    };
+    // 파티클 시스템 액터를 만듭니다. AutoActivate가 false면 Component:ActivateSystem()을 부를 때까지 꺼져 있습니다.
+    // 예: World.SpawnParticleSystem("Muzzle", "Particles/GunBeam.masset", Transform.new(), false)
+    World["SpawnParticleSystem"] = [this](const Core::FString& Name, const Core::FString& TemplatePath, const FTransform& Transform, sol::optional<bool> AutoActivate) -> sol::optional<FActorRef> {
+        if (TemplatePath.empty() || mWorld.GetAssets() == nullptr) {
+            return sol::nullopt;
+        }
+        auto* ParticleActor{CoreUObject::Cast<Engine::AParticleSystemActor>(mWorld.SpawnActor(Engine::AParticleSystemActor::StaticClass()))};
+        if (ParticleActor == nullptr) { return sol::nullopt; }
+        const auto Handle{CoreUObject::MakeObjectRef<Engine::AActor>(ParticleActor)};
+        auto* Particles{ParticleActor->GetParticleSystemComponent()};
+        if (Particles == nullptr || !ParticleActor->SetName(Name) || !ParticleActor->SetActorTransform(Transform)) {
+            mWorld.DestroyActor(Handle);
+            return sol::nullopt;
+        }
+        Particles->SetAutoActivate(AutoActivate.value_or(true));
+        if (!Particles->SetTemplatePath(TemplatePath) || Particles->GetTemplate() == nullptr) {
+            mWorld.DestroyActor(Handle);
+            return sol::nullopt;
+        }
         return FActorRef{Handle};
     };
     // 이름이 Prefix로 시작하는 살아 있는 액터를 배열로 돌려줍니다. 예: World.FindActorsByPrefix("NPC_")

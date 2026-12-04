@@ -1030,8 +1030,23 @@ namespace Engine {
      * @brief 천 시뮬레이션이 있으면 이번 프레임의 입력을 채워 천을 진행합니다.
      */
     void USkeletalMeshComponent::TickClothing(float DeltaTime) {
-        if (mSkeletalMesh == nullptr || mClothingSimulation == nullptr) {
+        if (mSkeletalMesh == nullptr) {
             return;
+        }
+
+        // 씬을 불러올 때는 월드에 천 시스템이 붙기 전에 등록되므로, 천 시스템이 생긴 뒤 처음 진행할 때 천을 만듭니다.
+        if (mClothingSimulation == nullptr) {
+            const Engine::UWorld* const World{GetWorld()};
+
+            if (mSkeletalMesh->GetMeshClothingAssets().empty() || World == nullptr || World->GetClothingSystem() == nullptr) {
+                return;
+            }
+
+            RecreateClothingActors();
+
+            if (mClothingSimulation == nullptr) {
+                return;
+            }
         }
 
         UpdateClothStateAndSimulate(DeltaTime);
