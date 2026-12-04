@@ -34,6 +34,6 @@ namespace Game {
     void RegisterRuntimeTypes();
     std::unique_ptr<Engine::FWorldContext> LoadRuntimeWorldContext(const Engine::FProject& Project, const Core::FString& Scene, Engine::EWorldType WorldType, Engine::ENetMode NetMode, Core::FString& Error);
     bool LoadRuntimeWorld(Engine::UEngine& Engine, const Engine::FProject& Project, const Core::FString& Scene, Engine::ENetMode NetMode, Core::FString& Error);
-    void PublishEditorWorld(Core::FEditorPlayChannel& Channel, const Engine::UWorld& World);
+    void PublishEditorWorld(Core::FEditorPlayChannel& Channel, const Engine::UWorld& World, std::string_view Scene);
 
 }

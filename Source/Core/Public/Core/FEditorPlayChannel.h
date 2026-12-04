@@ -14,11 +14,18 @@ namespace Core {
             Core::TStaticArray<char, 96> mClassName{};
         };
 
+        struct FDebugLine {
+            FVector mStart{};
+            FVector mEnd{};
+        };
+
         struct FWorldSnapshot {
             Uint64 mRevision{};
             Uint64 mWorldTick{};
             bool mActorsTruncated{};
+            Core::TStaticArray<char, 1024> mScene{};
             Core::TArray<Core::FEditorPlayChannel::FActorState> mActors{};
+            Core::TArray<Core::FEditorPlayChannel::FDebugLine> mLines{};
         };
 
     private:
@@ -40,9 +47,12 @@ namespace Core {
         void RequestStop();
         bool IsStopRequested() const;
 
+        void SetDebugDrawingEnabled(bool Enabled);
+        bool IsDebugDrawingEnabled() const;
         void PublishWorld(const Core::FEditorPlayChannel::FWorldSnapshot& Snapshot);
         bool ReadWorld(Core::FEditorPlayChannel::FWorldSnapshot& Snapshot) const;
         static Index_t GetMaxActorCount();
+        static Index_t GetMaxLineCount();
 
     private:
         bool Map(void* Mapping);

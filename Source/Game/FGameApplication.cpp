@@ -86,7 +86,7 @@ namespace Game {
 
         mTimer.Tick();
 
-        while (mPlatform.PumpMessages()) {
+        while (mPlatform.PumpMessages() && !mEditorChannel.IsStopRequested()) {
             const Core::FTime DeltaTime{mTimer.Tick()};
             const bool Minimized{mPlatform.IsMinimized()};
             Core::FInput& Input{mPlatform.GetInput()};
@@ -150,6 +150,13 @@ namespace Game {
 					break;
 				}
 			}
+
+            if (ActiveContext != nullptr && mEditorChannel.IsDebugDrawingEnabled()) {
+                mEditorChannel.ReadWorld(mServerWorld);
+                mGameClient.SetServerDebugSnapshot(ActiveContext->GetTransitionState().mCurrentScenePath == mServerWorld.mScene.data() ? &mServerWorld : nullptr);
+            } else {
+                mGameClient.SetServerDebugSnapshot(nullptr);
+            }
 
             const bool Capturing{!mCapture.mDirectory.empty() && !LoadingScene};
 
@@ -221,6 +228,11 @@ namespace Game {
      * @brief 프로젝트를 열고 창, 렌더러, 엔진을 초기화한 뒤 시작 장면으로 게임 월드를 시작합니다.
      */
     bool Game::FGameApplication::Initialize(const Game::FLaunchOptions& Options, Core::FString& Error) {
+        if (Options.mEditorSession.IsValid() && !mEditorChannel.Open(Options.mEditorSession)) {
+            Error = "Cannot open the editor multiplayer channel.";
+            return false;
+        }
+
         if (!mProject.Open(Options.mProjectFile, Error)) {
             return false;
         }
@@ -448,6 +460,9 @@ namespace Game {
         mPlatform.GetInput().SetGameInputEnabled(false);
         mViewport.reset();
         mGameClient.SetWorld({});
+        mGameClient.SetServerDebugSnapshot(nullptr);
+        mEditorChannel.Close();
+        mServerWorld = {};
         mEngine.Shutdown();
         mEngine.SetProject(nullptr);
         mRenderer.Shutdown();

@@ -14,6 +14,7 @@
 #include <shellapi.h>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 /**
@@ -47,21 +48,23 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     for (int Index{1}; Index < ArgumentCount; ++Index) {
         const std::wstring_view Argument{Arguments[Index]};
 
-        if ((Argument == L"--project" || Argument == L"--connect") && Index + 1 < ArgumentCount) {
-            LaunchArguments.push_back(Arguments[Index]);
-            LaunchArguments.push_back(Arguments[++Index]);
-        } else if (Argument == L"--capture" && Index + 1 < ArgumentCount) {
+        if (Index + 1 >= ArgumentCount) {
+            ValidArguments = false;
+            break;
+        }
+
+        if (Argument == L"--capture") {
             Capture.mDirectory = Arguments[++Index];
-        } else if (Argument == L"--views" && Index + 1 < ArgumentCount) {
+        } else if (Argument == L"--views") {
             Capture.mViewsFile = Arguments[++Index];
         } else if (Argument == L"--bake-landscape" && Index + 7 < ArgumentCount) {
             Bake.assign(Arguments + Index + 1, Arguments + Index + 8);
             Index += 7;
-        } else if (Argument == L"--warmup" && Index + 1 < ArgumentCount) {
+        } else if (Argument == L"--warmup") {
             Capture.mWarmupFrames = static_cast<Uint32>(std::wcstoul(Arguments[++Index], nullptr, 10));
         } else {
-            ValidArguments = false;
-            break;
+            LaunchArguments.push_back(Arguments[Index]);
+            LaunchArguments.push_back(Arguments[++Index]);
         }
     }
 

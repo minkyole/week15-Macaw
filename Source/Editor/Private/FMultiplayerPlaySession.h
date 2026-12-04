@@ -29,13 +29,14 @@ namespace Editor {
         FMultiplayerPlaySession& operator=(const FMultiplayerPlaySession&) = delete;
 
     public:
-        bool Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, std::uint16_t ListenPort, Core::FString& Error);
+        bool Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, bool DebugDrawing, std::uint16_t ListenPort, Core::FString& Error);
         void Stop(bool Wait = false);
         void Update(Editor::FEditorContext& Context);
         bool IsActive() const;
         Core::FString GetStatus() const;
         const Core::FEditorPlayChannel::FWorldSnapshot& GetServerWorld() const;
-        void PublishServerWorld(const Engine::UWorld& World);
+        void PublishServerWorld(const Engine::UWorld& World, std::string_view Scene);
+        void SetDebugDrawing(bool Enabled);
 
     private:
         void* Launch(const std::filesystem::path& Executable, const std::wstring& Arguments, bool Server, Core::FString& Error);
@@ -44,6 +45,7 @@ namespace Editor {
     private:
         Core::FEditorPlayChannel mChannel{};
         Core::FEditorPlayChannel::FWorldSnapshot mWorldSnapshot{};
+        Core::FGuid mSessionId{Core::FGuid::Null()};
         void* mJob{};
         void* mServer{};
         Core::TArray<void*> mClients{};

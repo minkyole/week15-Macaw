@@ -486,7 +486,7 @@ namespace Editor {
             mContext->AddLog(Error);
             Stop();
         } else if (AfterWorldTick) {
-            mMultiplayerSession->PublishServerWorld(*Context->GetWorld());
+            mMultiplayerSession->PublishServerWorld(*Context->GetWorld(), Context->GetTransitionState().mCurrentScenePath);
         }
     }
 
@@ -565,13 +565,32 @@ namespace Editor {
         return mMultiplayerSession->GetServerWorld();
     }
 
+    const Core::FEditorPlayChannel::FWorldSnapshot* Editor::FPlayInEditorSession::GetServerDebugSnapshot() const {
+        const auto& Snapshot{GetServerWorld()};
+        if (!IsMultiplayerActive() || !mOptions.mServerDebugDrawing || Snapshot.mLines.empty()) {
+            return nullptr;
+        }
+        if (IsListenServerActive()) {
+            const auto* Context{mEngine->GetWorldContext(mPlayWorld)};
+            return Context != nullptr && Context->GetTransitionState().mCurrentScenePath == Snapshot.mScene.data() ? &Snapshot : nullptr;
+        }
+        return mContext->GetScenePath() == mDedicatedEditorScenePath && mDedicatedScene == Snapshot.mScene.data() ? &Snapshot : nullptr;
+    }
+
+    void Editor::FPlayInEditorSession::SetServerDebugDrawing(bool Enabled) {
+        mOptions.mServerDebugDrawing = Enabled;
+        mMultiplayerSession->SetDebugDrawing(Enabled);
+    }
+
     bool Editor::FPlayInEditorSession::StartMultiplayer() {
         Core::FString Error{};
         const auto Scene{GetSavedMultiplayerScene(Error)};
-        if (Scene.empty() || !mMultiplayerSession->Start(mContext->GetProject()->GetFilePath(), Scene, mOptions.mClientCount, 0, Error)) {
+        if (Scene.empty() || !mMultiplayerSession->Start(mContext->GetProject()->GetFilePath(), Scene, mOptions.mClientCount, mOptions.mServerDebugDrawing, 0, Error)) {
             mContext->AddLog(Error);
             return false;
         }
+        mDedicatedEditorScenePath = mContext->GetScenePath();
+        mDedicatedScene = Scene;
         return true;
     }
 
@@ -602,7 +621,7 @@ namespace Editor {
         Game::FLaunchOptions Options{};
         Options.mHost = "127.0.0.1";
         Options.mPort = 0;
-        if (!Session->Listen(Options, Error) || !mMultiplayerSession->Start(Project.GetFilePath(), Scene, mOptions.mClientCount, Session->GetListenPort(), Error)) {
+        if (!Session->Listen(Options, Error) || !mMultiplayerSession->Start(Project.GetFilePath(), Scene, mOptions.mClientCount, mOptions.mServerDebugDrawing, Session->GetListenPort(), Error)) {
             return false;
         }
 

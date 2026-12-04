@@ -5,9 +5,13 @@
 #include "Core/FEditorPlayChannel.h"
 #include "Core/FilePath.h"
 #include "Core/Log/Log.h"
+#include "CoreUObject/Reflection/Cast.h"
 #include "CoreUObject/Reflection/UClass.h"
+#include "Engine/APawn.h"
+#include "Engine/Component/UShapeComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/FProject.h"
+#include "Engine/FPrimitiveDrawInterface.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/SceneSerializer.h"
 #include "Engine/ULevel.h"
@@ -67,7 +71,7 @@ namespace Game {
                 Options.mProjectFile = Value;
             } else if (DedicatedServer && Flag == L"--map") {
                 Options.mMap = Core::FilePath::ToGenericUtf8(Value);
-            } else if (DedicatedServer && Flag == L"--editor-session") {
+            } else if (Flag == L"--editor-session") {
                 if (!Core::FGuid::Parse(Core::FilePath::ToUtf8(Value), Options.mEditorSession) || !Options.mEditorSession.IsValid()) {
                     return false;
                 }
@@ -84,7 +88,7 @@ namespace Game {
             }
             Options.mProjectFile = std::filesystem::path{Executable.data()}.parent_path() / "Game.mproject";
         }
-        if (Options.mEditorSession.IsValid()) {
+        if (DedicatedServer && Options.mEditorSession.IsValid()) {
             Options.mHost = "127.0.0.1";
             Options.mPort = 0;
         }
@@ -140,9 +144,12 @@ namespace Game {
         return true;
     }
 
-    void PublishEditorWorld(Core::FEditorPlayChannel& Channel, const Engine::UWorld& World) {
+    void PublishEditorWorld(Core::FEditorPlayChannel& Channel, const Engine::UWorld& World, std::string_view Scene) {
         Core::FEditorPlayChannel::FWorldSnapshot Snapshot{};
         Snapshot.mWorldTick = World.GetTickCount();
+        CopyDisplayName(Scene, Snapshot.mScene);
+        const bool CollectDebug{Channel.IsDebugDrawingEnabled()};
+        Engine::FPrimitiveDrawInterface Draw{};
         for (const auto* Level : World.GetActiveLevels()) {
             for (const auto& Actor : Level->GetActors()) {
                 if (Actor->IsPendingDestroy()) {
@@ -159,6 +166,23 @@ namespace Game {
                     Snapshot.mActorsTruncated = true;
                 }
 
+                if (CollectDebug && CoreUObject::Cast<Engine::APawn>(Actor.get()) != nullptr && Snapshot.mLines.size() < Core::FEditorPlayChannel::GetMaxLineCount()) {
+                    for (const auto& Component : Actor->GetComponents()) {
+                        if (const auto* Shape{CoreUObject::Cast<Engine::UShapeComponent>(Component.get())}; Shape != nullptr && Shape->GetCollisionEnabled() != PhysicsRuntime::ECollisionEnabled::NoCollision) {
+                            Shape->DrawCollision(Draw, Shape->GetShapeColor(), 1.0f);
+                        }
+                    }
+                    const FVector Center{Actor->GetActorLocation()};
+                    Draw.DrawLine(Center - FVector{0.3f, 0.0f, 0.0f}, Center + FVector{0.3f, 0.0f, 0.0f}, {});
+                    Draw.DrawLine(Center - FVector{0.0f, 0.3f, 0.0f}, Center + FVector{0.0f, 0.3f, 0.0f}, {});
+                    for (const auto& Line : Draw.GetLines()) {
+                        if (Snapshot.mLines.size() >= Core::FEditorPlayChannel::GetMaxLineCount()) {
+                            break;
+                        }
+                        Snapshot.mLines.push_back({Line.mStart, Line.mEnd});
+                    }
+                    Draw.Clear();
+                }
             }
         }
         Channel.PublishWorld(Snapshot);
