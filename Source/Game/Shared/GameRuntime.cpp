@@ -2,16 +2,20 @@
 #include "GameReflection.h"
 #include "PhysicsRuntimeReflection.h"
 #include "Asset/FAssetManager.h"
+#include "Core/FEditorPlayChannel.h"
 #include "Core/FilePath.h"
 #include "Core/Log/Log.h"
+#include "CoreUObject/Reflection/UClass.h"
 #include "Engine/Engine.h"
 #include "Engine/FProject.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/SceneSerializer.h"
+#include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
 #include "Engine/WorldPartition/FCellSerializer.h"
 
 #include <Windows.h>
+#include <algorithm>
 #include <charconv>
 #include <string_view>
 
@@ -20,6 +24,14 @@ namespace Game {
     DEFINE_LOG_CATEGORY_STATIC(LogGameRuntime, Log, All);
 
     namespace {
+        void CopyDisplayName(std::string_view Text, std::span<char> Destination) {
+            std::size_t Count{std::min(Text.size(), Destination.size() - 1)};
+            while (Count < Text.size() && Count > 0 && (static_cast<unsigned char>(Text[Count]) & 0xc0) == 0x80) {
+                --Count;
+            }
+            std::copy_n(Text.begin(), Count, Destination.begin());
+        }
+
         bool ParseEndpoint(const Core::FString& Text, Game::FLaunchOptions& Options) {
             const std::size_t Separator{Text.find(':')};
             if (Text.empty() || Separator == 0 || Text.find_first_of(" \t\r\n") != Core::FString::npos) {
@@ -126,6 +138,30 @@ namespace Game {
         }
 
         return true;
+    }
+
+    void PublishEditorWorld(Core::FEditorPlayChannel& Channel, const Engine::UWorld& World) {
+        Core::FEditorPlayChannel::FWorldSnapshot Snapshot{};
+        Snapshot.mWorldTick = World.GetTickCount();
+        for (const auto* Level : World.GetActiveLevels()) {
+            for (const auto& Actor : Level->GetActors()) {
+                if (Actor->IsPendingDestroy()) {
+                    continue;
+                }
+
+                if (Snapshot.mActors.size() < Core::FEditorPlayChannel::GetMaxActorCount()) {
+                    auto& State{Snapshot.mActors.emplace_back()};
+                    State.mId = Actor->GetGuid();
+                    State.mTransform = Actor->GetActorTransform();
+                    CopyDisplayName(Actor->GetName(), State.mName);
+                    CopyDisplayName(Actor->GetClass()->GetName(), State.mClassName);
+                } else {
+                    Snapshot.mActorsTruncated = true;
+                }
+
+            }
+        }
+        Channel.PublishWorld(Snapshot);
     }
 
 }

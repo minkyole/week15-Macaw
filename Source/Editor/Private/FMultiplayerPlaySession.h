@@ -5,6 +5,10 @@
 #include <chrono>
 #include <filesystem>
 
+namespace Engine {
+    class UWorld;
+}
+
 namespace Editor {
 
     class FEditorContext;
@@ -30,6 +34,8 @@ namespace Editor {
         void Update(Editor::FEditorContext& Context);
         bool IsActive() const;
         Core::FString GetStatus() const;
+        const Core::FEditorPlayChannel::FWorldSnapshot& GetServerWorld() const;
+        void PublishServerWorld(const Engine::UWorld& World);
 
     private:
         void* Launch(const std::filesystem::path& Executable, const std::wstring& Arguments, bool Server, Core::FString& Error);
@@ -37,12 +43,14 @@ namespace Editor {
 
     private:
         Core::FEditorPlayChannel mChannel{};
+        Core::FEditorPlayChannel::FWorldSnapshot mWorldSnapshot{};
         void* mJob{};
         void* mServer{};
         Core::TArray<void*> mClients{};
         std::filesystem::path mProject{};
         std::filesystem::path mGameExecutable{};
         std::chrono::steady_clock::time_point mDeadline{};
+        std::chrono::steady_clock::time_point mNextSnapshot{};
         Editor::FMultiplayerPlaySession::EPhase mPhase{Editor::FMultiplayerPlaySession::EPhase::Idle};
         Uint32 mClientCount{};
     };

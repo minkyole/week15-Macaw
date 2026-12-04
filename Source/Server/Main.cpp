@@ -48,12 +48,13 @@ namespace {
         return 1;
     }
 
-    int TickServer(Engine::UEngine& Engine, Game::FServerSession& Session, const Core::FEditorPlayChannel& EditorChannel) {
+    int TickServer(Engine::UEngine& Engine, Game::FServerSession& Session, Core::FEditorPlayChannel& EditorChannel) {
         using FClock = std::chrono::steady_clock;
         constexpr int TickRate{30};
         constexpr Core::FTime DeltaTime{Core::FTime::FromBase(1.0f / TickRate)};
         constexpr auto TickInterval{std::chrono::duration_cast<FClock::duration>(std::chrono::duration<double>{1.0 / TickRate})};
         auto NextTick{FClock::now()};
+        auto NextSnapshot{NextTick};
         MACAW_LOG(LogServer, Log, "Dedicated server running at {} Hz.", TickRate);
 
         for (;;) {
@@ -87,7 +88,12 @@ namespace {
                 break;
             }
 
-            NextTick = std::max(NextTick + TickInterval, FClock::now());
+            const auto Now{FClock::now()};
+            if (EditorChannel.GetPort() != 0 && Now >= NextSnapshot) {
+                Game::PublishEditorWorld(EditorChannel, *World);
+                NextSnapshot = Now + std::chrono::milliseconds{100};
+            }
+            NextTick = std::max(NextTick + TickInterval, Now);
         }
 
         const Engine::UWorld* World{Engine.GetWorld()};

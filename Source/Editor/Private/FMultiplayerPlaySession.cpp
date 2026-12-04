@@ -1,6 +1,7 @@
 #include "FMultiplayerPlaySession.h"
 #include "Core/FilePath.h"
 #include "Editor/FEditorContext.h"
+#include "GameRuntime.h"
 
 #include <Windows.h>
 #include <format>
@@ -90,6 +91,7 @@ namespace Editor {
 
         if (mPhase != EPhase::Stopping) {
             mChannel.RequestStop();
+            mWorldSnapshot = {};
             mPhase = EPhase::Stopping;
             mDeadline = std::chrono::steady_clock::now() + ShutdownTimeout;
         }
@@ -132,6 +134,7 @@ namespace Editor {
             Reset();
             return;
         }
+        mChannel.ReadWorld(mWorldSnapshot);
         if (mPhase == EPhase::Running) {
             if (mClients.empty() && mServer != nullptr) {
                 Stop();
@@ -182,6 +185,18 @@ namespace Editor {
         return {};
     }
 
+    const Core::FEditorPlayChannel::FWorldSnapshot& FMultiplayerPlaySession::GetServerWorld() const {
+        return mWorldSnapshot;
+    }
+
+    void FMultiplayerPlaySession::PublishServerWorld(const Engine::UWorld& World) {
+        const auto Now{std::chrono::steady_clock::now()};
+        if (Now >= mNextSnapshot) {
+            Game::PublishEditorWorld(mChannel, World);
+            mNextSnapshot = Now + std::chrono::milliseconds{100};
+        }
+    }
+
     void* FMultiplayerPlaySession::Launch(const std::filesystem::path& Executable, const std::wstring& Arguments, bool Server, Core::FString& Error) {
         const auto Directory{mProject.parent_path()};
         std::wstring CommandLine{L"\"" + Executable.wstring() + L"\" --project \"" + mProject.wstring() + L"\"" + Arguments};
@@ -220,6 +235,8 @@ namespace Editor {
         }
         mClients.clear();
         mChannel.Close();
+        mWorldSnapshot = {};
+        mNextSnapshot = {};
         mPhase = EPhase::Idle;
     }
 

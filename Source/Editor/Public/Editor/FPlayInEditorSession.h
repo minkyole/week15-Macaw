@@ -7,6 +7,7 @@
 #pragma once
 
 #include "CoreUObject/TObjectRef.h"
+#include "Core/FEditorPlayChannel.h"
 #include "Core/Literals/QuantityTypes.h"
 
 #include "Editor/FEditorContext.h"
@@ -184,6 +185,12 @@ namespace Editor {
         bool IsListenServerActive() const;
         Core::FString GetMultiplayerStatus() const;
 
+        void SetInspectingServer(bool Inspect);
+        bool IsInspectingServer() const;
+        void SelectServerActor(const Core::FGuid& ActorId);
+        const Core::FEditorPlayChannel::FActorState* GetSelectedServerActor() const;
+        const Core::FEditorPlayChannel::FWorldSnapshot& GetServerWorld() const;
+
         bool IsSimulating() const;
 
 		// 현재 실행 중인 세션에서 Eject와 Possess 전환이 가능한지 확인
@@ -251,6 +258,8 @@ namespace Editor {
         std::unique_ptr<Editor::FPlayInEditorWindow> mPlayWindow{};
         std::unique_ptr<Editor::FMultiplayerPlaySession> mMultiplayerSession{};
         std::unique_ptr<Game::FServerSession> mListenServer{};
+        Core::FGuid mSelectedServerActor{Core::FGuid::Null()};
+        bool mInspectServer{};
 
         /**
          * @brief 월드 조회와 실행을 제공하는 엔진의 비소유 주소입니다.
