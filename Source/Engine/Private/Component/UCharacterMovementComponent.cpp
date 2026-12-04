@@ -97,6 +97,15 @@ namespace Engine {
 		return true;
 	}
 
+	bool UCharacterMovementComponent::ApplyReplicatedMovement(const FVector& Velocity, Engine::EMovementMode Mode) {
+		if (!SetVelocity(Velocity)) {
+			return false;
+		}
+
+		mMovementMode = Mode;
+		return true;
+	}
+
 	void UCharacterMovementComponent::SimulateMove(float DeltaTime, const FVector& InputVector) {
 		switch (mMovementMode) {
 			case Engine::EMovementMode::Walking:
@@ -116,6 +125,7 @@ namespace Engine {
 
 	void UCharacterMovementComponent::EndPlay() {
 		mNetworkDriven = false;
+		mSprinting = false;
 		StopMovementImmediately();
 		Engine::UPawnMovementComponent::EndPlay();
 	}
@@ -170,6 +180,23 @@ namespace Engine {
 
 	float UCharacterMovementComponent::GetMaxWalkSpeed() const {
 		return mMaxWalkSpeed;
+	}
+
+	bool UCharacterMovementComponent::SetMaxSprintSpeed(float Speed) {
+		if (!std::isfinite(Speed) || Speed < 0.0f) {
+			return false;
+		}
+
+		mMaxSprintSpeed = Speed;
+		return true;
+	}
+
+	void UCharacterMovementComponent::SetSprinting(bool Sprinting) {
+		mSprinting = Sprinting;
+	}
+
+	float UCharacterMovementComponent::GetMaxGroundSpeed() const {
+		return mSprinting ? std::max(mMaxWalkSpeed, mMaxSprintSpeed) : mMaxWalkSpeed;
 	}
 
 	bool UCharacterMovementComponent::SetMaxWalkSpeed(float Speed) {
@@ -322,7 +349,7 @@ namespace Engine {
 		FVector HorizontalVelocity{Velocity.x, Velocity.y, 0.0f};
 
 		if (HorizontalInput.LengthSquared() > 0.0001f) {
-			const FVector DesiredVelocity{HorizontalInput * mMaxWalkSpeed};
+			const FVector DesiredVelocity{HorizontalInput * GetMaxGroundSpeed()};
 			const FVector VelocityDelta{DesiredVelocity - HorizontalVelocity};
 			const float MaxChange{mMaxAcceleration * DeltaTime};
 			HorizontalVelocity += VelocityDelta.ClampedLength(MaxChange);
@@ -332,7 +359,7 @@ namespace Engine {
 			HorizontalVelocity = CurrentSpeed > 0.0001f ? HorizontalVelocity * (NextSpeed / CurrentSpeed) : FVector{};
 		}
 
-		HorizontalVelocity = HorizontalVelocity.ClampedLength(mMaxWalkSpeed);
+		HorizontalVelocity = HorizontalVelocity.ClampedLength(GetMaxGroundSpeed());
 		Velocity.x = HorizontalVelocity.x;
 		Velocity.y = HorizontalVelocity.y;
 		Velocity.z = 0.0f;
@@ -409,11 +436,11 @@ namespace Engine {
 		FVector HorizontalVelocity{Velocity.x, Velocity.y, 0.0f};
 
 		if (HorizontalInput.LengthSquared() > 0.0001f && mAirControl > 0.0f) {
-			const FVector DesiredVelocity{HorizontalInput * mMaxWalkSpeed};
+			const FVector DesiredVelocity{HorizontalInput * GetMaxGroundSpeed()};
 			const FVector VelocityDelta{DesiredVelocity - HorizontalVelocity};
 			const float MaxChange{mMaxAcceleration * mAirControl * DeltaTime};
 			HorizontalVelocity += VelocityDelta.ClampedLength(MaxChange);
-			HorizontalVelocity = HorizontalVelocity.ClampedLength(mMaxWalkSpeed);
+			HorizontalVelocity = HorizontalVelocity.ClampedLength(GetMaxGroundSpeed());
 		}
 
 		const float WorldGravityZ{GetWorld() != nullptr ? GetWorld()->GetGravityZ() : -StandardGravityZ};

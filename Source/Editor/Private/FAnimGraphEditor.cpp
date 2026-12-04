@@ -311,39 +311,29 @@ namespace Editor {
             ImGui::PopStyleColor(3);
             ImGui::SetItemTooltip("변수 삭제");
 
-            const char* Sources[]{"Manual", "Owner Speed"};
-            const float MinSourceWidth{ImGui::CalcTextSize(Sources[1]).x + FrameHeight + 2.0f * Style.FramePadding.x};
-            const float MinValueWidth{ImGui::CalcTextSize("-00.000").x + 2.0f * Style.FramePadding.x};
-            const float FieldWidth{Width - Style.ItemSpacing.x};
-            const bool SideBySide{FieldWidth >= MinSourceWidth + MinValueWidth};
-            const float SourceWidth{SideBySide ? std::clamp(FieldWidth * 0.6f, MinSourceWidth, FieldWidth - MinValueWidth) : Width};
-            int Source{static_cast<int>(Variable.mSource)};
+            const char* FloatSources[]{"Manual", "Owner Speed", "Character Speed"};
+            const char* BoolSources[]{"Manual", "Character Is Falling"};
+            const bool IsBool{Variable.mType == Asset::EAnimGraphVariableType::Bool};
+            const float ValueX{ImGui::GetCursorPosX() + ImGui::CalcTextSize("Default").x + Style.ItemSpacing.x};
+            int Source{IsBool ? static_cast<int>(Variable.mSource == Asset::EAnimGraphVariableSource::CharacterIsFalling) : std::min(static_cast<int>(Variable.mSource), 2)};
 
+            ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("Source");
+            ImGui::SameLine(ValueX);
+            ImGui::SetNextItemWidth(-1.0f);
 
-            if (SideBySide) {
-                ImGui::SameLine(0.0f, SourceWidth + Style.ItemSpacing.x - ImGui::GetItemRectSize().x);
-                ImGui::TextDisabled("Default");
-            }
-
-            ImGui::SetNextItemWidth(SourceWidth);
-
-            if (ImGui::Combo("##Source", &Source, Sources, 2)) {
-                Variable.mSource = static_cast<Asset::EAnimGraphVariableSource>(Source);
+            if (ImGui::Combo("##Source", &Source, IsBool ? BoolSources : FloatSources, IsBool ? 2 : 3)) {
+                Variable.mSource = IsBool && Source == 1 ? Asset::EAnimGraphVariableSource::CharacterIsFalling : static_cast<Asset::EAnimGraphVariableSource>(Source);
                 Changed = true;
             }
 
-            if (SideBySide) {
-                ImGui::SameLine();
-            } else {
-                ImGui::TextDisabled("Default");
-            }
-
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Default");
+            ImGui::SameLine(ValueX);
             ImGui::SetNextItemWidth(-1.0f);
 
-            if (Variable.mType == Asset::EAnimGraphVariableType::Bool) {
+            if (IsBool) {
                 Changed |= ImGui::Checkbox("##Default", &Variable.mBoolDefault);
-                Variable.mSource = Asset::EAnimGraphVariableSource::Manual;
             } else {
                 Changed |= ImGui::DragFloat("##Default", &Variable.mDefault, 0.01f, 0.0f, 0.0f, "%.3f");
             }
@@ -351,8 +341,14 @@ namespace Editor {
             int Type{static_cast<int>(Variable.mType)};
             const char* Types[]{"Float", "Bool"};
 
-            if (ImGui::Combo("Type", &Type, Types, 2)) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Type");
+            ImGui::SameLine(ValueX);
+            ImGui::SetNextItemWidth(-1.0f);
+
+            if (ImGui::Combo("##Type", &Type, Types, 2)) {
                 Variable.mType = static_cast<Asset::EAnimGraphVariableType>(Type);
+                Variable.mSource = Asset::EAnimGraphVariableSource::Manual;
                 Changed = true;
             }
 

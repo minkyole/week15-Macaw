@@ -67,10 +67,12 @@ namespace Engine {
 		bool ApplyReplicatedPawn(Engine::APawn* Pawn);
 		const FVector& GetClientMoveDirection() const;
 		bool ConsumeClientJumpInput();
-		void UpdateOwningClientCamera();
+		bool IsClientSprinting() const;
+		void UpdateOwningClientCamera(const FVector& PresentationOffset = {});
 
 	private:
 		friend class UWorld;
+		void ApplyPlayerViewDefaults(const Engine::APawn& Pawn);
 		void ProcessOwningClientInput(const Core::FInput& Input);
 
 	private:
@@ -94,6 +96,8 @@ namespace Engine {
 		FVector mClientMoveDirection{};
 		bool mClientHasPossessedPawn{};
 		bool mClientPendingJump{};
+		bool mClientSprinting{};
+		bool mUseCharacterCamera{};
 	};
 
 }

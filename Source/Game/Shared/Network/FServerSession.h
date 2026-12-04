@@ -34,7 +34,7 @@ namespace Game {
             Uint32 mId{};
             Uint64 mPlayerId{};
             Core::FGuid mPawnId{Core::FGuid::Null()};
-            FTransform mLastSentTransform{};
+            Game::FPawnMovementState mLastSentMovement{};
         };
 
         struct FQueuedPlayerMove {

@@ -6,6 +6,7 @@
 
 #include "Editor/FPlayInEditorSession.h"
 #include "Asset/FAssetManager.h"
+#include "Core/FilePath.h"
 #include "Core/Literals/UnitLiterals.h"
 #include "Editor/FEditorViewport.h"
 #include "FPlayInEditorWindow.h"
@@ -585,11 +586,13 @@ namespace Editor {
     bool Editor::FPlayInEditorSession::StartMultiplayer() {
         Core::FString Error{};
         const auto Scene{GetSavedMultiplayerScene(Error)};
-        if (Scene.empty() || !mMultiplayerSession->Start(mContext->GetProject()->GetFilePath(), Scene, mOptions.mClientCount, mOptions.mServerDebugDrawing, 0, Error)) {
+        const Engine::FProject& Project{*mContext->GetProject()};
+        const auto ScenePath{Scene.empty() ? std::filesystem::path{} : Project.GetAssets()->ResolvePath(Core::FilePath::FromUtf8(Scene), Error)};
+        if (ScenePath.empty() || !mMultiplayerSession->Start(Project.GetFilePath(), Scene, mOptions.mClientCount, mOptions.mServerDebugDrawing, 0, Error)) {
             mContext->AddLog(Error);
             return false;
         }
-        mDedicatedEditorScenePath = mContext->GetScenePath();
+        mDedicatedEditorScenePath = ScenePath;
         mDedicatedScene = Scene;
         return true;
     }
@@ -606,7 +609,8 @@ namespace Editor {
         if (mContext->HasUnsavedSceneEdits()) {
             mContext->AddLog("Multiplayer play is using the last saved version of this level.");
         }
-        return Project.GetAssets()->GetRelativePath(ScenePath, Error);
+        const auto RelativePath{Project.GetAssets()->GetRelativePath(ScenePath, Error)};
+        return RelativePath.empty() ? Core::FString{} : Project.ResolveMultiplayerScene(RelativePath);
     }
 
     bool Editor::FPlayInEditorSession::StartListenServer(const Core::FString& Scene, Core::FString& Error) {

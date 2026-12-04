@@ -11,6 +11,7 @@
 #include "Core/Base/ErrorHandler.h"
 #include "CoreUObject/FObjectRegistry.h"
 #include "CoreUObject/Reflection/Cast.h"
+#include "Engine/ACharacter.h"
 #include "Engine/UWorld.h"
 #include "Engine/Animation/FAnimGraphNodeRegistry.h"
 #include "Engine/Animation/FAnimNode_AssetPlayerBase.h"
@@ -431,10 +432,17 @@ namespace Engine {
 
         const FVector& Velocity{GetOwnerVelocity()};
         const float Speed{std::sqrt(Velocity.x * Velocity.x + Velocity.y * Velocity.y)};
+        const auto* Character{CoreUObject::Cast<Engine::ACharacter>(Owner != nullptr ? Owner->GetOwner() : nullptr)};
+        const auto* Movement{Character != nullptr ? Character->GetCharacterMovement() : nullptr};
 
         for (Engine::FAnimGraphRuntimeVariable& Variable : mVariables) {
             if (Variable.mSource == Asset::EAnimGraphVariableSource::OwnerSpeed && Variable.mType == Asset::EAnimGraphVariableType::Float) {
                 Variable.mValue = Speed;
+            } else if (Variable.mSource == Asset::EAnimGraphVariableSource::CharacterSpeed && Variable.mType == Asset::EAnimGraphVariableType::Float && Movement != nullptr) {
+                const auto& CharacterVelocity{Movement->GetVelocity()};
+                Variable.mValue = std::hypot(CharacterVelocity.x, CharacterVelocity.y);
+            } else if (Variable.mSource == Asset::EAnimGraphVariableSource::CharacterIsFalling && Variable.mType == Asset::EAnimGraphVariableType::Bool && Movement != nullptr) {
+                Variable.mBoolValue = Movement->IsFalling();
             }
         }
     }

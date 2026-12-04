@@ -29,7 +29,7 @@ namespace Game {
             CoreUObject::TObjectRef<Engine::APawn> mPawn{};
             Uint64 mPlayerId{};
             Core::FGuid mPawnId{Core::FGuid::Null()};
-            FTransform mServerTransform{};
+            Game::FPawnMovementState mServerMovement{};
             FVector mVisualLocation{};
             FQuat mVisualRotation{};
         };
@@ -51,6 +51,7 @@ namespace Game {
         void ResetPrediction();
         void PredictMove(Game::FClientSession::FPendingMove& Move, Engine::UCharacterMovementComponent& Movement, bool AllowPrediction);
         void UpdateTransforms(float DeltaTime);
+        void TickPresentation(Engine::UWorld& World, float DeltaTime);
         bool SendPlayerMove(Game::FNetConnection& Connection, float DeltaTime);
         bool RecordPlayerMove(Engine::APlayerController& Controller, Game::FPlayerMove& Move);
         bool FlushPlayerMoves(Game::FNetConnection& Connection);
@@ -65,6 +66,7 @@ namespace Game {
         std::deque<Game::FClientSession::FPendingMove> mPendingMoves{};
         Core::TArray<Game::FPlayerMove> mUnsentMoves{};
         FVector mLastMoveDirection{};
+        FVector mOwnerPresentationOffset{};
         Core::FGuid mServerControllerId{Core::FGuid::Null()};
         Uint32 mOwnedPawnChannelId{};
         Uint32 mLastPawnChannelId{};
@@ -73,6 +75,7 @@ namespace Game {
         Uint32 mLastJumpMove{};
         float mMoveAccumulator{};
         bool mHasPredictionPhysics{};
+        bool mLastMoveSprint{};
     };
 
 }

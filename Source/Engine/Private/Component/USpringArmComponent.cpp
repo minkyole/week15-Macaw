@@ -47,7 +47,7 @@ namespace Engine {
 		Engine::USceneComponent::EndPlay();
 	}
 
-	void USpringArmComponent::UpdateDesiredArmLocation(float DeltaTime) {
+	void USpringArmComponent::UpdateDesiredArmLocation(float DeltaTime, const FVector& PresentationOffset) {
 		Engine::AActor* Owner{GetOwner()};
 
 		if (Owner == nullptr) {
@@ -56,7 +56,7 @@ namespace Engine {
 
 		const Engine::USceneComponent* Anchor{GetAttachParent() != nullptr ? GetAttachParent() : Owner->GetRootComponent()};
 		const FVector AnchorLocation{Anchor != nullptr ? Anchor->GetTransform().mLocation : GetTransform().mLocation};
-		FVector ArmOrigin{AnchorLocation + mTargetOffset};
+		FVector ArmOrigin{AnchorLocation + mTargetOffset + PresentationOffset};
 
 		if (mEnableCameraLag && mHasPreviousOrigin && std::isfinite(DeltaTime) && DeltaTime > 0.0f && mCameraLagSpeed > 0.0f) {
 			const float Alpha{std::clamp(DeltaTime * mCameraLagSpeed, 0.0f, 1.0f)};

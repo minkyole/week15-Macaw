@@ -9,6 +9,7 @@
 #include "Engine/APlayerCameraManager.h"
 #include "Engine/APlayerStart.h"
 #include "Engine/Component/UCameraComponent.h"
+#include "Engine/FProject.h"
 #include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
 
@@ -85,6 +86,7 @@ namespace Engine {
 				return true;
 			}
 			World->SetInputTarget(InPawn);
+			ApplyPlayerViewDefaults(*InPawn);
 		}
 
 		// 빙의한 폰에 카메라 컴포넌트가 있으면 뷰 타깃으로 자동 연결
@@ -267,9 +269,19 @@ namespace Engine {
 		mPawn = Pawn;
 		mClientMoveDirection = {};
 		mClientPendingJump = false;
+		mClientSprinting = false;
+		mUseCharacterCamera = false;
 		if (Pawn != nullptr && !mClientHasPossessedPawn) {
 			SetControlRotation(FRotator{-18.0f, FRotator{Pawn->GetActorTransform().mRotation}.yaw, 0.0f});
 			mClientHasPossessedPawn = true;
+		}
+		if (Pawn != nullptr) {
+			ApplyPlayerViewDefaults(*Pawn);
+		}
+		auto* Character{GetCharacter()};
+		auto* Camera{mUseCharacterCamera && Character != nullptr ? Character->GetFollowCamera() : mClientCamera->GetCameraComponent()};
+		if (!World->SetActiveCamera(Camera)) {
+			return false;
 		}
 		UpdateOwningClientCamera();
 		return true;
@@ -283,16 +295,35 @@ namespace Engine {
 		return std::exchange(mClientPendingJump, false);
 	}
 
+	bool APlayerController::IsClientSprinting() const {
+		return mClientSprinting;
+	}
+
+	void APlayerController::ApplyPlayerViewDefaults(const Engine::APawn& Pawn) {
+		const auto* World{GetWorld()};
+		const auto* Project{World != nullptr ? World->GetProject() : nullptr};
+		const auto* Defaults{Project != nullptr ? Project->GetDefaultPlayerCharacter() : nullptr};
+		const auto* Character{CoreUObject::Cast<Engine::ACharacter>(&Pawn)};
+		if (Defaults == nullptr || Character == nullptr) {
+			return;
+		}
+
+		SetUseMouseLook(Defaults->mMouseLook);
+		mUseCharacterCamera = Character->GetFollowCamera() != nullptr;
+		SetControlRotation(FRotator{-12.0f, Pawn.GetActorTransform().GetRotator().yaw, 0.0f});
+	}
+
 	void APlayerController::ProcessOwningClientInput(const Core::FInput& Input) {
 		mClientMoveDirection = {};
+		mClientSprinting = false;
 		if (GetPawn() == nullptr || !Input.IsGameInputEnabled() || GetInputMode() == Engine::EPlayerInputMode::UIOnly) {
 			mClientPendingJump = false;
 			UpdateOwningClientCamera();
 			return;
 		}
 
-		if (Input.IsDown(Core::EKey::MouseRight, Core::EInputRoute::Game)) {
-			constexpr float ClientLookSensitivity{0.2f};
+		if ((mUseCharacterCamera && ShouldUseMouseLook()) || Input.IsDown(Core::EKey::MouseRight, Core::EInputRoute::Game)) {
+			const float ClientLookSensitivity{mUseCharacterCamera ? GetMouseLookSensitivity() : 0.2f};
 			const auto Delta{Input.GetMouseDelta(Core::EInputRoute::Game)};
 			const float Yaw{std::remainder(mControlRotation.yaw + Delta.x * ClientLookSensitivity, 360.0f)};
 			const float Pitch{std::clamp(mControlRotation.pitch - Delta.y * ClientLookSensitivity, -65.0f, 30.0f)};
@@ -303,18 +334,19 @@ namespace Engine {
 		const float Right{static_cast<float>(Input.IsDown(Core::EKey::D, Core::EInputRoute::Game)) - static_cast<float>(Input.IsDown(Core::EKey::A, Core::EInputRoute::Game))};
 		mClientMoveDirection = FQuat{FRotator{0.0f, mControlRotation.yaw, 0.0f}}.RotateVector(FVector{Forward, Right, 0.0f}.ClampedLength(1.0f));
 		mClientPendingJump |= Input.WasPressed(Core::EKey::Space, Core::EInputRoute::Game);
+		mClientSprinting = Input.IsDown(Core::EKey::Shift, Core::EInputRoute::Game);
 		UpdateOwningClientCamera();
 	}
 
-	void APlayerController::UpdateOwningClientCamera() {
+	void APlayerController::UpdateOwningClientCamera(const FVector& PresentationOffset) {
 		const auto* Pawn{GetPawn()};
 		auto* Camera{mClientCamera.Get()};
-		if (Pawn == nullptr || Camera == nullptr) {
+		if (Pawn == nullptr || Camera == nullptr || mUseCharacterCamera) {
 			return;
 		}
 
 		const FQuat Rotation{mControlRotation};
-		const FVector Focus{Pawn->GetActorLocation() + FVector{0.0f, 0.0f, 0.65f}};
+		const FVector Focus{Pawn->GetActorLocation() + FVector{0.0f, 0.0f, 0.65f} + PresentationOffset};
 		const FTransform View{Focus + Rotation.RotateVector(FVector{-5.0f, 0.0f, 0.0f}), Rotation, FVector{1.0f, 1.0f, 1.0f}};
 		Camera->SetActorTransform(View);
 	}
