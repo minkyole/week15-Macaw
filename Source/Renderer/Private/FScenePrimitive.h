@@ -94,6 +94,12 @@ namespace Renderer {
          * @brief 마지막으로 GPU에 업로드한 천 결과 개정입니다.
          */
         Core::FRevision mUploadedClothRevision{};
+
+        /**
+         * @brief 그림자 깊이에 영향을 주는 이 프리미티브의 상태(추가·프록시 교체·변환)가 마지막으로 바뀐 개정입니다.
+         * @details 그림자 타일은 자기 절두체 안 캐스터들의 이 값만 비교하므로, 먼 곳의 캐스터가 움직여도 무효가 되지 않습니다.
+         */
+        Core::FRevision mShadowRevision{Core::FRevision::Next()};
     };
 
 }
