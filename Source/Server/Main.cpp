@@ -51,9 +51,9 @@ namespace {
 
     int TickServer(Engine::UEngine& Engine, Game::FServerSession& Session, Core::FEditorPlayChannel& EditorChannel) {
         using FClock = std::chrono::steady_clock;
-        constexpr int TickRate{30};
+        constexpr int TickRate{Game::PawnSnapshotRate};
         constexpr Core::FTime DeltaTime{Core::FTime::FromBase(1.0f / TickRate)};
-        constexpr auto TickInterval{std::chrono::duration_cast<FClock::duration>(std::chrono::duration<double>{1.0 / TickRate})};
+        constexpr auto TickInterval{std::chrono::duration_cast<FClock::duration>(Game::PawnSnapshotInterval)};
         auto NextTick{FClock::now()};
         auto NextSnapshot{NextTick};
         MACAW_LOG(LogServer, Log, "Dedicated server running at {} Hz.", TickRate);

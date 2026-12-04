@@ -202,12 +202,13 @@ namespace Game {
         return true;
     }
 
-    Core::FString EncodePawnBunches(std::span<const Game::FPawnBunch> Bunches) {
-        if (Bunches.empty() || Bunches.size() > MaxPawnBunches) {
+    Core::FString EncodePawnBunches(Uint64 ServerTimeMicroseconds, std::span<const Game::FPawnBunch> Bunches) {
+        if (Bunches.size() > MaxPawnBunches) {
             return {};
         }
 
         Core::FString Payload{};
+        WriteInteger(Payload, ServerTimeMicroseconds, sizeof(ServerTimeMicroseconds));
         WriteInteger(Payload, Bunches.size(), 1);
         for (const auto& Bunch : Bunches) {
             if (Bunch.mChannelId == 0) {
@@ -243,13 +244,14 @@ namespace Game {
         return Payload;
     }
 
-    bool DecodePawnBunches(std::string_view Payload, Core::TArray<Game::FPawnBunch>& Bunches) {
-        if (Payload.empty()) {
+    bool DecodePawnBunches(std::string_view Payload, Uint64& ServerTimeMicroseconds, Core::TArray<Game::FPawnBunch>& Bunches) {
+        if (Payload.size() < sizeof(ServerTimeMicroseconds) + 1) {
             return false;
         }
 
+        const auto Timestamp{ReadInteger(Payload, sizeof(ServerTimeMicroseconds))};
         const auto Count{ReadInteger(Payload, 1)};
-        if (Count == 0 || Count > MaxPawnBunches) {
+        if (Count > MaxPawnBunches) {
             return false;
         }
 
@@ -274,6 +276,7 @@ namespace Game {
         if (!Payload.empty()) {
             return false;
         }
+        ServerTimeMicroseconds = Timestamp;
         Bunches = std::move(Decoded);
         return true;
     }

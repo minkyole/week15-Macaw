@@ -80,6 +80,7 @@ namespace Game {
         mOwnedPawnChannelId = 0;
         mLastPawnChannelId = 0;
         mNextMoveTime = {};
+        mLastSnapshotTime.reset();
         return true;
     }
 
@@ -100,7 +101,8 @@ namespace Game {
                 }
                 continue;
             }
-            if (Message.mType != Game::ENetMessage::PawnBunches || !Game::DecodePawnBunches(Message.mPayload, Bunches)) {
+            Uint64 ServerTimeMicroseconds{};
+            if (Message.mType != Game::ENetMessage::PawnBunches || !Game::DecodePawnBunches(Message.mPayload, ServerTimeMicroseconds, Bunches) || (mLastSnapshotTime && ServerTimeMicroseconds <= *mLastSnapshotTime)) {
                 Error = Message.mType == Game::ENetMessage::Rejected ? Message.mPayload : "The server sent invalid pawn channel bunches.";
                 return false;
             }
@@ -110,6 +112,7 @@ namespace Game {
                     return false;
                 }
             }
+            mLastSnapshotTime = ServerTimeMicroseconds;
         }
 
         UpdateTransforms(DeltaTime);
@@ -215,7 +218,7 @@ namespace Game {
 
         const auto Payload{Game::EncodePlayerMove({mOwnedPawnChannelId, Controller->GetClientMoveDirection(), Controller->ConsumeClientJumpInput()})};
         mNextMoveTime = Now + MoveInterval;
-        return Connection.Queue(Game::ENetMessage::MoveInput, Payload);
+        return Connection.Queue(Game::ENetMessage::MoveInput, Payload) && Connection.Flush();
     }
 
 }

@@ -35,6 +35,7 @@ namespace Game {
 
     public:
         bool Poll();
+        bool Flush();
         bool Queue(Game::ENetMessage Type, std::string_view Payload = {});
         bool Read(Game::FNetMessage& Message);
         bool HasPendingSend() const;
