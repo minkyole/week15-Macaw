@@ -9,6 +9,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <utility>
 
 namespace Game {
 
@@ -18,6 +19,8 @@ namespace Game {
         constexpr std::size_t BunchHeaderSize{sizeof(Uint32) + sizeof(Uint8) + sizeof(std::uint16_t)};
         constexpr std::size_t MaxPawnBunches{Game::MaxNetworkPlayers * 2};
         constexpr std::size_t MoveSize{sizeof(Uint32) + 2 * sizeof(float) + 1};
+        constexpr std::size_t MaxClassNameSize{255};
+        constexpr std::size_t ControllerStateSize{16 + sizeof(Uint32)};
 
         void WriteInteger(Core::FString& Payload, Uint64 Value, std::size_t Size) {
             for (std::size_t Index{Size}; Index > 0; --Index) {
@@ -42,6 +45,19 @@ namespace Game {
             return std::bit_cast<float>(static_cast<Uint32>(ReadInteger(Payload, sizeof(Uint32))));
         }
 
+        void WriteGuid(Core::FString& Payload, const Core::FGuid& Guid) {
+            Payload.append(reinterpret_cast<const char*>(Guid.mBytes.data()), Guid.mBytes.size());
+        }
+
+        void ReadGuid(std::string_view& Payload, Core::FGuid& Guid) {
+            std::memcpy(Guid.mBytes.data(), Payload.data(), Guid.mBytes.size());
+            Payload.remove_prefix(Guid.mBytes.size());
+        }
+
+        bool IsValidClassName(std::string_view Name) {
+            return !Name.empty() && Name.size() <= MaxClassNameSize && Name.find('\0') == std::string_view::npos;
+        }
+
         void WriteTransform(Core::FString& Payload, const FTransform& Transform) {
             for (const float Value : {Transform.mLocation.x, Transform.mLocation.y, Transform.mLocation.z, Transform.mRotation.x, Transform.mRotation.y, Transform.mRotation.z, Transform.mRotation.w, Transform.mScale.x, Transform.mScale.y, Transform.mScale.z}) {
                 WriteFloat(Payload, Value);
@@ -64,7 +80,7 @@ namespace Game {
         }
 
         bool IsValidPawnState(const Game::FPawnState& Pawn) {
-            return Pawn.mPlayerId != 0 && Pawn.mPawnId.IsValid() && !Pawn.mClassName.empty() && Pawn.mClassName.size() <= 255 && Pawn.mClassName.find('\0') == Core::FString::npos && Pawn.mTransform.IsValid();
+            return Pawn.mPlayerId != 0 && Pawn.mPawnId.IsValid() && IsValidClassName(Pawn.mClassName) && Pawn.mTransform.IsValid();
         }
 
         void WriteBunchHeader(Core::FString& Payload, const Game::FPawnBunch& Bunch, std::size_t BodySize) {
@@ -76,12 +92,11 @@ namespace Game {
         bool ReadBunchBody(std::string_view Body, Game::FPawnBunch& Bunch) {
             switch (Bunch.mType) {
             case Game::EPawnBunchType::Open:
-                if (Body.size() <= PawnOpenSize || Body.size() > PawnOpenSize + 255) {
+                if (Body.size() <= PawnOpenSize || Body.size() > PawnOpenSize + MaxClassNameSize) {
                     return false;
                 }
                 Bunch.mState.mPlayerId = ReadInteger(Body, sizeof(Uint64));
-                std::memcpy(Bunch.mState.mPawnId.mBytes.data(), Body.data(), Bunch.mState.mPawnId.mBytes.size());
-                Body.remove_prefix(Bunch.mState.mPawnId.mBytes.size());
+                ReadGuid(Body, Bunch.mState.mPawnId);
                 Bunch.mState.mTransform = ReadTransform(Body);
                 Bunch.mState.mClassName = Body;
                 return IsValidPawnState(Bunch.mState);
@@ -158,6 +173,35 @@ namespace Game {
         return true;
     }
 
+    Core::FString EncodePlayerControllerState(const Game::FPlayerControllerState& State) {
+        if (!State.mControllerId.IsValid() || !IsValidClassName(State.mClassName)) {
+            return {};
+        }
+
+        Core::FString Payload{};
+        WriteGuid(Payload, State.mControllerId);
+        WriteInteger(Payload, State.mPawnChannelId, sizeof(Uint32));
+        Payload.append(State.mClassName);
+        return Payload;
+    }
+
+    bool DecodePlayerControllerState(std::string_view Payload, Game::FPlayerControllerState& State) {
+        if (Payload.size() <= ControllerStateSize || Payload.size() > ControllerStateSize + MaxClassNameSize) {
+            return false;
+        }
+
+        Game::FPlayerControllerState Decoded{};
+        ReadGuid(Payload, Decoded.mControllerId);
+        Decoded.mPawnChannelId = static_cast<Uint32>(ReadInteger(Payload, sizeof(Uint32)));
+        if (!Decoded.mControllerId.IsValid() || !IsValidClassName(Payload)) {
+            return false;
+        }
+
+        Decoded.mClassName = Payload;
+        State = std::move(Decoded);
+        return true;
+    }
+
     Core::FString EncodePawnBunches(std::span<const Game::FPawnBunch> Bunches) {
         if (Bunches.empty() || Bunches.size() > MaxPawnBunches) {
             return {};
@@ -178,7 +222,7 @@ namespace Game {
                 }
                 WriteBunchHeader(Payload, Bunch, PawnOpenSize + State.mClassName.size());
                 WriteInteger(Payload, State.mPlayerId, sizeof(Uint64));
-                Payload.append(reinterpret_cast<const char*>(State.mPawnId.mBytes.data()), State.mPawnId.mBytes.size());
+                WriteGuid(Payload, State.mPawnId);
                 WriteTransform(Payload, State.mTransform);
                 Payload.append(State.mClassName);
                 break;

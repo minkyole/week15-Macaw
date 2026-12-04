@@ -13,7 +13,6 @@
 #include "Engine/UWorld.h"
 
 #include <algorithm>
-#include <format>
 #include <utility>
 
 namespace Game {
@@ -109,14 +108,14 @@ namespace Game {
         if (mHasLocalPlayer) {
             const auto* World{mEngine.GetWorld()};
             const auto* Controller{World != nullptr ? World->GetFirstPlayerController() : nullptr};
-            const auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+            const auto* Pawn{Controller != nullptr && !Controller->IsPendingDestroy() ? Controller->GetPawn() : nullptr};
             if (Pawn != nullptr) {
                 Pawns.push_back({HostPlayerId, Pawn->GetGuid(), Pawn->GetClass()->GetName(), Pawn->GetActorTransform()});
             }
         }
         for (const auto& Peer : mPeers) {
             const auto* Controller{Peer.mController.Get()};
-            const auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+            const auto* Pawn{Controller != nullptr && !Controller->IsPendingDestroy() ? Controller->GetPawn() : nullptr};
             if (Peer.mState == EState::Joined && Pawn != nullptr) {
                 Pawns.push_back({Peer.mPlayerId, Pawn->GetGuid(), Pawn->GetClass()->GetName(), Pawn->GetActorTransform()});
             }
@@ -131,6 +130,15 @@ namespace Game {
     }
 
     bool FServerSession::ReplicatePeerPawns(FPeer& Peer, std::span<const Game::FPawnState> Pawns, Core::FString& Error) {
+        const auto* Controller{Peer.mController.Get()};
+        if (Controller == nullptr || Controller->IsPendingDestroy()) {
+            if (Reject(Peer, "The server player controller was removed.")) {
+                return true;
+            }
+            Error = "Cannot queue the player controller removal notice.";
+            return false;
+        }
+
         Core::TArray<Game::FPawnBunch> Bunches{};
         for (const auto& Channel : Peer.mPawnChannels) {
             const auto Pawn{std::ranges::find(Pawns, Channel.mPlayerId, &Game::FPawnState::mPlayerId)};
@@ -164,17 +172,38 @@ namespace Game {
             }
         }
 
-        if (Bunches.empty()) {
+        const auto* OwnedPawn{Controller->GetPawn()};
+        const auto OwnedChannel{OwnedPawn != nullptr ? std::ranges::find(NextChannels, OwnedPawn->GetGuid(), &FPawnChannel::mPawnId) : NextChannels.end()};
+        const Uint32 PawnChannelId{OwnedChannel != NextChannels.end() ? OwnedChannel->mId : 0};
+        const bool PawnReferenceChanged{Peer.mReplicatedPawnChannelId != PawnChannelId};
+        if (Bunches.empty() && !PawnReferenceChanged) {
             return true;
         }
-        const auto Payload{Game::EncodePawnBunches(Bunches)};
-        if (Payload.empty() || !Peer.mConnection->Queue(Game::ENetMessage::PawnBunches, Payload)) {
-            Error = "Cannot queue pawn channel bunches.";
+
+        Core::FString ControllerPayload{};
+        if (PawnReferenceChanged) {
+            ControllerPayload = Game::EncodePlayerControllerState({Controller->GetGuid(), Controller->GetClass()->GetName(), PawnChannelId});
+            if (ControllerPayload.empty()) {
+                Error = "Cannot encode the owning player controller.";
+                return false;
+            }
+        }
+
+        if (!Bunches.empty()) {
+            const auto Payload{Game::EncodePawnBunches(Bunches)};
+            if (Payload.empty() || !Peer.mConnection->Queue(Game::ENetMessage::PawnBunches, Payload)) {
+                Error = "Cannot queue pawn channel bunches.";
+                return false;
+            }
+        }
+        if (PawnReferenceChanged && !Peer.mConnection->Queue(Game::ENetMessage::PlayerControllerState, ControllerPayload)) {
+            Error = "Cannot queue the owning player controller's pawn reference.";
             return false;
         }
 
         Peer.mPawnChannels = std::move(NextChannels);
         Peer.mNextPawnChannelId = NextId;
+        Peer.mReplicatedPawnChannelId = PawnChannelId;
         return true;
     }
 
@@ -273,20 +302,28 @@ namespace Game {
         }
 
         const Uint64 PlayerId{mLastPlayerId + 1};
-        const auto PawnId{Pawn->GetGuid().ToString()};
-        if (!Peer.mConnection->Queue(Game::ENetMessage::Joined, std::format("{}\n{}", PlayerId, PawnId))) {
+        const auto Assignment{Game::EncodePlayerControllerState({Controller->GetGuid(), Controller->GetClass()->GetName(), 0})};
+        if (Assignment.empty()) {
+            RemovePlayer(Peer);
+            return Reject(Peer, "The server could not describe the player controller.");
+        }
+        if (!Peer.mConnection->Queue(Game::ENetMessage::Joined, Assignment)) {
             return false;
         }
         mLastPlayerId = PlayerId;
         Peer.mPlayerId = PlayerId;
         Peer.mState = EState::Joined;
-        MACAW_LOG(LogServerSession, Log, "Player {} joined with controller {} and pawn {}.", PlayerId, Controller->GetGuid().ToString(), PawnId);
+        MACAW_LOG(LogServerSession, Log, "Player {} joined with controller {} and pawn {}.", PlayerId, Controller->GetGuid().ToString(), Pawn->GetGuid().ToString());
         return true;
     }
 
     Engine::APawn* FServerSession::GetPawnForMove(const FPeer& Peer, Uint32 PawnChannelId) const {
+        if (PawnChannelId != Peer.mReplicatedPawnChannelId) {
+            return nullptr;
+        }
+
         const auto* Controller{Peer.mController.Get()};
-        auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+        auto* Pawn{Controller != nullptr && !Controller->IsPendingDestroy() ? Controller->GetPawn() : nullptr};
         const auto Channel{std::ranges::find(Peer.mPawnChannels, PawnChannelId, &FPawnChannel::mId)};
         return Pawn != nullptr && Channel != Peer.mPawnChannels.end() && Channel->mPlayerId == Peer.mPlayerId && Channel->mPawnId == Pawn->GetGuid() ? Pawn : nullptr;
     }

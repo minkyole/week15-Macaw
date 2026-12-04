@@ -45,6 +45,7 @@ namespace Game {
             Uint64 mPlayerId{};
             Core::TArray<Game::FServerSession::FPawnChannel> mPawnChannels{};
             Uint32 mNextPawnChannelId{1};
+            Uint32 mReplicatedPawnChannelId{};
         };
 
     public:

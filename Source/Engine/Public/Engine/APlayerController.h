@@ -10,6 +10,7 @@
 
 namespace Engine {
 
+	class ACameraActor;
 	class APawn;
 	class ACharacter;
 	class APlayerCameraManager;
@@ -62,6 +63,16 @@ namespace Engine {
 		// 카메라 관리자의 뷰 타깃을 교체
 		bool SetViewTarget(Engine::AActor* NewViewTarget);
 
+		bool InitializeOwningClient();
+		bool ApplyReplicatedPawn(Engine::APawn* Pawn);
+		const FVector& GetClientMoveDirection() const;
+		bool ConsumeClientJumpInput();
+
+	private:
+		friend class UWorld;
+		void ProcessOwningClientInput(const Core::FInput& Input);
+		void UpdateOwningClientCamera();
+
 	private:
 		UPROPERTY(Edit, Serialize, Category = "Input", Getter = GetInputMode, Setter = SetInputMode)
 		Engine::EPlayerInputMode mInputMode{Engine::EPlayerInputMode::GameOnly};
@@ -79,6 +90,10 @@ namespace Engine {
 		CoreUObject::TObjectRef<Engine::APawn> mPawn{};
 		CoreUObject::TObjectRef<Engine::APlayerCameraManager> mPlayerCameraManager{};
 		CoreUObject::TObjectRef<Engine::AHUD> mHUD{};
+		CoreUObject::TObjectRef<Engine::ACameraActor> mClientCamera{};
+		FVector mClientMoveDirection{};
+		bool mClientHasPossessedPawn{};
+		bool mClientPendingJump{};
 	};
 
 }

@@ -1,9 +1,10 @@
 #include "FClientSession.h"
-#include "ALocalNetworkPlayerController.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "CoreUObject/Reflection/FReflectionRegistry.h"
 #include "CoreUObject/Reflection/NewObject.h"
+#include "CoreUObject/Reflection/UClass.h"
 #include "Engine/APawn.h"
+#include "Engine/APlayerController.h"
 #include "Engine/Component/USkeletalMeshComponent.h"
 #include "Engine/Component/UStaticMeshComponent.h"
 #include "Engine/UWorld.h"
@@ -51,12 +52,21 @@ namespace Game {
         }
     }
 
-    bool FClientSession::Start(Engine::UWorld& World, Uint64 PlayerId) {
-        auto* Controller{CoreUObject::Cast<Game::ALocalNetworkPlayerController>(World.SpawnActor(Game::ALocalNetworkPlayerController::StaticClass()))};
+    bool FClientSession::Start(Engine::UWorld& World, const Game::FPlayerControllerState& State) {
+        if (World.GetNetMode() != Engine::ENetMode::Client || World.GetFirstPlayerController() != nullptr || !State.mControllerId.IsValid() || State.mPawnChannelId != 0) {
+            return false;
+        }
+
+        const auto* Class{CoreUObject::FReflectionRegistry::FindClass(State.mClassName)};
+        if (Class == nullptr || !Class->IsChildOf(Engine::APlayerController::StaticClass())) {
+            return false;
+        }
+
+        auto* Controller{CoreUObject::Cast<Engine::APlayerController>(World.SpawnActor(Class))};
         if (Controller == nullptr) {
             return false;
         }
-        if (!World.SetClientPlayerController(Controller) || !Controller->InitializeCamera()) {
+        if (!World.SetClientPlayerController(Controller) || !Controller->InitializeOwningClient()) {
             if (World.GetFirstPlayerController() == Controller) {
                 World.SetClientPlayerController(nullptr);
             }
@@ -66,7 +76,7 @@ namespace Game {
 
         mPawnChannels.clear();
         mLocalPlayerController = Controller;
-        mPlayerId = PlayerId;
+        mServerControllerId = State.mControllerId;
         mOwnedPawnChannelId = 0;
         mLastPawnChannelId = 0;
         mNextMoveTime = {};
@@ -82,6 +92,14 @@ namespace Game {
         Game::FNetMessage Message{};
         Core::TArray<Game::FPawnBunch> Bunches{};
         while (Connection.Read(Message)) {
+            if (Message.mType == Game::ENetMessage::PlayerControllerState) {
+                Game::FPlayerControllerState State{};
+                if (!Game::DecodePlayerControllerState(Message.mPayload, State) || !ApplyPlayerControllerState(State)) {
+                    Error = "The server sent an invalid player controller state.";
+                    return false;
+                }
+                continue;
+            }
             if (Message.mType != Game::ENetMessage::PawnBunches || !Game::DecodePawnBunches(Message.mPayload, Bunches)) {
                 Error = Message.mType == Game::ENetMessage::Rejected ? Message.mPayload : "The server sent invalid pawn channel bunches.";
                 return false;
@@ -118,8 +136,9 @@ namespace Game {
 
         if (Bunch.mType == Game::EPawnBunchType::Close) {
             if (mOwnedPawnChannelId == Bunch.mChannelId) {
-                if (auto* Controller{mLocalPlayerController.Get()}) {
-                    Controller->UnPossessReplicatedPawn();
+                auto* Controller{mLocalPlayerController.Get()};
+                if (Controller == nullptr || !Controller->ApplyReplicatedPawn(nullptr)) {
+                    return false;
                 }
                 mOwnedPawnChannelId = 0;
             }
@@ -144,17 +163,34 @@ namespace Game {
             return false;
         }
 
-        if (State.mPlayerId == mPlayerId) {
-            auto* Controller{mLocalPlayerController.Get()};
-            if (Controller == nullptr || !Controller->PossessReplicatedPawn(*Pawn)) {
-                World.DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Pawn));
-                return false;
-            }
-            mOwnedPawnChannelId = Bunch.mChannelId;
-            mNextMoveTime = {};
-        }
         mPawnChannels.emplace(Bunch.mChannelId, FPawnChannel{CoreUObject::MakeObjectRef<Engine::APawn>(Pawn), State.mPlayerId, State.mPawnId, State.mTransform});
         mLastPawnChannelId = Bunch.mChannelId;
+        return true;
+    }
+
+    bool FClientSession::ApplyPlayerControllerState(const Game::FPlayerControllerState& State) {
+        auto* Controller{mLocalPlayerController.Get()};
+        if (Controller == nullptr || State.mControllerId != mServerControllerId || State.mClassName != Controller->GetClass()->GetName()) {
+            return false;
+        }
+        if (State.mPawnChannelId == mOwnedPawnChannelId) {
+            return true;
+        }
+
+        Engine::APawn* Pawn{};
+        if (State.mPawnChannelId != 0) {
+            const auto Channel{mPawnChannels.find(State.mPawnChannelId)};
+            Pawn = Channel != mPawnChannels.end() ? Channel->second.mPawn.Get() : nullptr;
+            if (Pawn == nullptr) {
+                return false;
+            }
+        }
+        if (!Controller->ApplyReplicatedPawn(Pawn)) {
+            return false;
+        }
+
+        mOwnedPawnChannelId = State.mPawnChannelId;
+        mNextMoveTime = {};
         return true;
     }
 
@@ -177,7 +213,7 @@ namespace Game {
             return true;
         }
 
-        const auto Payload{Game::EncodePlayerMove({mOwnedPawnChannelId, Controller->GetMoveDirection(), Controller->ConsumeJumpInput()})};
+        const auto Payload{Game::EncodePlayerMove({mOwnedPawnChannelId, Controller->GetClientMoveDirection(), Controller->ConsumeClientJumpInput()})};
         mNextMoveTime = Now + MoveInterval;
         return Connection.Queue(Game::ENetMessage::MoveInput, Payload);
     }

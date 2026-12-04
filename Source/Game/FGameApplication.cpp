@@ -21,8 +21,6 @@
 #include "Engine/UWorld.h"
 #include "Network/NetProtocol.h"
 
-#include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <fstream>
 #include <sstream>
@@ -418,21 +416,17 @@ namespace Game {
             return false;
         }
 
-        const auto PlayerSeparator{Joined.mPayload.find('\n')};
-        const char* End{Joined.mPayload.data() + std::min(PlayerSeparator, Joined.mPayload.size())};
-        Uint64 PlayerId{};
-        const auto Parsed{std::from_chars(Joined.mPayload.data(), End, PlayerId)};
-        Core::FGuid PawnId{};
-        if (PlayerSeparator == Core::FString::npos || Parsed.ec != std::errc{} || Parsed.ptr != End || PlayerId == 0 || !Core::FGuid::Parse(Joined.mPayload.substr(PlayerSeparator + 1), PawnId) || !PawnId.IsValid()) {
-            Error = "Server returned an invalid player assignment.";
+        Game::FPlayerControllerState ControllerState{};
+        if (!Game::DecodePlayerControllerState(Joined.mPayload, ControllerState)) {
+            Error = "Server returned an invalid player controller assignment.";
             return false;
         }
-        if (!mClientSession.Start(*mEngine.GetWorld(), PlayerId)) {
-            Error = "Cannot create the local player controller and camera.";
+        if (!mClientSession.Start(*mEngine.GetWorld(), ControllerState)) {
+            Error = "Cannot create the replicated player controller and camera.";
             return false;
         }
 
-        MACAW_LOG(LogGame, Log, "Joined server as player {} with pawn {}.", PlayerId, PawnId.ToString());
+        MACAW_LOG(LogGame, Log, "Joined server with controller {} ({}).", ControllerState.mControllerId.ToString(), ControllerState.mClassName);
         return true;
     }
 
