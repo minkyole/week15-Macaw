@@ -130,11 +130,11 @@ FGBufferOutput PixelMain(FPixelInput Input, bool IsFrontFace : SV_IsFrontFace) {
     Output.mReflection.rgb = Surface.mReflectionTint;
 
 #if defined(MACAW_MATERIAL_GRAPH_NORMAL)
-    Output.mAmbient.w = -1.0f;
+    Output.mSpecular.w += GBufferPixelLightingFlag;
 #endif
 
 #if defined(MACAW_RECEIVE_SHADOWS)
-    Output.mSpecular.w = 1.0f;
+    Output.mSpecular.w += GBufferReceiveShadowsFlag;
 #endif
 #endif
 

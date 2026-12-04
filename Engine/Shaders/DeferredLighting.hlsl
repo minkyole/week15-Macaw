@@ -67,7 +67,7 @@ float3 VisualizeMaterialBuffer(int3 Texel) {
     case ShininessView:
         return log2(max(SurfaceNormal.Load(Texel).w, 1.0f)) / 10.0f;
     case ReceiveShadowsView:
-        return SurfaceSpecular.Load(Texel).w;
+        return HasGBufferFlag(SurfaceSpecular.Load(Texel).w, GBufferReceiveShadowsFlag);
     default:
         return 0.0f;
     }
@@ -77,7 +77,7 @@ float DirectionalShadowProjection(float4 Pixel : SV_POSITION) : SV_TARGET {
     const int3 Texel = {int3(int2(Pixel.xy), 0)};
     const uint Stencil = {SceneStencil.Load(Texel).g};
 
-    if ((Stencil & SurfaceStencil) == 0 || (Stencil & PrelitStencil) != 0 || SurfaceSpecular.Load(Texel).w <= 0.0f) {
+    if ((Stencil & SurfaceStencil) == 0 || (Stencil & PrelitStencil) != 0 || !HasGBufferFlag(SurfaceSpecular.Load(Texel).w, GBufferReceiveShadowsFlag)) {
         return 1.0f;
     }
 
@@ -130,18 +130,18 @@ float4 PixelMain(float4 Pixel : SV_POSITION) : SV_TARGET {
     }
 
     const float4 Emission = {SurfaceEmission.Load(Texel)};
-    const float4 Ambient = {SurfaceAmbient.Load(Texel)};
-    const bool UsePixelLighting = {Ambient.w < 0.0f};
+    const float3 Ambient = {SurfaceAmbient.Load(Texel).rgb};
+    const float4 Specular = {SurfaceSpecular.Load(Texel)};
+    const bool UsePixelLighting = {HasGBufferFlag(Specular.w, GBufferPixelLightingFlag)};
     if (ViewMode == GouraudView && !UsePixelLighting) {
         return float4(Color.rgb * Ambient.rgb + Emission.rgb, Color.a);
     }
 
-    const float4 Specular = {SurfaceSpecular.Load(Texel)};
     const float4 Reflection = {SurfaceReflection.Load(Texel)};
     const float Depth = {SceneDepth.Load(Texel)};
     const float2 Ndc = {Pixel.xy * InverseSize * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f)};
     const float3 Position = {ReconstructWorld(Ndc, Depth)};
-    const bool ReceiveShadows = {Specular.w > 0.0f};
+    const bool ReceiveShadows = {HasGBufferFlag(Specular.w, GBufferReceiveShadowsFlag)};
     const float2 SpecularParameters = {float2(ViewMode == LambertView ? 0.0f : 1.0f, NormalData.w)};
     const float DirectionalShadow = {DirectionalShadowCount > 0 ? DirectionalShadowMask.Load(Texel) : -1.0f};
     const FLighting Total = {AccumulatePixelLighting(Pixel.xy, Position, Normal, Ambient.rgb, SpecularParameters, ReceiveShadows, DirectionalShadow)};

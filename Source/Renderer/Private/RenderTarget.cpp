@@ -80,10 +80,11 @@ namespace Renderer {
                 return false;
             }
 
-            for (auto& Attachment : GBuffer) {
-                Attachment = CoreUObject::NewObject<Asset::UTexture2D>();
+            for (Index_t Index{}; Index < GBuffer.size(); ++Index) {
+                GBuffer[Index] = CoreUObject::NewObject<Asset::UTexture2D>();
 
-                if (!Attachment->Configure(Width, Height, Asset::ETextureFormat::RGBA16Float, Asset::ETextureUsage::ShaderResource | Asset::ETextureUsage::RenderTarget) || !Attachment->CreateResources(Device)) {
+                const Renderer::GBuffer::FAttachmentFormat& Format{Renderer::GBuffer::AttachmentFormats[Index]};
+                if (!GBuffer[Index]->Configure(Width, Height, Format.mFormat, Asset::ETextureUsage::ShaderResource | Asset::ETextureUsage::RenderTarget, Format.mSRGB) || !GBuffer[Index]->CreateResources(Device)) {
                     return false;
                 }
             }
