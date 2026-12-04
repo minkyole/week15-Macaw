@@ -462,6 +462,7 @@ namespace Editor {
         RegisterShadowNumber("r.Shadow.CSMReceiverBias", "[0-1]", {}, &RenderCore::FShadowSettings::mCSMReceiverBias, 0, 1);
         RegisterShadowNumber("r.shadow.PCSS.MaxFilter", "[1-64]", {}, &RenderCore::FShadowSettings::mPCSSMaxFilterTexels, 1, 64);
         RegisterShadowNumber("r.shadow.SkipUnseenLights", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mSkipUnseenLights, 0, 1);
+        RegisterShadowNumber("r.shadow.CSM.ThrottleFarCascades", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mThrottleFarCascades, 0, 1);
         RegisterShadow("r.shadow.Filter", "[hard/pcf/pcss]", {"hard", "pcf", "pcss"}, [](RenderCore::FShadowSettings& Settings, std::string_view Value) -> std::optional<Core::FString> {
             if (Value == "hard" || Value == "0") {
                 Settings.mFilter = RenderCore::EShadowFilter::Hard;

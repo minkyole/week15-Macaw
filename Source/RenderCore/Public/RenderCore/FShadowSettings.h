@@ -72,6 +72,13 @@ namespace RenderCore {
          * @brief 화면에 영향을 주지 않는 광원의 그림자 맵 생성을 건너뛸지 여부입니다.
          */
         bool mSkipUnseenLights{true};
+
+        /**
+         * @brief 방향광의 먼 캐스케이드를 몇 프레임에 한 번만 다시 그릴지 여부입니다.
+         * @details 0번은 매 프레임, 1번은 2프레임, 2번 이후는 4프레임마다 그리고, 쉬는 프레임에는 마지막 깊이를 재사용합니다.
+         *          현재 카메라 구간이 마지막 투영 밖으로 나가면 주기와 관계없이 다시 그립니다.
+         */
+        bool mThrottleFarCascades{true};
     };
 
 }
