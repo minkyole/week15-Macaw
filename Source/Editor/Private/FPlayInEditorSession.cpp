@@ -27,6 +27,7 @@
 #include "Engine/Component/UCameraComponent.h"
 #include "CoreUObject/FObjectDuplicationContext.h"
 #include "CoreUObject/Reflection/Cast.h"
+#include <algorithm>
 #include <cmath>
 
 using namespace Core::Literals;
@@ -307,6 +308,7 @@ namespace Editor {
     bool Editor::FPlayInEditorSession::Stop(bool WaitForMultiplayer) {
         if (!IsActive() && IsMultiplayerActive()) {
             mMultiplayerSession->Stop(WaitForMultiplayer);
+            SetInspectingServer(false);
             return true;
         }
 
@@ -325,6 +327,7 @@ namespace Editor {
         if (mListenServer != nullptr) {
             mMultiplayerSession->Stop(true);
             mListenServer.reset();
+            SetInspectingServer(false);
         }
 
         if (mInput != nullptr) {
@@ -459,8 +462,11 @@ namespace Editor {
     void Editor::FPlayInEditorSession::UpdateMultiplayer() {
         if (IsMultiplayerActive()) {
             mMultiplayerSession->Update(*mContext);
-            if (!IsMultiplayerActive() && IsListenServerActive()) {
-                Stop();
+            if (!IsMultiplayerActive()) {
+                SetInspectingServer(false);
+                if (IsListenServerActive()) {
+                    Stop();
+                }
             }
         }
     }
@@ -479,6 +485,8 @@ namespace Editor {
         if (AfterWorldTick ? !mListenServer->ReplicatePawns(Error) : !mListenServer->Tick(Error)) {
             mContext->AddLog(Error);
             Stop();
+        } else if (AfterWorldTick) {
+            mMultiplayerSession->PublishServerWorld(*Context->GetWorld());
         }
     }
 
@@ -527,6 +535,34 @@ namespace Editor {
 
     Core::FString Editor::FPlayInEditorSession::GetMultiplayerStatus() const {
         return mMultiplayerSession->GetStatus();
+    }
+
+    void Editor::FPlayInEditorSession::SetInspectingServer(bool Inspect) {
+        mInspectServer = Inspect;
+        if (!Inspect) {
+            mSelectedServerActor = Core::FGuid::Null();
+        }
+    }
+
+    bool Editor::FPlayInEditorSession::IsInspectingServer() const {
+        return IsMultiplayerActive() && mInspectServer;
+    }
+
+    void Editor::FPlayInEditorSession::SelectServerActor(const Core::FGuid& ActorId) {
+        mSelectedServerActor = ActorId;
+    }
+
+    const Core::FEditorPlayChannel::FActorState* Editor::FPlayInEditorSession::GetSelectedServerActor() const {
+        if (!mSelectedServerActor.IsValid()) {
+            return nullptr;
+        }
+        const auto& Actors{GetServerWorld().mActors};
+        const auto Selected{std::ranges::find(Actors, mSelectedServerActor, &Core::FEditorPlayChannel::FActorState::mId)};
+        return Selected != Actors.end() ? &*Selected : nullptr;
+    }
+
+    const Core::FEditorPlayChannel::FWorldSnapshot& Editor::FPlayInEditorSession::GetServerWorld() const {
+        return mMultiplayerSession->GetServerWorld();
     }
 
     bool Editor::FPlayInEditorSession::StartMultiplayer() {

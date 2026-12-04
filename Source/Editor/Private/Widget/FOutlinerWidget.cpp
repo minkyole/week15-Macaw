@@ -5,6 +5,7 @@
  */
 
 #include "Editor/Widget/FOutlinerWidget.h"
+#include "Editor/FPlayInEditorSession.h"
 #include "Asset/FAssetFile.h"
 #include "Asset/FAssetManager.h"
 #include "Core/FilePath.h"
@@ -145,8 +146,9 @@ namespace Editor {
     /**
      * @brief FOutlinerWidget의 초기 상태와 전달받은 의존성을 구성합니다.
      */
-    Editor::FOutlinerWidget::FOutlinerWidget(Editor::FEditorContext* Context)
-		: Editor::FEditorContextWidget{Context, "Outliner"} {
+    Editor::FOutlinerWidget::FOutlinerWidget(Editor::FEditorContext* Context, Editor::FPlayInEditorSession* PlaySession)
+		: Editor::FEditorContextWidget{Context, "Outliner"},
+          mPlaySession{PlaySession} {
     }
 
     /**
@@ -158,6 +160,28 @@ namespace Editor {
      * @brief 패널 고유의 ImGui 위젯과 내용을 그립니다.
      */
     void Editor::FOutlinerWidget::DrawContent(float) {
+        if (mPlaySession->IsMultiplayerActive()) {
+            const bool InspectServer{mPlaySession->IsInspectingServer()};
+            const char* LocalWorld{mPlaySession->IsListenServerActive() ? "PIE World" : "Editor World"};
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Choose World");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##ChooseWorld", InspectServer ? "Server World" : LocalWorld)) {
+                if (ImGui::Selectable(LocalWorld, !InspectServer)) {
+                    mPlaySession->SetInspectingServer(false);
+                }
+                if (ImGui::Selectable("Server World", InspectServer)) {
+                    mPlaySession->SetInspectingServer(true);
+                }
+                ImGui::EndCombo();
+            }
+            if (mPlaySession->IsInspectingServer()) {
+                DrawServerActors();
+                return;
+            }
+        }
+
         Editor::FEditorContext* Context{GetEditorContext()};
         auto* ActorSubsystem{Context->GetEditorActorSubsystem()};
 
@@ -415,6 +439,38 @@ namespace Editor {
         ImGui::TextDisabled("%zu actors (%zu selected) | PIE Camera: %s", Actors.size(), Selection.size(), Camera != nullptr ? Camera->GetOwner()->GetName().c_str() : "None");
 
 		DrawNewVehicleModal();
+    }
+
+    void Editor::FOutlinerWidget::DrawServerActors() {
+        const auto& Snapshot{mPlaySession->GetServerWorld()};
+        if (Snapshot.mRevision == 0) {
+            ImGui::TextDisabled("Waiting for server world data");
+            return;
+        }
+
+        ImGui::TextDisabled("%zu%s actors | tick %llu", Snapshot.mActors.size(), Snapshot.mActorsTruncated ? "+" : "", static_cast<unsigned long long>(Snapshot.mWorldTick));
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputTextWithHint("##Search", "검색", mSearch.data(), mSearch.size());
+        const ImGuiTextFilter Filter{mSearch.data()};
+        const auto* Selected{mPlaySession->GetSelectedServerActor()};
+        if (ImGui::BeginChild("ServerActors")) {
+            for (const auto& Actor : Snapshot.mActors) {
+                if (Filter.IsActive()) {
+                    const Core::FString SearchText{std::format("{} {}", Actor.mName.data(), Actor.mClassName.data())};
+                    if (!Filter.PassFilter(SearchText.c_str())) {
+                        continue;
+                    }
+                }
+                const char* Id{reinterpret_cast<const char*>(Actor.mId.mBytes.data())};
+                ImGui::PushID(Id, Id + Actor.mId.mBytes.size());
+                const char* Name{Actor.mName.front() != '\0' ? Actor.mName.data() : Actor.mClassName.data()};
+                if (ImGui::Selectable(Name, Selected == &Actor)) {
+                    mPlaySession->SelectServerActor(Actor.mId);
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
     }
 
 	void Editor::FOutlinerWidget::RefreshVehicleMeshCandidates() {
