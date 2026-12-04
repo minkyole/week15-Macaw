@@ -1233,6 +1233,15 @@ namespace Engine {
 			}
 		}
 
+		CoreUObject::TObjectRef<Engine::UCameraComponent> ListenHostCamera{};
+		if (mNetMode == Engine::ENetMode::ListenServer) {
+			const auto* Controller{GetFirstPlayerController()};
+			auto* Camera{GetActiveCamera()};
+			if (Controller != nullptr && Camera != nullptr && Camera->GetOwner() == Controller->GetPawn()) {
+				ListenHostCamera = Camera;
+			}
+		}
+
 		// 파티션이 활성화된 월드는 액터 BeginPlay 전에 시작 위치 주변 셀과 충돌체를 우선 활성화
 		if (Engine::UWorldPartitionSubsystem* Partition{GetSubsystem<Engine::UWorldPartitionSubsystem>()}; Partition != nullptr && Partition->IsPartitionActive()) {
 			FVector InitialPos{Partition->GetManifest().mSettings.mGridOrigin};
@@ -1276,6 +1285,10 @@ namespace Engine {
             if (Engine::AActor* Actor{ResolveActor(Handle)}) {
                 Actor->DispatchBeginPlay();
             }
+        }
+
+        if (auto* Camera{ListenHostCamera.Get()}; Camera != nullptr) {
+            SetActiveCamera(Camera);
         }
 
         // BeginPlay에서 뷰 타깃을 정하지 않았으면 편집기에서 지정한 활성 카메라를 씁니다.
