@@ -5,6 +5,7 @@
  */
 
 #include "Engine/FProject.h"
+#include "Engine/AI/UStateTreeAsset.h"
 #include "Engine/Particles/ParticleAssets.h"
 #include "Engine/UI/WidgetAssets.h"
 #include "Core/FilePath.h"
@@ -283,6 +284,7 @@ namespace Engine {
 
         Engine::RegisterParticleAssetTypes(*Assets);
 		Engine::RegisterWidgetAssetTypes(*Assets);
+        Engine::UStateTreeAsset::RegisterAssetType(*Assets);
 
         const std::filesystem::path RelativeScene{Core::FilePath::FromUtf8(StartupScene)};
 

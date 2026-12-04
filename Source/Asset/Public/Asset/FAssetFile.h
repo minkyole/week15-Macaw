@@ -87,7 +87,8 @@ namespace Asset {
         Redirector, ///< 옮기거나 이름을 바꾼 에셋의 새 경로를 가리킵니다.
 		// 인게임 UI 위젯 트리를 JSON 본문으로 저장하는 위젯 에셋
 		Widget,
-        MaterialInstance
+        MaterialInstance,
+        StateTree
     };
 
     /**

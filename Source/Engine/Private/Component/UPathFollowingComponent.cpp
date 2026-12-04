@@ -1,5 +1,6 @@
 #include "Engine/Component/UPathFollowingComponent.h"
 
+#include "CoreUObject/Reflection/Cast.h"
 #include "Engine/ACharacter.h"
 #include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/UCharacterMovementComponent.h"
@@ -24,6 +25,12 @@ namespace Engine {
 		FVector GetFeetLocation(const Engine::UCapsuleComponent& Capsule) {
 			return Capsule.GetWorldMatrix().TransformPosition({}) - FVector{0.0f, 0.0f, Capsule.GetScaledCapsuleHalfHeight().GetBase()};
 		}
+
+		const UCapsuleComponent* FindCapsule(const AActor& Actor) {
+			const auto* Character{CoreUObject::Cast<ACharacter>(&Actor)};
+			return Character != nullptr ? Character->GetCapsuleComponent()
+				: CoreUObject::Cast<UCapsuleComponent>(Actor.GetRootComponent());
+		}
 	}
 
 	UPathFollowingComponent::UPathFollowingComponent() {
@@ -31,10 +38,16 @@ namespace Engine {
 	}
 
 	bool UPathFollowingComponent::RequestMove(Engine::ACharacter& Character, const FVector& Goal) {
-		const auto* Capsule{Character.GetCapsuleComponent()};
-		const auto* World{Character.GetWorld()};
+		auto* Movement{Character.GetCharacterMovement()};
+		return Movement != nullptr && RequestMove(*Movement, Goal);
+	}
+
+	bool UPathFollowingComponent::RequestMove(Engine::UCharacterMovementComponent& Movement, const FVector& Goal) {
+		auto* Actor{Movement.GetOwner()};
+		const auto* Capsule{Actor != nullptr ? FindCapsule(*Actor) : nullptr};
+		const auto* World{Actor != nullptr ? Actor->GetWorld() : nullptr};
 		const auto* Navigation{World != nullptr ? World->GetSubsystem<Engine::UNavigationSystem>() : nullptr};
-		if (Capsule == nullptr || Navigation == nullptr || Character.GetCharacterMovement() == nullptr) {
+		if (Capsule == nullptr || Navigation == nullptr) {
 			return false;
 		}
 
@@ -43,7 +56,7 @@ namespace Engine {
 			return false;
 		}
 
-		mMovingCharacter = CoreUObject::MakeObjectRef(&Character);
+		mMovingActor = CoreUObject::MakeObjectRef(Actor);
 		mPoints = std::move(Path.mPoints);
 		mPointIndex = 0;
 		mBestDistance = std::numeric_limits<float>::infinity();
@@ -52,6 +65,17 @@ namespace Engine {
 	}
 
 	Engine::EPathFollowingStatus UPathFollowingComponent::Advance(Engine::ACharacter& Character, float DeltaTime) {
+		if (auto* Movement{Character.GetCharacterMovement()}) {
+			return Advance(*Movement, DeltaTime);
+		}
+		if (HasActivePath() && std::isfinite(DeltaTime) && DeltaTime > 0.0f) {
+			CancelMove();
+			return Engine::EPathFollowingStatus::Blocked;
+		}
+		return HasActivePath() ? Engine::EPathFollowingStatus::Moving : Engine::EPathFollowingStatus::Idle;
+	}
+
+	Engine::EPathFollowingStatus UPathFollowingComponent::Advance(Engine::UCharacterMovementComponent& Movement, float DeltaTime) {
 		if (mPoints.empty()) {
 			return Engine::EPathFollowingStatus::Idle;
 		}
@@ -60,15 +84,14 @@ namespace Engine {
 			return Engine::EPathFollowingStatus::Moving;
 		}
 
-		const auto* Capsule{Character.GetCapsuleComponent()};
-		auto* Movement{Character.GetCharacterMovement()};
-		const auto* World{Character.GetWorld()};
-		if (Capsule == nullptr || Movement == nullptr || World == nullptr) {
+		auto* Actor{Movement.GetOwner()};
+		const auto* Capsule{Actor != nullptr ? FindCapsule(*Actor) : nullptr};
+		if (Capsule == nullptr || Actor->GetWorld() == nullptr) {
 			CancelMove();
 			return Engine::EPathFollowingStatus::Blocked;
 		}
 
-		mMovingCharacter = CoreUObject::MakeObjectRef(&Character);
+		mMovingActor = CoreUObject::MakeObjectRef(Actor);
 		const FVector FeetLocation{GetFeetLocation(*Capsule)};
 		for (; mPointIndex < mPoints.size(); ++mPointIndex) {
 			const FVector Offset{mPoints[mPointIndex] - FeetLocation};
@@ -94,30 +117,34 @@ namespace Engine {
 				return Engine::EPathFollowingStatus::Blocked;
 			}
 
-			const float MaxSpeed{Movement->GetMaxWalkSpeed()};
+			const float MaxSpeed{Movement.GetMaxWalkSpeed()};
 			if (Distance > 0.0f && MaxSpeed > 0.0f) {
-				const float Deceleration{std::min(Movement->GetMaxAcceleration(), Movement->GetBrakingDecelerationWalking())};
+				const float Deceleration{std::min(Movement.GetMaxAcceleration(), Movement.GetBrakingDecelerationWalking())};
 				const float Speed{Deceleration > 0.0f ? std::sqrt(2.0f * Deceleration * Distance) : MaxSpeed};
-				Character.AddMovementInput(Direction / Distance, std::min(Speed / MaxSpeed, 1.0f));
+				Movement.AddWalkingInput((Direction / Distance) * std::min(Speed / MaxSpeed, 1.0f));
 			}
 
 			return Engine::EPathFollowingStatus::Moving;
 		}
 
 		CancelMove();
-		if (Movement->IsMovingOnGround()) {
-			Movement->StopMovementImmediately();
+		if (Movement.IsMovingOnGround()) {
+			Movement.StopMovementImmediately();
 		}
 
 		return Engine::EPathFollowingStatus::Arrived;
 	}
 
 	void UPathFollowingComponent::CancelMove() {
-		mMovingCharacter.Reset();
+		mMovingActor.Reset();
 		mPoints.clear();
 		mPointIndex = 0;
 		mBestDistance = 0.0f;
 		mTimeWithoutProgress = 0.0f;
+	}
+
+	bool UPathFollowingComponent::HasActivePath() const {
+		return !mPoints.empty();
 	}
 
 	void UPathFollowingComponent::DrawMovementPath(Engine::FPrimitiveDrawInterface& DrawInterface, float Thickness) const {
@@ -125,12 +152,12 @@ namespace Engine {
 			return;
 		}
 
-		const auto* Character{mMovingCharacter.Get()};
-		if (Character == nullptr || Character->IsPendingDestroy() || Character->GetWorld() != GetWorld()) {
+		const auto* Actor{mMovingActor.Get()};
+		if (Actor == nullptr || Actor->IsPendingDestroy() || Actor->GetWorld() != GetWorld()) {
 			return;
 		}
 
-		const auto* Capsule{Character->GetCapsuleComponent()};
+		const auto* Capsule{FindCapsule(*Actor)};
 		if (Capsule == nullptr) {
 			return;
 		}

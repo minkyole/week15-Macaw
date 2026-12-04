@@ -118,7 +118,8 @@ namespace {
     }
 
     bool AssetHasReferenceFields(Asset::EAssetType Type) {
-        return Type != Asset::EAssetType::Texture && Type != Asset::EAssetType::Skeleton && Type != Asset::EAssetType::AnimSequence && Type != Asset::EAssetType::PhysicsAsset;
+        return Type != Asset::EAssetType::Texture && Type != Asset::EAssetType::Skeleton && Type != Asset::EAssetType::AnimSequence
+            && Type != Asset::EAssetType::PhysicsAsset && Type != Asset::EAssetType::StateTree;
     }
 
     bool RewriteJsonReferenceValues(rapidjson::Value& Value, std::string_view Field, bool Graph, rapidjson::Document::AllocatorType& Allocator, const std::function<Core::FString(const Core::FString&, bool)>& Remap, bool& Changed, std::size_t Depth) {
@@ -139,7 +140,7 @@ namespace {
                 }
             }
         } else if (Value.IsString()) {
-            constexpr std::string_view PathFields[]{"Animation", "AnimGraph", "BaseColorTexture", "BlendSpace", "Material", "Mesh", "NormalMap", "Panorama", "PhysicsAsset", "PhysicsAssetOverride", "ScriptPath", "Sequence", "Shader", "SkeletalMesh", "Skeleton", "SlotMaterials", "Sprite", "Template", "Texture"};
+            constexpr std::string_view PathFields[]{"Animation", "AnimGraph", "BaseColorTexture", "BlendSpace", "Material", "Mesh", "NormalMap", "Panorama", "PhysicsAsset", "PhysicsAssetOverride", "ScriptPath", "Sequence", "Shader", "SkeletalMesh", "Skeleton", "SlotMaterials", "Sprite", "StateTreePath", "Template", "Texture"};
             const auto Replacement{Remap(Core::FString{Value.GetString(), Value.GetStringLength()}, std::ranges::find(PathFields, Field) != std::end(PathFields) || (Graph && (Field == "Value" || Field == "Default")))};
             if (!Replacement.empty()) {
                 Value.SetString(Replacement.data(), static_cast<rapidjson::SizeType>(Replacement.size()), Allocator);
@@ -311,9 +312,13 @@ void FContentBrowserWidget::DrawContent() {
 
     const char* FilterName{!mContentFilter.has_value() ? "All Assets" : *mContentFilter == Asset::EAssetType::Mesh         ? "Meshes" : *mContentFilter == Asset::EAssetType::SkeletalMesh ? "Skeletal Meshes" : *mContentFilter == Asset::EAssetType::Skeleton ? "Skeletons" : *mContentFilter == Asset::EAssetType::PhysicsAsset ? "Physics Assets" :*mContentFilter == Asset::EAssetType::Shader ? "Shaders" : *mContentFilter == Asset::EAssetType::Material ? "Materials" : *mContentFilter == Asset::EAssetType::Texture ? "Textures" : *mContentFilter == Asset::EAssetType::Sequence ? "Sequences" : *mContentFilter == Asset::EAssetType::AnimSequence ? "Animation Sequences" : *mContentFilter == Asset::EAssetType::BlendSpace ? "Blend Spaces" : *mContentFilter == Asset::EAssetType::AnimGraph ? "Anim Graphs" : *mContentFilter == Asset::EAssetType::ParticleSystem ? "Particle Systems" : *mContentFilter == Asset::EAssetType::Widget ? "Widgets" : "Scenes"};
 
-    if (ImGui::BeginCombo("##AssetType", FilterName)) {
+    if (ImGui::BeginCombo("##AssetType", mContentFilter == Asset::EAssetType::StateTree ? "StateTrees" : FilterName)) {
         if (ImGui::Selectable("All Assets", !mContentFilter.has_value())) {
             mContentFilter.reset();
+        }
+
+        if (ImGui::Selectable("StateTrees", mContentFilter == Asset::EAssetType::StateTree)) {
+            mContentFilter = Asset::EAssetType::StateTree;
         }
 
         for (Asset::EAssetType Type : {Asset::EAssetType::Mesh, Asset::EAssetType::SkeletalMesh, Asset::EAssetType::Skeleton, Asset::EAssetType::PhysicsAsset, Asset::EAssetType::Material, Asset::EAssetType::Shader, Asset::EAssetType::Texture, Asset::EAssetType::Scene, Asset::EAssetType::Sequence, Asset::EAssetType::AnimSequence, Asset::EAssetType::BlendSpace, Asset::EAssetType::AnimGraph, Asset::EAssetType::ParticleSystem, Asset::EAssetType::Widget}) {
@@ -1192,6 +1197,18 @@ void FContentBrowserWidget::DrawContentContextMenu(const std::filesystem::path& 
         CreateAnimGraph();
     }
 
+    if (ImGui::MenuItem("New StateTree", nullptr, false, CanEdit)) {
+        Core::FString Error{};
+        std::filesystem::path Path{};
+        auto& Assets{*mContext->GetProject()->GetAssets()};
+        if (Assets.CreateRegisteredAsset(mContentDirectory, "StateTree", Asset::EAssetType::StateTree, Path, Error) != nullptr) {
+            mRefreshContent = true;
+            mAssetEditors.OpenContentAsset(Path, Asset::EAssetType::StateTree);
+        } else {
+            mContext->AddLog(Error.empty() ? "Cannot create the StateTree." : Error);
+        }
+    }
+
     if (ImGui::MenuItem("New Particle System", nullptr, false, CanEdit)) {
         CreateParticleSystem();
     }
@@ -1931,16 +1948,17 @@ void FContentBrowserWidget::DrawContentEntries() {
                     const bool AnimSequence{!Directory && Type != mAssetTypes.end() && Type->second == Asset::EAssetType::AnimSequence};
                     const bool BlendSpace{!Directory && Type != mAssetTypes.end() && Type->second == Asset::EAssetType::BlendSpace};
                     const bool AnimGraph{!Directory && Type != mAssetTypes.end() && Type->second == Asset::EAssetType::AnimGraph};
+                    const bool StateTree{HasAssetType && Type->second == Asset::EAssetType::StateTree};
 
                     const bool Shader{!Directory && Type != mAssetTypes.end() && Type->second == Asset::EAssetType::Shader};
 
                     const bool HasViewer{HasAssetType && Viewer::FAssetViewer::Supports(Type->second)};
 
-                    const bool Assignable{LuaScript || HasViewer || AnimSequence || BlendSpace || AnimGraph || Shader};
+                    const bool Assignable{LuaScript || HasViewer || AnimSequence || BlendSpace || AnimGraph || StateTree || Shader};
                     if ((Assignable || (Directory && !Path.has_root_directory()) || (HasAssetType && Core::FilePath::ToLowerExtension(Path) == L".masset")) && mContext->CanEditWorld() && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
                         const char* Payload{!Assignable ? ContentMovePayload : LuaScript ? Editor::EditorAssetDragDrop::LuaScriptPayload : Shader ? Editor::EditorAssetDragDrop::ShaderPayload : AnimSequence ? Editor::EditorAssetDragDrop::AnimSequencePayload : BlendSpace ? Editor::EditorAssetDragDrop::BlendSpacePayload : AnimGraph ? Editor::EditorAssetDragDrop::AnimGraphPayload : Type->second == Asset::EAssetType::Mesh || Type->second == Asset::EAssetType::SkeletalMesh ? Editor::EditorAssetDragDrop::MeshPayload : Type->second == Asset::EAssetType::Skeleton ? Editor::EditorAssetDragDrop::SkeletonPayload : Type->second == Asset::EAssetType::Material || Type->second == Asset::EAssetType::MaterialInstance ? Editor::EditorAssetDragDrop::MaterialPayload : Editor::EditorAssetDragDrop::TexturePayload};
 
-                        ImGui::SetDragDropPayload(Payload, Actual.c_str(), Actual.size() + 1);
+                        ImGui::SetDragDropPayload(StateTree ? Editor::EditorAssetDragDrop::StateTreePayload : Payload, Actual.c_str(), Actual.size() + 1);
                         mAssetDragSourceId = ImGui::GetDragDropPayload()->SourceId;
                         ImGui::EndDragDropSource();
                     }

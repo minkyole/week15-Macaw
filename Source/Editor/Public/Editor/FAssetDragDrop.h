@@ -42,6 +42,7 @@ namespace Editor {
          * @brief 애니메이션 그래프 에셋의 ImGui 드래그 페이로드 식별자입니다.
          */
         inline constexpr char AnimGraphPayload[]{"MACAW_ANIM_GRAPH_ASSET"};
+        inline constexpr char StateTreePayload[]{"MACAW_STATE_TREE_ASSET"};
 
         /**
          * @brief 머티리얼 에셋 경로를 전달하는 드래그 페이로드 식별자입니다.

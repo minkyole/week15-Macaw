@@ -430,7 +430,7 @@ namespace Renderer {
         mPreview = std::move(Preview);
         mTileCache.Clear();
         mCasterSignatures.clear();
-        mCascadeCache.clear();
+        // 정적 캐스케이드는 별도 텍스처를 쓰며, Build가 이번 프레임에 사용할 슬롯을 이미 준비했습니다.
         mPreviewDirty = true;
 
         return true;
