@@ -52,19 +52,23 @@ namespace Game {
         void PredictMove(Game::FClientSession::FPendingMove& Move, Engine::UCharacterMovementComponent& Movement, bool AllowPrediction);
         void UpdateTransforms(float DeltaTime);
         bool SendPlayerMove(Game::FNetConnection& Connection, float DeltaTime);
-        bool QueuePlayerMove(Game::FNetConnection& Connection, Engine::APlayerController& Controller, Game::FPlayerMove& Move);
+        bool RecordPlayerMove(Engine::APlayerController& Controller, Game::FPlayerMove& Move);
+        bool FlushPlayerMoves(Game::FNetConnection& Connection);
 
     private:
         std::unordered_map<Uint32, Game::FClientSession::FPawnChannel> mPawnChannels{};
         CoreUObject::TObjectRef<Engine::APlayerController> mLocalPlayerController{};
         std::chrono::steady_clock::time_point mNextMoveTime{};
+        std::chrono::steady_clock::time_point mMoveBatchDeadline{};
         std::optional<Uint64> mLastSnapshotTime{};
         std::optional<Game::FOwnerMoveState> mLastOwnerMoveState{};
         std::deque<Game::FClientSession::FPendingMove> mPendingMoves{};
+        Core::TArray<Game::FPlayerMove> mUnsentMoves{};
         FVector mLastMoveDirection{};
         Core::FGuid mServerControllerId{Core::FGuid::Null()};
         Uint32 mOwnedPawnChannelId{};
         Uint32 mLastPawnChannelId{};
+        Uint32 mLastRecordedMove{};
         Uint32 mLastSentMove{};
         Uint32 mLastJumpMove{};
         float mMoveAccumulator{};

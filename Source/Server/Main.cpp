@@ -55,6 +55,7 @@ namespace {
         constexpr Core::FTime DeltaTime{Core::FTime::FromBase(1.0f / TickRate)};
         constexpr auto TickInterval{std::chrono::duration_cast<FClock::duration>(Game::PawnSnapshotInterval)};
         auto NextTick{FClock::now()};
+        auto LastMoveTick{NextTick - TickInterval};
         auto NextSnapshot{NextTick};
         MACAW_LOG(LogServer, Log, "Dedicated server running at {} Hz.", TickRate);
 
@@ -66,7 +67,10 @@ namespace {
 
             const Core::FScopedStatFrame StatFrame{};
             Core::FString NetworkError{};
-            if (!Session.Tick(DeltaTime.GetBase(), NetworkError)) {
+            const auto MoveTick{FClock::now()};
+            const float MoveDeltaTime{std::chrono::duration<float>{MoveTick - LastMoveTick}.count()};
+            LastMoveTick = MoveTick;
+            if (!Session.Tick(MoveDeltaTime, NetworkError)) {
                 return ReportFailure(NetworkError);
             }
             Engine.Tick(DeltaTime, false);

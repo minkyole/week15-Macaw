@@ -37,6 +37,11 @@ namespace Game {
             FTransform mLastSentTransform{};
         };
 
+        struct FQueuedPlayerMove {
+            Game::FPlayerMove mMove{};
+            std::chrono::steady_clock::time_point mReceivedAt{};
+        };
+
         struct FPeer {
             std::unique_ptr<Game::FNetConnection> mConnection{};
             CoreUObject::TObjectRef<Engine::APlayerController> mController{};
@@ -44,9 +49,9 @@ namespace Game {
             std::chrono::steady_clock::time_point mLastMoveTime{};
             Game::FPlayerMove mMove{};
             CoreUObject::TObjectRef<Engine::UCharacterMovementComponent> mNetworkMovement{};
-            std::deque<Game::FPlayerMove> mPendingMoves{};
+            std::deque<Game::FServerSession::FQueuedPlayerMove> mPendingMoves{};
             Uint32 mLastReceivedMove{};
-            Uint32 mLastProcessedMove{};
+            Uint32 mAcknowledgedMove{};
             Game::FServerSession::EState mState{Game::FServerSession::EState::AwaitHello};
             Uint64 mPlayerId{};
             Core::TArray<Game::FServerSession::FPawnChannel> mPawnChannels{};
@@ -73,6 +78,7 @@ namespace Game {
         bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
         bool CompleteLogin(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         Engine::APawn* GetPawnForMove(const Game::FServerSession::FPeer& Peer, Uint32 PawnChannelId) const;
+        void ExpirePlayerMoves(Game::FServerSession::FPeer& Peer, std::size_t Steps);
         void ApplyPlayerMove(Game::FServerSession::FPeer& Peer, std::size_t Steps);
         bool Reject(Game::FServerSession::FPeer& Peer, std::string_view Reason);
         void RemovePlayer(Game::FServerSession::FPeer& Peer);

@@ -20,6 +20,7 @@ namespace Game {
 
     namespace {
         constexpr std::chrono::milliseconds MoveInterval{33};
+        constexpr std::chrono::milliseconds MoveBatchWait{17};
         constexpr float MeshSmoothingTime{0.1f};
 
         bool MoveStatesMatch(const Engine::FCharacterMoveState& A, const Engine::FCharacterMoveState& B) {
@@ -238,8 +239,8 @@ namespace Game {
     bool FClientSession::ReconcileOwnerMove(const Game::FOwnerMoveState& State) {
         const auto* Controller{mLocalPlayerController.Get()};
         auto* Movement{Game::FindNetworkCharacterMovement(Controller != nullptr ? Controller->GetPawn() : nullptr)};
-        const Uint32 Acknowledged{State.mLastProcessedMove};
-        if (Movement == nullptr || Acknowledged > mLastSentMove || (mLastOwnerMoveState && Acknowledged < mLastOwnerMoveState->mLastProcessedMove)) {
+        const Uint32 Acknowledged{State.mAcknowledgedMove};
+        if (Movement == nullptr || Acknowledged > mLastSentMove || (mLastOwnerMoveState && Acknowledged < mLastOwnerMoveState->mAcknowledgedMove)) {
             return false;
         }
 
@@ -249,7 +250,7 @@ namespace Game {
             mPendingMoves.pop_front();
         }
 
-        const bool Unchanged{mLastOwnerMoveState && Acknowledged == mLastOwnerMoveState->mLastProcessedMove && MoveStatesMatch(mLastOwnerMoveState->mState, State.mState)};
+        const bool Unchanged{mLastOwnerMoveState && Acknowledged == mLastOwnerMoveState->mAcknowledgedMove && MoveStatesMatch(mLastOwnerMoveState->mState, State.mState)};
         mLastOwnerMoveState = State;
         if (Unchanged || (Predicted && MoveStatesMatch(*Predicted, State.mState))) {
             return true;
@@ -268,12 +269,15 @@ namespace Game {
 
     void FClientSession::ResetPrediction() {
         mPendingMoves.clear();
+        mUnsentMoves.clear();
         mLastOwnerMoveState.reset();
+        mLastRecordedMove = 0;
         mLastSentMove = 0;
         mLastJumpMove = 0;
         mLastMoveDirection = {};
         mMoveAccumulator = {};
         mNextMoveTime = {};
+        mMoveBatchDeadline = {};
     }
 
     void FClientSession::PredictMove(FPendingMove& Move, Engine::UCharacterMovementComponent& Movement, bool AllowPrediction) {
@@ -330,15 +334,15 @@ namespace Game {
             return true;
         }
 
+        const auto Now{std::chrono::steady_clock::now()};
         auto* Movement{Game::FindNetworkCharacterMovement(Controller->GetPawn())};
         if (Movement == nullptr) {
-            const auto Now{std::chrono::steady_clock::now()};
             if (Now < mNextMoveTime || Connection.HasPendingSend()) {
                 return true;
             }
             mNextMoveTime = Now + MoveInterval;
             Game::FPlayerMove Move{};
-            return QueuePlayerMove(Connection, *Controller, Move) && Connection.Flush();
+            return RecordPlayerMove(*Controller, Move) && FlushPlayerMoves(Connection);
         }
         if (!mLastOwnerMoveState) {
             return true;
@@ -348,41 +352,54 @@ namespace Game {
         const bool ChangedDirection{!mLastMoveDirection.Equals(Controller->GetClientMoveDirection())};
         const bool StepImmediately{ChangedDirection && mMoveAccumulator > 0.0f};
         bool CameraMoved{};
+        bool FlushImmediately{};
         for (std::size_t Index{}; Index < Game::MaxPlayerMoveStepsPerFrame && mPendingMoves.size() < Game::MaxPendingPlayerMoves; ++Index) {
             if (mMoveAccumulator < Game::PlayerMoveStep && (Index != 0 || !StepImmediately)) {
                 break;
             }
             Game::FPlayerMove Move{};
-            if (!QueuePlayerMove(Connection, *Controller, Move)) {
+            if (mUnsentMoves.empty()) {
+                mMoveBatchDeadline = Now + MoveBatchWait;
+            }
+            if (!RecordPlayerMove(*Controller, Move)) {
                 return false;
             }
+            FlushImmediately |= Move.mSequence == 1 || Move.mJump || !mLastMoveDirection.Equals(Move.mDirection);
             if (Move.mJump) {
                 mLastJumpMove = Move.mSequence;
             }
             mLastMoveDirection = Move.mDirection;
             mMoveAccumulator -= Game::PlayerMoveStep;
             auto& Pending{mPendingMoves.emplace_back(FPendingMove{Move})};
-            PredictMove(Pending, *Movement, mHasPredictionPhysics && mLastJumpMove <= mLastOwnerMoveState->mLastProcessedMove);
+            PredictMove(Pending, *Movement, mHasPredictionPhysics && mLastJumpMove <= mLastOwnerMoveState->mAcknowledgedMove);
             CameraMoved |= Pending.mPredictedState.has_value();
         }
 
         if (CameraMoved) {
             Controller->UpdateOwningClientCamera();
         }
-        return Connection.Flush();
+        const bool BatchReady{!mUnsentMoves.empty() && (FlushImmediately || mUnsentMoves.size() >= 2 || Now >= mMoveBatchDeadline)};
+        return !BatchReady || FlushPlayerMoves(Connection);
     }
 
-    bool FClientSession::QueuePlayerMove(Game::FNetConnection& Connection, Engine::APlayerController& Controller, Game::FPlayerMove& Move) {
-        if (mLastSentMove == std::numeric_limits<Uint32>::max()) {
+    bool FClientSession::RecordPlayerMove(Engine::APlayerController& Controller, Game::FPlayerMove& Move) {
+        if (mLastRecordedMove == std::numeric_limits<Uint32>::max() || mUnsentMoves.size() >= Game::MaxPlayerMovesPerBatch) {
             return false;
         }
 
-        Move = {mOwnedPawnChannelId, mLastSentMove + 1, Controller.GetClientMoveDirection().ClampedLength(1.0f), Controller.ConsumeClientJumpInput()};
-        if (!Connection.Queue(Game::ENetMessage::MoveInput, Game::EncodePlayerMove(Move))) {
+        Move = {mOwnedPawnChannelId, ++mLastRecordedMove, Controller.GetClientMoveDirection().ClampedLength(1.0f), Controller.ConsumeClientJumpInput()};
+        mUnsentMoves.push_back(Move);
+        return true;
+    }
+
+    bool FClientSession::FlushPlayerMoves(Game::FNetConnection& Connection) {
+        const auto Payload{Game::EncodePlayerMoves(mUnsentMoves)};
+        if (Payload.empty() || !Connection.Queue(Game::ENetMessage::MoveInput, Payload)) {
             return false;
         }
-        mLastSentMove = Move.mSequence;
-        return true;
+        mLastSentMove = mUnsentMoves.back().mSequence;
+        mUnsentMoves.clear();
+        return Connection.Flush();
     }
 
 }

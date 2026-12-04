@@ -22,6 +22,8 @@ namespace Game {
         DEFINE_LOG_CATEGORY_STATIC(LogServerSession, Log, All);
         constexpr std::chrono::seconds HandshakeTimeout{60};
         constexpr std::chrono::milliseconds MoveTimeout{350};
+        constexpr std::chrono::milliseconds MoveQueueLifetime{100};
+        constexpr std::size_t MoveQueueLead{1};
         constexpr Uint64 HostPlayerId{1};
     }
 
@@ -77,13 +79,9 @@ namespace Game {
 
         std::size_t MoveSteps{};
         if (World->GetPlayState() == Engine::EWorldPlayState::Playing) {
-            if (mHasLocalPlayer) {
-                mMoveAccumulator = std::clamp(mMoveAccumulator + DeltaTime, 0.0f, Game::PlayerMoveStep * Game::MaxPlayerMoveStepsPerFrame);
-                MoveSteps = static_cast<std::size_t>(mMoveAccumulator / Game::PlayerMoveStep);
-                mMoveAccumulator -= static_cast<float>(MoveSteps) * Game::PlayerMoveStep;
-            } else {
-                MoveSteps = 1;
-            }
+            mMoveAccumulator = std::clamp(mMoveAccumulator + DeltaTime, 0.0f, Game::PlayerMoveStep * Game::MaxPlayerMoveStepsPerFrame);
+            MoveSteps = static_cast<std::size_t>(mMoveAccumulator / Game::PlayerMoveStep);
+            mMoveAccumulator -= static_cast<float>(MoveSteps) * Game::PlayerMoveStep;
         }
 
         for (std::size_t Index{}; Index < Game::MaxNetworkPlayers; ++Index) {
@@ -233,7 +231,7 @@ namespace Game {
         }
 
         if (const auto* Movement{Game::FindNetworkCharacterMovement(OwnedPawn)}; PawnChannelId != 0 && Movement != nullptr) {
-            const Uint32 Acknowledgement{PawnReferenceChanged ? 0u : Peer.mLastProcessedMove};
+            const Uint32 Acknowledgement{PawnReferenceChanged ? 0u : Peer.mAcknowledgedMove};
             const auto MoveState{Game::EncodeOwnerMoveState({PawnChannelId, Acknowledgement, Movement->GetMoveState()})};
             if (!Peer.mConnection->Queue(Game::ENetMessage::OwnerMoveState, MoveState)) {
                 Error = "Cannot queue the authoritative player movement state.";
@@ -244,7 +242,7 @@ namespace Game {
         if (PawnReferenceChanged) {
             Peer.mPendingMoves.clear();
             Peer.mLastReceivedMove = 0;
-            Peer.mLastProcessedMove = 0;
+            Peer.mAcknowledgedMove = 0;
             Peer.mMove = {};
         }
         Peer.mPawnChannels = std::move(NextChannels);
@@ -291,29 +289,33 @@ namespace Game {
 
     bool FServerSession::HandleMessage(FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message) {
         if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::MoveInput) {
-            Game::FPlayerMove Move{};
-            if (!Game::DecodePlayerMove(Message.mPayload, Move)) {
+            Core::TArray<Game::FPlayerMove> Moves{};
+            if (!Game::DecodePlayerMoves(Message.mPayload, Moves)) {
                 return Reject(Peer, "Invalid player movement input.");
             }
-            const auto* Pawn{GetPawnForMove(Peer, Move.mPawnChannelId)};
+            const auto* Pawn{GetPawnForMove(Peer, Moves.front().mPawnChannelId)};
             if (Pawn == nullptr) {
                 return true;
             }
-            if (Move.mSequence - 1 != Peer.mLastReceivedMove) {
+            if (Moves.front().mSequence - 1 != Peer.mLastReceivedMove) {
                 return Reject(Peer, "Invalid player movement sequence.");
             }
-            Peer.mLastReceivedMove = Move.mSequence;
+            Peer.mLastReceivedMove = Moves.back().mSequence;
+            const auto Now{std::chrono::steady_clock::now()};
             if (Game::FindNetworkCharacterMovement(Pawn) != nullptr) {
-                if (Peer.mPendingMoves.size() >= Game::MaxPendingPlayerMoves) {
+                if (Peer.mPendingMoves.size() + Moves.size() > Game::MaxPendingPlayerMoves) {
                     return Reject(Peer, "Too many queued player moves.");
                 }
-                Peer.mPendingMoves.push_back(Move);
+                for (const auto& Move : Moves) {
+                    Peer.mPendingMoves.push_back({Move, Now});
+                }
                 return true;
             }
 
-            Move.mJump |= Peer.mMove.mPawnChannelId == Move.mPawnChannelId && Peer.mMove.mJump;
-            Peer.mMove = Move;
-            Peer.mLastMoveTime = std::chrono::steady_clock::now();
+            const bool Jump{(Peer.mMove.mPawnChannelId == Moves.front().mPawnChannelId && Peer.mMove.mJump) || std::ranges::any_of(Moves, &Game::FPlayerMove::mJump)};
+            Peer.mMove = Moves.back();
+            Peer.mMove.mJump = Jump;
+            Peer.mLastMoveTime = Now;
             return true;
         }
         if (Peer.mState == EState::AwaitHello && Message.mType == Game::ENetMessage::Hello) {
@@ -387,6 +389,27 @@ namespace Game {
         return Pawn != nullptr && Channel != Peer.mPawnChannels.end() && Channel->mPlayerId == Peer.mPlayerId && Channel->mPawnId == Pawn->GetGuid() ? Pawn : nullptr;
     }
 
+    void FServerSession::ExpirePlayerMoves(FPeer& Peer, std::size_t Steps) {
+        const auto Now{std::chrono::steady_clock::now()};
+        const bool Backlogged{Steps != 0 && Peer.mPendingMoves.size() > Steps + MoveQueueLead};
+        bool Jump{};
+        while (!Peer.mPendingMoves.empty()) {
+            const auto& Oldest{Peer.mPendingMoves.front()};
+            const bool Expired{Now - Oldest.mReceivedAt >= MoveQueueLifetime};
+            if (!Expired && (!Backlogged || Peer.mPendingMoves.size() <= Steps)) {
+                break;
+            }
+
+            Jump |= !Expired && Oldest.mMove.mJump;
+            Peer.mAcknowledgedMove = Oldest.mMove.mSequence;
+            Peer.mPendingMoves.pop_front();
+        }
+
+        if (Jump && !Peer.mPendingMoves.empty()) {
+            Peer.mPendingMoves.front().mMove.mJump = true;
+        }
+    }
+
     void FServerSession::ApplyPlayerMove(FPeer& Peer, std::size_t Steps) {
         const auto* Controller{Peer.mController.Get()};
         auto* ControlledPawn{Controller != nullptr && !Controller->IsPendingDestroy() ? Controller->GetPawn() : nullptr};
@@ -403,18 +426,21 @@ namespace Game {
 
         if (Movement != nullptr) {
             Engine::UWorld::FDispatchScope Scope{ControlledPawn->GetWorld()};
+            if (!Peer.mPendingMoves.empty() && GetPawnForMove(Peer, Peer.mPendingMoves.front().mMove.mPawnChannelId) == ControlledPawn) {
+                ExpirePlayerMoves(Peer, Steps);
+            }
             for (std::size_t Index{}; Index < Steps && !ControlledPawn->IsPendingDestroy(); ++Index) {
-                if (Peer.mPendingMoves.empty() || GetPawnForMove(Peer, Peer.mPendingMoves.front().mPawnChannelId) != ControlledPawn) {
+                if (Peer.mPendingMoves.empty() || GetPawnForMove(Peer, Peer.mPendingMoves.front().mMove.mPawnChannelId) != ControlledPawn) {
                     Movement->SimulateNetworkMove(Game::PlayerMoveStep, FVector{});
                     continue;
                 }
-                const auto Move{Peer.mPendingMoves.front()};
+                const auto Move{Peer.mPendingMoves.front().mMove};
                 Peer.mPendingMoves.pop_front();
                 if (Move.mJump) {
                     CoreUObject::Cast<Engine::ACharacter>(ControlledPawn)->Jump();
                 }
                 Movement->SimulateNetworkMove(Game::PlayerMoveStep, Move.mDirection);
-                Peer.mLastProcessedMove = Move.mSequence;
+                Peer.mAcknowledgedMove = Move.mSequence;
             }
             return;
         }
