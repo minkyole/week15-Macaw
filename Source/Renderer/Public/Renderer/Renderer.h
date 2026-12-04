@@ -476,6 +476,37 @@ namespace Renderer {
         };
 
         Renderer::FMaterialPipeline* GetDepthPipeline(Engine::EVertexFactoryType FactoryType, bool Cloth, bool LandscapeHoles, ELandscapeDebugMode DebugMode, bool TwoSided);
+
+        /**
+         * @brief 셰이더 경로·이름으로 문자열 키를 만들어 파이프라인을 찾고, 없으면 컴파일합니다. GetMaterialPipeline이 프레임 캐시에 없을 때만 부릅니다.
+         */
+        Renderer::FMaterialPipeline* FindMaterialPipeline(const Asset::UMaterial& Material, Engine::EViewMode Mode, Engine::EVertexFactoryType FactoryType, bool ReceiveShadows, bool Cloth, bool LandscapeHoles, Core::FString* Error);
+
+        /**
+         * @brief 깊이 파이프라인을 문자열 키로 찾고, 없으면 컴파일합니다. GetDepthPipeline이 프레임 캐시에 없을 때만 부릅니다.
+         */
+        Renderer::FMaterialPipeline* FindDepthPipeline(Engine::EVertexFactoryType FactoryType, bool Cloth, bool LandscapeHoles, ELandscapeDebugMode DebugMode, bool TwoSided);
+
+        /**
+         * @brief 파이프라인 조회 인자를 그대로 묶은 키입니다. 문자열을 만들지 않고 비교·해시합니다.
+         * @details 머티리얼이 nullptr이면 깊이 파이프라인이며, 이때 mMode는 지형 디버그 모드입니다.
+         *          셰이더·노멀 맵·블렌드 모드처럼 에디터가 프레임 중간에 바꿀 수 있는 값도 넣어 바뀌면 다른 키가 되게 합니다.
+         */
+        struct FPipelineLookupKey {
+            const void* mMaterial{};
+            const void* mShader{};
+            const void* mNormalMap{};
+            Uint8 mMode{};
+            Uint8 mFactoryType{};
+            Uint8 mBlendMode{};
+            Uint8 mFlags{};
+
+            bool operator==(const FPipelineLookupKey&) const = default;
+        };
+
+        struct FPipelineLookupKeyHash {
+            std::size_t operator()(const FPipelineLookupKey& Key) const noexcept;
+        };
         Renderer::FMaterialPipeline* GetLandscapeDebugPipeline(ELandscapeDebugMode Mode, bool HasHoles, bool TwoSided);
         Uint32 DrawLandscapeDebugPass(const Renderer::FPassTarget& Target, std::span<const Renderer::FMeshDrawCommand> Commands, ELandscapeDebugMode Mode, const Engine::FLandscapeBrushPreview* Brush = nullptr);
 
@@ -628,6 +659,13 @@ namespace Renderer {
          * @brief 셰이더와 양면 정책별 파이프라인 캐시입니다.
          */
         Core::TMap<Core::FString, std::unique_ptr<Renderer::FMaterialPipeline>> mMaterialPipelines{};
+
+        /**
+         * @brief 이번 프레임에 찾은 파이프라인을 조회 인자로 다시 찾는 캐시입니다.
+         * @details 같은 머티리얼·변형을 드로마다 다시 찾을 때 문자열 키를 만들지 않습니다. 머티리얼 내용이 프레임 사이에 바뀔 수 있어 BeginFrame마다 비우고,
+         *          mMaterialPipelines에서 항목을 지울 때도 비워 지운 파이프라인 주소가 남지 않게 합니다.
+         */
+        Core::TMap<FPipelineLookupKey, Renderer::FMaterialPipeline*, FPipelineLookupKeyHash> mPipelineLookup{};
 
         /**
          * @brief 코드·패스·인스턴싱·스키닝별 GPU 셰이더 캐시입니다.

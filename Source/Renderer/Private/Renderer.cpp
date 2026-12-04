@@ -118,6 +118,7 @@ namespace Renderer {
      */
     void Renderer::FRenderer::SetProjectPaths(const Asset::FAssetManager& Assets, const std::filesystem::path& CacheDirectory, bool ForwardShading) {
         mMaterialPipelines.clear();
+        mPipelineLookup.clear();
         mShaderInstances.clear();
         mAssets = &Assets;
         mShaderDirectory = Assets.GetEngineShaderRoot();
@@ -271,6 +272,7 @@ namespace Renderer {
         mDecalPass.reset();
         mDeferredLightingPass.reset();
         mMaterialPipelines.clear();
+        mPipelineLookup.clear();
         mShaderInstances.clear();
         mLightingResources.reset();
         mGpuSkinCache.reset();
@@ -450,6 +452,8 @@ namespace Renderer {
         if (mShadowResources != nullptr) {
             mShadowResources->BeginFrame();
         }
+
+        mPipelineLookup.clear();
 
         if (Width > 0 && Height > 0 && (mWidth != Width || mHeight != Height)) {
             CreateBackBuffer(Width, Height);
@@ -1140,6 +1144,8 @@ namespace Renderer {
         bool PipelinesReady{true};
 
         if (Success) {
+            mPipelineLookup.clear();
+
             for (auto Iterator{mMaterialPipelines.begin()}; Iterator != mMaterialPipelines.end();) {
                 if (Iterator->second == nullptr || !Iterator->second->HasResources()) {
                     Iterator = mMaterialPipelines.erase(Iterator);
@@ -1784,7 +1790,52 @@ namespace Renderer {
     /**
      * @brief 머티리얼별 GPU 파이프라인을 반환합니다.
      */
+    std::size_t Renderer::FRenderer::FPipelineLookupKeyHash::operator()(const FPipelineLookupKey& Key) const noexcept {
+        std::size_t Hash{std::hash<const void*>{}(Key.mMaterial)};
+        const auto Combine{[&Hash](std::size_t Value) {
+            Hash ^= Value + 0x9E3779B97F4A7C15ull + (Hash << 6) + (Hash >> 2);
+        }};
+        Combine(std::hash<const void*>{}(Key.mShader));
+        Combine(std::hash<const void*>{}(Key.mNormalMap));
+        Combine(static_cast<std::size_t>(Key.mMode) | static_cast<std::size_t>(Key.mFactoryType) << 8 | static_cast<std::size_t>(Key.mBlendMode) << 16 | static_cast<std::size_t>(Key.mFlags) << 24);
+
+        return Hash;
+    }
+
+    /**
+     * @brief 머티리얼과 변형 인자로 파이프라인을 찾습니다. 이번 프레임에 이미 찾은 조합이면 문자열 키를 만들지 않습니다.
+     */
     Renderer::FMaterialPipeline* Renderer::FRenderer::GetMaterialPipeline(const Asset::UMaterial& Material, Engine::EViewMode Mode, Engine::EVertexFactoryType FactoryType, bool ReceiveShadows, bool Cloth, bool LandscapeHoles, Core::FString* Error) {
+        // 오류 문구가 필요한 호출(머티리얼 그래프 검증)은 실제 컴파일 결과를 받아야 하므로 캐시를 거치지 않습니다.
+        if (Error != nullptr) {
+            return FindMaterialPipeline(Material, Mode, FactoryType, ReceiveShadows, Cloth, LandscapeHoles, Error);
+        }
+
+        const FPipelineLookupKey Key{
+            &Material,
+            Material.GetShader().Get(),
+            Material.GetNormalMapTexture(),
+            static_cast<Uint8>(Mode),
+            static_cast<Uint8>(FactoryType),
+            static_cast<Uint8>(Material.GetBlendMode()),
+            static_cast<Uint8>((ReceiveShadows ? 1u : 0u) | (Cloth ? 2u : 0u) | (LandscapeHoles ? 4u : 0u) | (Material.IsTwoSided() ? 8u : 0u)),
+        };
+
+        if (const auto Existing{mPipelineLookup.find(Key)}; Existing != mPipelineLookup.end()) {
+            return Existing->second;
+        }
+
+        Renderer::FMaterialPipeline* Pipeline{FindMaterialPipeline(Material, Mode, FactoryType, ReceiveShadows, Cloth, LandscapeHoles, nullptr)};
+
+        // 컴파일 전이거나 실패한 결과는 다음 호출에서 다시 시도하도록 담지 않습니다.
+        if (Pipeline != nullptr) {
+            mPipelineLookup.emplace(Key, Pipeline);
+        }
+
+        return Pipeline;
+    }
+
+    Renderer::FMaterialPipeline* Renderer::FRenderer::FindMaterialPipeline(const Asset::UMaterial& Material, Engine::EViewMode Mode, Engine::EVertexFactoryType FactoryType, bool ReceiveShadows, bool Cloth, bool LandscapeHoles, Core::FString* Error) {
         const Renderer::FVertexFactory& VertexFactory{Renderer::FVertexFactory::Get(FactoryType)};
         const bool Skinned{VertexFactory.IsSkinned()};
         const bool Instanced{VertexFactory.IsInstanced()};
@@ -2018,6 +2069,22 @@ namespace Renderer {
     }
 
     Renderer::FMaterialPipeline* Renderer::FRenderer::GetDepthPipeline(Engine::EVertexFactoryType FactoryType, bool Cloth, bool LandscapeHoles, ELandscapeDebugMode DebugMode, bool TwoSided) {
+        const FPipelineLookupKey Key{nullptr, nullptr, nullptr, static_cast<Uint8>(DebugMode), static_cast<Uint8>(FactoryType), 0, static_cast<Uint8>((Cloth ? 2u : 0u) | (LandscapeHoles ? 4u : 0u) | (TwoSided ? 8u : 0u))};
+
+        if (const auto Existing{mPipelineLookup.find(Key)}; Existing != mPipelineLookup.end()) {
+            return Existing->second;
+        }
+
+        Renderer::FMaterialPipeline* Pipeline{FindDepthPipeline(FactoryType, Cloth, LandscapeHoles, DebugMode, TwoSided)};
+
+        if (Pipeline != nullptr) {
+            mPipelineLookup.emplace(Key, Pipeline);
+        }
+
+        return Pipeline;
+    }
+
+    Renderer::FMaterialPipeline* Renderer::FRenderer::FindDepthPipeline(Engine::EVertexFactoryType FactoryType, bool Cloth, bool LandscapeHoles, ELandscapeDebugMode DebugMode, bool TwoSided) {
         const Renderer::FVertexFactory& VertexFactory{Renderer::FVertexFactory::Get(FactoryType)};
         const bool Skinned{VertexFactory.IsSkinned()};
         const bool Instanced{VertexFactory.IsInstanced()};
