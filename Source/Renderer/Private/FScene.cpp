@@ -243,6 +243,7 @@ namespace Renderer {
             // 같은 GUID의 프록시를 교체할 때 기존 렌더 항목의 GPU 버퍼를 재사용합니다.
             CasterChanged = CasterChanged || IsShadowCaster(*Primitive.mProxy);
             Primitive.mProxy = std::move(Proxy);
+            Primitive.mShadowRevision = Core::FRevision::Next();
             Primitive.mLandscapeHeightmapConstants = std::move(LandscapeHeightmapConstants);
             Primitive.mLandscapeHoleMask = std::move(LandscapeHoleMask);
 
@@ -281,6 +282,7 @@ namespace Renderer {
 
         Primitive.mProxy->mWorld = World;
         Primitive.mProxy->mBounds = Bounds;
+        Primitive.mShadowRevision = Core::FRevision::Next();
 
         Upload(Primitive);
 
@@ -369,6 +371,29 @@ namespace Renderer {
      */
     bool Renderer::FScene::IsShadowCaster(const Engine::FPrimitiveSceneProxy& Proxy) {
         return Proxy.mCastShadow && !Proxy.mSprite.has_value() && !Proxy.mText.has_value();
+    }
+
+    bool Renderer::FScene::IsShadowDepthCaster(const Renderer::FScenePrimitive& Primitive) {
+        return IsShadowCaster(*Primitive.mProxy) && Primitive.mProxy->mParticles == nullptr;
+    }
+
+    Uint64 Renderer::FScene::GetShadowStateRevision(const Renderer::FScenePrimitive& Primitive) {
+        Uint64 Revision{Primitive.mShadowRevision.GetValue()};
+        const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
+            if (Material != nullptr) {
+                Revision = std::max(Revision, Material->GetBlendModeRevision().GetValue());
+            }
+        }};
+
+        if (Primitive.mProxy->mMaterial != nullptr) {
+            IncludeMaterial(Primitive.mProxy->mMaterial.Get());
+        } else {
+            for (const auto& Material : Primitive.mProxy->mMaterials) {
+                IncludeMaterial(Material.Get());
+            }
+        }
+
+        return Revision;
     }
 
     /**

@@ -163,6 +163,21 @@ namespace Renderer {
          */
         Core::FRevision GetCasterRevision() const;
 
+        /**
+         * @brief 그림자 깊이 패스가 그리는 캐스터인지 검사합니다. 파티클은 깊이 패스에서 빠지므로 제외합니다.
+         * @param[in] Primitive 검사할 장면 프리미티브입니다.
+         * @return 그림자 깊이 패스에 그려지면 true입니다.
+         */
+        static bool IsShadowDepthCaster(const Renderer::FScenePrimitive& Primitive);
+
+        /**
+         * @brief 프리미티브 하나의 그림자 깊이 상태 개정을 반환합니다.
+         * @details 프리미티브 자체의 개정과 머티리얼 블렌드 모드 개정 중 큰 값입니다.
+         * @param[in] Primitive 조회할 장면 프리미티브입니다.
+         * @return 그림자 깊이에 영향을 주는 상태가 바뀔 때마다 커지는 값입니다.
+         */
+        static Uint64 GetShadowStateRevision(const Renderer::FScenePrimitive& Primitive);
+
     private:
 
         /**

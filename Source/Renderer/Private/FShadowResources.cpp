@@ -12,6 +12,8 @@
 #include "FScene.h"
 #include "FScenePrimitive.h"
 #include "CoreUObject/Reflection/NewObject.h"
+#include "Core/GuidHash.h"
+#include "Core/Stats.h"
 
 #include <d3dcompiler.h>
 #include <algorithm>
@@ -74,6 +76,30 @@ namespace Renderer {
          */
         FVector LightUp(const FVector& Direction) {
             return std::abs(Direction.z) > 0.95f ? FVector{0.0f, 1.0f, 0.0f} : FVector{0.0f, 0.0f, 1.0f};
+        }
+
+        /**
+         * @brief 64비트 값을 고르게 섞습니다(splitmix64). 캐스터 해시를 합산할 때 서로 다른 입력이 겹치지 않게 합니다.
+         */
+        Uint64 MixBits(Uint64 Value) {
+            Value ^= Value >> 30;
+            Value *= 0xBF58476D1CE4E5B9ull;
+            Value ^= Value >> 27;
+            Value *= 0x94D049BB133111EBull;
+            Value ^= Value >> 31;
+
+            return Value;
+        }
+
+        /**
+         * @brief 박스가 구와 겹치는지 검사합니다. 광원 영향 범위 밖의 캐스터를 거를 때 씁니다.
+         */
+        bool IntersectsSphere(const FBox& Bounds, const FVector& Center, float Radius) {
+            const float X{std::clamp(Center.x, Bounds.mMinimum.x, Bounds.mMaximum.x) - Center.x};
+            const float Y{std::clamp(Center.y, Bounds.mMinimum.y, Bounds.mMaximum.y) - Center.y};
+            const float Z{std::clamp(Center.z, Bounds.mMinimum.z, Bounds.mMaximum.z) - Center.z};
+
+            return X * X + Y * Y + Z * Z <= Radius * Radius;
         }
 
         /**
@@ -366,6 +392,7 @@ namespace Renderer {
         mAtlas = std::move(Atlas);
         mPreview = std::move(Preview);
         mTileCache.Clear();
+        mCasterSignatures.clear();
         mPreviewDirty = true;
 
         return true;
@@ -531,6 +558,8 @@ namespace Renderer {
                     const Core::FAngle FieldOfView{Light.mType == Engine::ELightType::Point ? 90_deg : std::clamp(Light.mOuterConeAngle * 2.0f, 1_deg, 179_deg)};
 
                     Map.mViewProjection = FMatrix::LookTo(Light.mPosition, Direction, LightUp(Direction)) * FMatrix::Perspective(FieldOfView, 1.0f, NearPlane, Light.mAttenuationRadius);
+                    Tile.mLightPosition = Light.mPosition;
+                    Tile.mLightRadius = Light.mAttenuationRadius.GetBase();
                     Map.mSoftness = {Light.mShadowSourceRadius.GetBase(), 0.5f / Core::Math::Tan(FieldOfView * 0.5f), NearPlane.GetBase(), Light.mAttenuationRadius.GetBase()};
                 }
 
@@ -643,8 +672,90 @@ namespace Renderer {
         Stats.mShadowAtlasBytes = mAtlas->GetResourceBytes() + mPreview->GetResourceBytes();
         mSceneIdentity = Scene.GetIdentity();
         mCasterRevision = Scene.GetCasterRevision();
+        UpdateCasterSignatures(Scene);
 
         return true;
+    }
+
+    void Renderer::FShadowResources::UpdateCasterSignatures(const Renderer::FScene& Scene) {
+        static Core::FStat Rebuilds{"shadow", "Caster hash rebuilt lights"};
+        const auto& Primitives{Scene.GetPrimitives()};
+        Core::TArray<Index_t> Candidates{};
+
+        // Build는 한 광원의 타일(점광원 6면, 스포트 1장)을 연속으로 쌓으므로 광원 단위로 묶어 처리합니다.
+        for (Index_t First{}; First < mTiles.size();) {
+            Index_t End{First + 1};
+
+            while (End < mTiles.size() && mTiles[End].mLightId == mTiles[First].mLightId) {
+                ++End;
+            }
+
+            if (mTileDepths[First].mDirectionalCull.has_value()) {
+                First = End;
+
+                continue;
+            }
+
+            bool Reused{true};
+
+            for (Index_t Index{First}; Index < End; ++Index) {
+                const auto Found{mCasterSignatures.find(MakeTileKey(Index))};
+                const bool Current{Found != mCasterSignatures.end() && Found->second.mSceneCasters == mCasterRevision && Found->second.mViewProjection == mMaps[Index].mViewProjection};
+
+                if (!Current) {
+                    Reused = false;
+
+                    break;
+                }
+
+                mTileDepths[Index].mCasterSignature = Found->second.mSignature;
+            }
+
+            if (Reused) {
+                First = End;
+
+                continue;
+            }
+
+            Rebuilds.Add();
+
+            // 광원 구 밖의 캐스터는 어느 면에도 들어갈 수 없으므로 한 번만 거릅니다.
+            const FVector& Center{mTileDepths[First].mLightPosition};
+            const float Radius{mTileDepths[First].mLightRadius};
+            Candidates.clear();
+
+            for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+                if (Renderer::FScene::IsShadowDepthCaster(Primitives[Index]) && IntersectsSphere(Primitives[Index].mProxy->mBounds, Center, Radius)) {
+                    Candidates.push_back(Index);
+                }
+            }
+
+            for (Index_t Index{First}; Index < End; ++Index) {
+                const FMatrix& ViewProjection{mMaps[Index].mViewProjection};
+                Uint64 Sum{};
+                Uint64 Count{};
+
+                // 깊이 패스와 같은 절두체 검사를 써서, 실제로 그려지는 캐스터 집합과 해시 대상이 같게 합니다.
+                // 합은 순서와 무관하므로 장면 배열 순서가 바뀌어도(제거 시 swap) 해시가 같습니다.
+                for (const Index_t Candidate : Candidates) {
+                    const Renderer::FScenePrimitive& Primitive{Primitives[Candidate]};
+
+                    if (!Renderer::FMeshPass::IsVisible(ViewProjection, Primitive.mProxy->mBounds)) {
+                        continue;
+                    }
+
+                    const Uint64 Identity{static_cast<Uint64>(Core::FGuidHash{}(Primitive.mProxy->mId))};
+                    Sum += MixBits(Identity ^ MixBits(Renderer::FScene::GetShadowStateRevision(Primitive)));
+                    ++Count;
+                }
+
+                const Uint64 Signature{MixBits(Sum + MixBits(Count + 1))};
+                mTileDepths[Index].mCasterSignature = Signature;
+                mCasterSignatures[MakeTileKey(Index)] = {mCasterRevision, ViewProjection, Signature};
+            }
+
+            First = End;
+        }
     }
 
     /**
@@ -686,7 +797,7 @@ namespace Renderer {
     Renderer::FShadowTileStamp Renderer::FShadowResources::MakeTileStamp(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeLodRevision) const {
         const FTileDepth& Tile{mTileDepths[Index]};
 
-        return {Tile.mBlock, mMaps[Index].mViewProjection, mCasterRevision, DepthShaderRevision, Tile.mBiasPreset, Tile.mSlopeBiasPreset, LandscapeLodRevision};
+        return {Tile.mBlock, mMaps[Index].mViewProjection, Tile.mCasterSignature, DepthShaderRevision, Tile.mBiasPreset, Tile.mSlopeBiasPreset, LandscapeLodRevision};
     }
 
     /**
