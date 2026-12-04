@@ -1,5 +1,6 @@
 #include "FLuaRuntime.h"
 
+#include "Asset/FAssetManager.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Core/FilePath.h"
 #include "Engine/AActor.h"
@@ -151,6 +152,92 @@ void FLuaRuntime::SetFrameInput(const Core::FInput& Input) {
 
 void FLuaRuntime::ClearFrameInput() {
     mFrameInput = {};
+}
+
+bool FLuaRuntime::HasNetworkGame() {
+    const auto Shared{mLuaVM.GetState().get<sol::table>("Shared")};
+    const auto Game{Shared.get<sol::optional<sol::table>>("NetworkGame")};
+    return Game.has_value();
+}
+
+std::optional<Core::FString> FLuaRuntime::CallNetworkGame(const char* Event, Engine::AActor& Pawn, Uint64 PlayerId, std::string_view Action, const FVector& Direction) {
+    const auto Shared{mLuaVM.GetState().get<sol::table>("Shared")};
+    const auto Game{Shared.get<sol::optional<sol::table>>("NetworkGame")};
+    if (!Game) {
+        return std::nullopt;
+    }
+
+    const auto Callback{Game->get<sol::optional<sol::protected_function>>(Event)};
+    if (!Callback) {
+        return std::nullopt;
+    }
+
+    const auto Result{(*Callback)(FActorRef{CoreUObject::MakeObjectRef(&Pawn)}, PlayerId, Action, Direction)};
+    if (!Result.valid()) {
+        const auto Error{Result.get<sol::error>()};
+        Report({}, &Pawn, Event, Error.what());
+        return std::nullopt;
+    }
+
+    auto Value{Result.get<sol::optional<Core::FString>>()};
+    if (!Value) {
+        return std::nullopt;
+    }
+
+    return std::move(*Value);
+}
+
+bool FLuaRuntime::StartNetworkClient(Engine::AActor& Owner, std::span<const std::string_view> Scripts) {
+    const auto* Assets{mWorld.GetAssets()};
+    if (Assets == nullptr) {
+        return false;
+    }
+
+    const auto Bind{[OwnerRef = CoreUObject::MakeObjectRef(&Owner)](sol::environment& Environment) {
+        Environment["Actor"] = FActorRef{OwnerRef};
+    }};
+
+    for (const auto ScriptPath : Scripts) {
+        Core::FString Error{};
+        const auto Path{Assets->ResolvePath(Core::FilePath::FromUtf8(ScriptPath), Error)};
+        if (Path.empty()) {
+            Report({}, &Owner, "Network client setup", Error);
+            return false;
+        }
+
+        const auto ReportError{[Path](const char* Event, std::string_view Message) {
+            Report(Path, nullptr, Event, Message);
+        }};
+        auto& Execution{mNetworkClientScripts.emplace_back()};
+        if (!mLuaVM.CreateExecution(LoadChunk(Path), Bind, ReportError, Execution) || !Execution.Invoke(Script::ELuaCallback::BeginPlay)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool FLuaRuntime::TickNetworkClient(const Core::FInput& Input, float DeltaTime, std::string_view Snapshot, std::span<const std::pair<Uint64, Engine::AActor*>> Pawns, Core::TArray<Core::FString>& Actions) {
+    auto Lua{mLuaVM.GetState()};
+    sol::table Replicas{Lua.create_table()};
+    for (const auto& [Id, Pawn] : Pawns) {
+        Replicas[Id] = FActorRef{CoreUObject::MakeObjectRef(Pawn)};
+    }
+
+    auto Shared{Lua.get<sol::table>("Shared")};
+    auto Requests{Lua.create_table()};
+    Shared["NetworkActions"] = Requests;
+    SetFrameInput(Input);
+    const bool Success{mNetworkClientScripts.back().Invoke(Script::ELuaCallback::Tick, DeltaTime, Snapshot, Replicas)};
+    ClearFrameInput();
+
+    if (Success && Requests.size() <= 8) {
+        for (std::size_t Index{1}; Index <= Requests.size(); ++Index) {
+            Actions.push_back(Requests.get<Core::FString>(Index));
+        }
+    }
+
+    return Success;
 }
 
 sol::protected_function FLuaRuntime::LoadChunk(const std::filesystem::path& Path) {

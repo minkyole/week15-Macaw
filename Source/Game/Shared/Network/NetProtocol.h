@@ -15,13 +15,13 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/9"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/10"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
     inline constexpr int PawnSnapshotRate{60};
     inline constexpr std::chrono::duration<double> PawnSnapshotInterval{1.0 / PawnSnapshotRate};
     inline constexpr float PlayerMoveStep{static_cast<float>(PawnSnapshotInterval.count())};
     inline constexpr std::size_t MaxPendingPlayerMoves{120};
-    inline constexpr std::size_t MaxPlayerMoveStepsPerFrame{4};
+    inline constexpr std::size_t MaxPlayerMoveStepsPerFrame{6};
     inline constexpr std::size_t MaxPlayerMovesPerBatch{8};
 
     struct FPlayerMove {
@@ -70,6 +70,8 @@ namespace Game {
     };
 
     Core::FString DescribeNetMap(const Engine::FProject& Project, const Core::FString& Scene, Core::FString& Error);
+    Core::FString EncodeGameAction(std::string_view Action, const FVector& Direction);
+    bool DecodeGameAction(std::string_view Payload, std::string_view& Action, FVector& Direction);
     Core::FString EncodePlayerMoves(std::span<const Game::FPlayerMove> Moves);
     bool DecodePlayerMoves(std::string_view Payload, Core::TArray<Game::FPlayerMove>& Moves);
     Core::FString EncodeOwnerMoveState(const Game::FOwnerMoveState& State);

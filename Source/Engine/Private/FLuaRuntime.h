@@ -14,6 +14,7 @@
 #include "Script/FLuaVM.h"
 
 #include <map>
+#include <span>
 #include <vector>
 
 namespace Engine {
@@ -224,6 +225,11 @@ namespace Engine {
          */
         void ClearFrameInput();
 
+        bool HasNetworkGame();
+        std::optional<Core::FString> CallNetworkGame(const char* Event, Engine::AActor& Pawn, Uint64 PlayerId, std::string_view Action, const FVector& Direction);
+        bool StartNetworkClient(Engine::AActor& Owner, std::span<const std::string_view> Scripts);
+        bool TickNetworkClient(const Core::FInput& Input, float DeltaTime, std::string_view Snapshot, std::span<const std::pair<Uint64, Engine::AActor*>> Pawns, Core::TArray<Core::FString>& Actions);
+
     private:
         /**
          * @brief 수학 타입, 충돌 결과, Actor, Component, World, Input 등 엔진 API를 Lua에 등록합니다.
@@ -281,6 +287,8 @@ namespace Engine {
          * @brief 모든 스크립트가 공유하는 Lua 상태입니다.
          */
         Script::FLuaVM mLuaVM{};
+
+        Core::TArray<Script::FLuaExecution> mNetworkClientScripts{};
 
         /**
          * @brief 스크립트 파일 경로별 컴파일 결과입니다.

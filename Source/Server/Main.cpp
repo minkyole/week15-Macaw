@@ -52,9 +52,10 @@ namespace {
     int TickServer(Engine::UEngine& Engine, Game::FServerSession& Session, Core::FEditorPlayChannel& EditorChannel) {
         using FClock = std::chrono::steady_clock;
         constexpr int TickRate{Game::PawnSnapshotRate};
-        constexpr Core::FTime DeltaTime{Core::FTime::FromBase(1.0f / TickRate)};
+        constexpr float MaxDeltaTime{Game::PlayerMoveStep * Game::MaxPlayerMoveStepsPerFrame};
         constexpr auto TickInterval{std::chrono::duration_cast<FClock::duration>(Game::PawnSnapshotInterval)};
         auto NextTick{FClock::now()};
+        auto LastTick{NextTick - TickInterval};
         auto NextSnapshot{NextTick};
         MACAW_LOG(LogServer, Log, "Dedicated server running at {} Hz.", TickRate);
 
@@ -63,6 +64,10 @@ namespace {
             if (StopRequested.load() || EditorChannel.IsStopRequested()) {
                 break;
             }
+
+            const auto TickStart{FClock::now()};
+            const Core::FTime DeltaTime{Core::FTime::FromBase(std::min(std::chrono::duration<float>{TickStart - LastTick}.count(), MaxDeltaTime))};
+            LastTick = TickStart;
 
             const Core::FScopedStatFrame StatFrame{};
             Core::FString NetworkError{};
@@ -122,7 +127,7 @@ namespace {
         if (!Engine.Initialize()) {
             return ReportFailure("Cannot initialize the dedicated server engine");
         }
-        const Core::FString Scene{Project.ResolveMultiplayerScene(Options.mMap)};
+        const Core::FString Scene{Options.mMap.empty() ? Project.ResolveMultiplayerScene({}) : Options.mMap};
         if (!Game::LoadRuntimeWorld(Engine, Project, Scene, Engine::ENetMode::DedicatedServer, Error)) {
             return ReportFailure(Error);
         }

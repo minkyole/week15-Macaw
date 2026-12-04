@@ -13,6 +13,7 @@
 #include "Engine/AGameMode.h"
 #include "Engine/AHUD.h"
 #include "Engine/APlayerController.h"
+#include "Engine/APlayerStart.h"
 #include "Engine/AStaticMeshActor.h"
 #include "Engine/ADecalActor.h"
 #include "Engine/AParticleSystemActor.h"
@@ -22,6 +23,7 @@
 #include "Engine/Component/UActorComponent.h"
 #include "Engine/Component/UBillboardTextComponent.h"
 #include "Engine/Component/UCameraComponent.h"
+#include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/UPathFollowingComponent.h"
 #include "Engine/Component/UPrimitiveComponent.h"
 #include "Engine/Component/UProjectileMovementComponent.h"
@@ -608,6 +610,16 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         Mesh->SetAllBodiesSimulatePhysics(Enabled);
         return true;
     };
+    Component["GetCapsuleHalfHeight"] = [](const FLuaComponentRef& Ref) {
+        const auto* Capsule{CoreUObject::Cast<Engine::UCapsuleComponent>(Ref.Get())};
+        return Capsule != nullptr ? Capsule->GetScaledCapsuleHalfHeight().GetBase() : 0.0f;
+    };
+    Component["TickClientAnimation"] = [this](const FLuaComponentRef& Ref, float DeltaTime) {
+        if (auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(Ref.Get())}; Mesh != nullptr && mWorld.GetNetMode() == Engine::ENetMode::Client && std::isfinite(DeltaTime) && DeltaTime >= 0.0f) {
+            Mesh->SetApplyRootMotionToActor(false);
+            Mesh->TickAnimation(DeltaTime);
+        }
+    };
     Component["SetSimulatePhysics"] = [](const FLuaComponentRef& Ref, bool Simulate) {
         auto* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(&Ref.Resolve())};
         if (Primitive == nullptr) {
@@ -936,8 +948,46 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
         return Path.mPoints.back();
     };
+    Actor["AddClientBillboardText"] = [this](const FActorRef& Ref, const FVector& Offset) -> sol::optional<FLuaComponentRef> {
+        if (mWorld.GetNetMode() != Engine::ENetMode::Client) {
+            return sol::nullopt;
+        }
+
+        auto& Owner{Ref.Resolve()};
+        auto Marker{CoreUObject::NewObject<Engine::UBillboardTextComponent>()};
+        if (!Marker || Owner.GetRootComponent() == nullptr) {
+            return sol::nullopt;
+        }
+
+        auto* Component{Marker.get()};
+        Marker->SetName("NetworkMarker");
+        Marker->SetTransform({Offset, FQuat{}, FVector{1.0f, 1.0f, 1.0f}});
+        if (!Owner.AddComponent(std::move(Marker)) || !Component->SetAttachParent(Owner.GetRootComponent())) {
+            return sol::nullopt;
+        }
+
+        return FLuaComponentRef{Component};
+    };
     World["Raycast"] = [this](const FVector& Origin, const FVector& Direction, const sol::optional<FActorRef>& Ignored) {
         return mWorld.Raycast(Origin, Direction, Ignored ? &Ignored->Resolve() : nullptr);
+    };
+    World["GetNetMode"] = [this]() -> const char* {
+        switch (mWorld.GetNetMode()) {
+        case Engine::ENetMode::DedicatedServer: return "DedicatedServer";
+        case Engine::ENetMode::Client: return "Client";
+        case Engine::ENetMode::ListenServer: return "ListenServer";
+        case Engine::ENetMode::Standalone: return "Standalone";
+        }
+
+        return "Standalone";
+    };
+    World["AddPlayerStart"] = [this](const FTransform& Transform) {
+        if (mWorld.GetNetMode() != Engine::ENetMode::DedicatedServer) {
+            return false;
+        }
+
+        auto* Start{mWorld.SpawnActor(Engine::APlayerStart::StaticClass())};
+        return Start != nullptr && Start->SetActorTransform(Transform);
     };
     World["SetActiveCamera"] = [this](const FActorRef& Ref) {
         auto* Camera{static_cast<Engine::UCameraComponent*>(FindComponent(Ref.Resolve(), Engine::UCameraComponent::StaticClass()))};

@@ -633,7 +633,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayControls() {
     const float Scale{mToolkit.mUIScale.GetScale()};
     const bool Active{mToolkit.mPlaySession->IsActive()};
     const bool MultiplayerActive{mToolkit.mPlaySession->IsMultiplayerActive()};
-    const bool MultiplayerSelected{mToolkit.mPlaySession->GetOptions().mMultiplayer};
+    const auto& Options{mToolkit.mPlaySession->GetOptions()};
     const bool Paused{mToolkit.mPlaySession->IsPaused()};
     const bool CanStartSession{!Active && !MultiplayerActive && mToolkit.mViewportLayout.CanChangeLayout()};
     const bool CanStart{CanStartSession && mToolkit.mPlaySession->CanStart()};
@@ -657,7 +657,8 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayControls() {
         mPauseButton.SetEnabled(!MultiplayerActive);
         mPauseButton.Draw(0.0f);
     } else {
-        const char* PlayTooltip{Paused ? (Simulating ? "시뮬레이션 재개" : "PIE 재개") : CanStart ? (MultiplayerSelected ? "저장된 현재 레벨로 멀티플레이 실행 (Alt+P)" : "PIE 실행 (Alt+P)") : "현재 상태에서는 플레이 세션을 시작할 수 없습니다"};
+        const char* StartTooltip{Options.mConnectToServer ? "설정한 서버에 접속 (Alt+P)" : Options.mMultiplayer ? "저장된 현재 레벨로 멀티플레이 실행 (Alt+P)" : "PIE 실행 (Alt+P)"};
+        const char* PlayTooltip{Paused ? (Simulating ? "시뮬레이션 재개" : "PIE 재개") : CanStart ? StartTooltip : "현재 상태에서는 플레이 세션을 시작할 수 없습니다"};
 
         mPlayButton.SetEnabled(Paused || CanStart);
         mPlayButton.SetToolTip(PlayTooltip);
@@ -704,37 +705,85 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayControls() {
 
 void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     FPlayInEditorSession::FOptions Options{mToolkit.mPlaySession->GetOptions()};
+    const bool LocalMultiplayer{Options.mMultiplayer && !Options.mConnectToServer};
+    const bool EditorPlay{!Options.mMultiplayer && !Options.mConnectToServer};
     bool Changed{};
 
     ImGui::BeginDisabled(mToolkit.mPlaySession->IsActive() || mToolkit.mPlaySession->IsMultiplayerActive());
     ImGui::SeparatorText("Play Mode");
 
-    if (ImGui::MenuItem("Editor Viewport", nullptr, !Options.mMultiplayer && !Options.mNewWindow)) {
+    if (ImGui::MenuItem("Editor Viewport", nullptr, EditorPlay && !Options.mNewWindow)) {
         Options.mMultiplayer = false;
+        Options.mConnectToServer = false;
         Options.mNewWindow = false;
         Changed = true;
     }
 
-    if (ImGui::MenuItem("New Editor Window", nullptr, !Options.mMultiplayer && Options.mNewWindow)) {
+    if (ImGui::MenuItem("New Editor Window", nullptr, EditorPlay && Options.mNewWindow)) {
         Options.mMultiplayer = false;
+        Options.mConnectToServer = false;
         Options.mNewWindow = true;
         Changed = true;
     }
 
-    if (ImGui::MenuItem("Multiplayer (Dedicated Server)", nullptr, Options.mMultiplayer && !Options.mListenServer)) {
+    if (ImGui::MenuItem("Multiplayer (Dedicated Server)", nullptr, LocalMultiplayer && !Options.mListenServer)) {
         Options.mMultiplayer = true;
+        Options.mConnectToServer = false;
         Options.mListenServer = false;
         Options.mClientCount = std::max(Options.mClientCount, 1u);
         Changed = true;
     }
 
-    if (ImGui::MenuItem("Multiplayer (Listen Server)", nullptr, Options.mMultiplayer && Options.mListenServer)) {
+    if (ImGui::MenuItem("Multiplayer (Listen Server)", nullptr, LocalMultiplayer && Options.mListenServer)) {
         Options.mMultiplayer = true;
+        Options.mConnectToServer = false;
         Options.mListenServer = true;
         Changed = true;
     }
 
-    if (Options.mMultiplayer) {
+    ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
+    if (ImGui::MenuItem("Connect to Server", nullptr, Options.mConnectToServer)) {
+        Options.mMultiplayer = false;
+        Options.mConnectToServer = true;
+        Changed = true;
+    }
+    ImGui::PopItemFlag();
+
+    if (Options.mConnectToServer) {
+        const float ControlOffset{ImGui::GetCursorPosX() + ImGui::CalcTextSize("Server IP").x + ImGui::GetStyle().ItemSpacing.x};
+        const float ControlWidth{180.0f * mToolkit.mUIScale.GetScale()};
+        Core::TStaticArray<char, 64> ServerAddress{};
+        Options.mRemoteServerAddress.copy(ServerAddress.data(), ServerAddress.size() - 1);
+        int ServerPort{static_cast<int>(Options.mRemoteServerPort)};
+        int ClientCount{static_cast<int>(Options.mRemoteClientCount)};
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Server IP");
+        ImGui::SameLine(ControlOffset);
+        ImGui::SetNextItemWidth(ControlWidth);
+        if (ImGui::InputTextWithHint("##RemoteServerAddress", "192.168.0.20", ServerAddress.data(), ServerAddress.size())) {
+            Options.mRemoteServerAddress = ServerAddress.data();
+            Changed = true;
+        }
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Port");
+        ImGui::SameLine(ControlOffset);
+        ImGui::SetNextItemWidth(ControlWidth);
+        if (ImGui::InputInt("##RemoteServerPort", &ServerPort, 0)) {
+            Options.mRemoteServerPort = static_cast<Uint32>(std::clamp(ServerPort, 1, 65535));
+            Changed = true;
+        }
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Clients");
+        ImGui::SameLine(ControlOffset);
+        ImGui::SetNextItemWidth(ControlWidth);
+        if (ImGui::SliderInt("##RemoteClients", &ClientCount, 1, static_cast<int>(Editor::MaxMultiplayerPlayClients), "%d", ImGuiSliderFlags_AlwaysClamp)) {
+            Options.mRemoteClientCount = static_cast<Uint32>(ClientCount);
+            Changed = true;
+        }
+    } else if (Options.mMultiplayer) {
         int ClientCount{static_cast<int>(Options.mClientCount)};
         const int MinClients{Options.mListenServer ? 0 : 1};
         ImGui::AlignTextToFramePadding();
@@ -748,7 +797,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
         ImGui::TextDisabled("Uses the saved version of the current level");
     }
 
-    ImGui::BeginDisabled(Options.mMultiplayer);
+    ImGui::BeginDisabled(Options.mMultiplayer || Options.mConnectToServer);
     ImGui::SeparatorText("Start Location");
 
     if (ImGui::MenuItem("Active World Camera", nullptr, !Options.mStartAtEditorCamera)) {
@@ -799,7 +848,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
         mToolkit.mSettings->MarkDirty();
     }
 
-    if (Options.mMultiplayer) {
+    if (Options.mMultiplayer && !Options.mConnectToServer) {
         ImGui::TextUnformatted("Show Server Debug Drawing");
         ImGui::SameLine();
         if (ImGui::Checkbox("##ServerDebugDrawing", &Options.mServerDebugDrawing)) {
