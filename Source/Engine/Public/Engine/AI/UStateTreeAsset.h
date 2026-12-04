@@ -60,7 +60,7 @@ namespace Engine {
         const FStateTreeState* FindState(Uint32 Id) const;
         const FStateTreeKey* FindKey(Uint32 Id) const;
         Core::TArray<FStateTreeIssue> Validate() const;
-        static FStateTreeDefinition MakePatrol(float ArrivalPause = 0.6f, float RetryPause = 0.4f);
+        static FStateTreeDefinition MakePatrol(float ArrivalPause = 0.6f, float RetryPause = 0.4f, bool StartWithWait = false);
     };
 
     UCLASS()

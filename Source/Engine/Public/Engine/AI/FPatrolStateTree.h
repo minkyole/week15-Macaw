@@ -9,7 +9,7 @@
 
 namespace Engine {
 
-    class ACharacter;
+    class UCharacterMovementComponent;
     class UPathFollowingComponent;
 
     using FStateTreeValue = std::variant<std::monostate, FVector, bool>;
@@ -29,8 +29,9 @@ namespace Engine {
     class FPatrolStateTree {
     public:
         bool Start(std::shared_ptr<const FStateTreeDefinition> Definition);
-        void Tick(std::span<const FVector, 3> PatrolPoints, ACharacter& Character,
+        void Tick(std::span<const FVector, 3> PatrolPoints, UCharacterMovementComponent& Movement,
             UPathFollowingComponent& PathFollowing, float DeltaTime);
+        void RestartCurrentMove();
 
         const FPatrolBlackboard& GetBlackboard() const;
         const FStateTreeDebugState& GetDebugState() const;
@@ -40,7 +41,7 @@ namespace Engine {
     private:
         enum class ETaskResult { Running, Succeeded, Failed };
 
-        ETaskResult UpdateMove(ACharacter& Character, UPathFollowingComponent& PathFollowing, float DeltaTime);
+        ETaskResult UpdateMove(UCharacterMovementComponent& Movement, UPathFollowingComponent& PathFollowing, float DeltaTime);
         bool TryTransition(EStateTreeTrigger Trigger, std::string_view Reason);
         bool PassesCondition(const FStateTreeTransition& Transition) const;
 

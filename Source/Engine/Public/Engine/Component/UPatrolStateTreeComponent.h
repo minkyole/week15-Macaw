@@ -8,6 +8,8 @@
 
 namespace Engine {
 
+    class UCharacterMovementComponent;
+
     UCLASS()
     class UPatrolStateTreeComponent final : public Engine::UActorComponent {
         GENERATED_BODY()
@@ -18,6 +20,10 @@ namespace Engine {
         void BeginPlay() override;
         void Tick(float DeltaTime) override;
         void EndPlay() override;
+
+        static UPatrolStateTreeComponent* AddRuntimePatrol(AActor& Actor, const Core::TStaticArray<FVector, 3>& PointOffsets);
+        void SetPatrolPaused(bool Paused);
+        bool IsPatrolMoving() const;
 
         const Core::FString& GetStateTreePath() const;
         const Core::FGuid& GetStateTreeAssetId() const;
@@ -47,6 +53,8 @@ namespace Engine {
         Core::FGuid mStateTreeAssetId{Core::FGuid::Null()};
         Engine::FPatrolStateTree mStateTree{};
         CoreUObject::TObjectRef<Engine::UPathFollowingComponent> mPathFollowing{};
+        CoreUObject::TObjectRef<Engine::UCharacterMovementComponent> mMovement{};
+        bool mRuntimePatrol{};
     };
 
 }

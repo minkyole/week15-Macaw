@@ -178,19 +178,23 @@ namespace Engine {
         return Issues;
     }
 
-    FStateTreeDefinition FStateTreeDefinition::MakePatrol(float ArrivalPause, float RetryPause) {
+    FStateTreeDefinition FStateTreeDefinition::MakePatrol(float ArrivalPause, float RetryPause, bool StartWithWait) {
         FStateTreeDefinition Definition{};
-        Definition.mEntry = 1;
+        constexpr Uint32 SelectPoint{1};
+        constexpr Uint32 MoveToPoint{2};
+        constexpr Uint32 Wait{3};
+        constexpr Uint32 Retry{4};
+        Definition.mEntry = StartWithWait ? Wait : SelectPoint;
         Definition.mKeys = {{1, "Destination", EStateTreeKeyType::Vector}};
         Definition.mStates = {
-            {1, "Select patrol point", EStateTreeTask::SelectPatrolPoint, 1, 0.0f, false, 30.0f, 180.0f,
-                {{1, 2, EStateTreeTrigger::Succeeded}, {2, 4, EStateTreeTrigger::Failed}}},
-            {2, "Move to destination", EStateTreeTask::MoveTo, 1, 0.0f, false, 315.0f, 180.0f,
-                {{3, 3, EStateTreeTrigger::Succeeded}, {4, 4, EStateTreeTrigger::Failed}}},
-            {3, "Wait at destination", EStateTreeTask::Wait, 0, ArrivalPause, false, 600.0f, 45.0f,
-                {{5, 1, EStateTreeTrigger::Succeeded}}},
-            {4, "Wait after failure", EStateTreeTask::Wait, 0, RetryPause, false, 600.0f, 315.0f,
-                {{6, 1, EStateTreeTrigger::Succeeded}}}
+            {SelectPoint, "Select patrol point", EStateTreeTask::SelectPatrolPoint, 1, 0.0f, false, 30.0f, 180.0f,
+                {{1, MoveToPoint, EStateTreeTrigger::Succeeded}, {2, Retry, EStateTreeTrigger::Failed}}},
+            {MoveToPoint, "Move to destination", EStateTreeTask::MoveTo, 1, 0.0f, false, 315.0f, 180.0f,
+                {{3, Wait, EStateTreeTrigger::Succeeded}, {4, Retry, EStateTreeTrigger::Failed}}},
+            {Wait, StartWithWait ? "Wait" : "Wait at destination", EStateTreeTask::Wait, 0, ArrivalPause, false, 600.0f, 45.0f,
+                {{5, SelectPoint, EStateTreeTrigger::Succeeded}}},
+            {Retry, "Wait after failure", EStateTreeTask::Wait, 0, RetryPause, false, 600.0f, 315.0f,
+                {{6, SelectPoint, EStateTreeTrigger::Succeeded}}}
         };
         return Definition;
     }

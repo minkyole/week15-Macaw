@@ -33,12 +33,18 @@ namespace Editor {
             Uint32 mAfter{};
         };
 
+        struct FHistoryEntry {
+            std::shared_ptr<const Engine::FStateTreeDefinition> mDefinition;
+            std::vector<TGL::FSelectionItem> mSelection;
+        };
+
         using FStatesByParent = std::unordered_map<Uint32, Core::TArray<const Engine::FStateTreeState*>>;
 
         void UpdateEditor(float DeltaTime) override;
         void HandleCommands() override;
         bool Save();
         void MarkChanged();
+        void RestoreHistory(std::size_t Index);
         void RefreshGraph();
         void BuildLayout(Uint32 DockSpace);
         void DrawToolbar();
@@ -48,6 +54,7 @@ namespace Editor {
             Uint32 SelectedState, std::optional<FStateInsertion>& Insertion);
         std::optional<FStateInsertion> DrawAddStateMenu(const Engine::FStateTreeState* Anchor) const;
         Uint32 CreateState(TGL::FPoint Position, FStateInsertion Insertion);
+        bool AddTransition(const TGL::FConnect& Connection);
         void DrawGraph();
         void DrawDetails();
         void DrawStateDetails(Engine::FStateTreeState& State);
@@ -55,7 +62,7 @@ namespace Editor {
         bool DrawTransitionDetails(Engine::FStateTreeTransition& Transition);
         void DrawDebugger();
         const Engine::UPatrolStateTreeComponent* GetDebugRunner(const Engine::UWorld* World) const;
-        void DrawKeyPicker(const char* Label, Uint32& Id, Engine::EStateTreeKeyType Type);
+        bool DrawKeyPicker(const char* Label, Uint32& Id, Engine::EStateTreeKeyType Type);
         void Select(TGL::FSelectionItem Item);
         Uint32 AllocateId();
 
@@ -69,6 +76,9 @@ namespace Editor {
         Core::FGuid mAssetId{};
         std::shared_ptr<const Engine::FStateTreeDefinition> mSaved{};
         Engine::FStateTreeDefinition mDefinition{};
+        std::vector<FHistoryEntry> mHistory{};
+        std::size_t mHistoryIndex{};
+        Uint32 mHistoryEditControl{};
         Core::TArray<Engine::FStateTreeIssue> mIssues{};
         Core::FString mMessage{};
         Uint32 mNextId{1};

@@ -6,8 +6,9 @@
 --   4. Entry.FollowTarget이 있으면 그 헌터를 따라간다(오인 사격 반응).
 --   5. 달리기, 점프, 따귀, 도발은 하지 않는다. 걷기 속도는 플레이어와 같은 1.55 m/s.
 
+local IdleAnimation = "Animations/ActionAdventure/idle.masset"
 local Loops = {
-    "Animations/ActionAdventure/idle.masset",
+    IdleAnimation,
     "Animations/ActionAdventure/idle (2).masset",
     "Animations/ActionAdventure/idle (3).masset",
     "Animations/ActionAdventure/idle (4).masset",
@@ -88,6 +89,7 @@ function BeginPlay()
     end
 
     if Actor:GetName() == "NPC_01" and World.GetName() == "Village120" then
+        Loop = IdleAnimation
         Patrol = Actor:StartPatrolStateTree(
             Vector.new(-2, 0, 0),
             Vector.new(-2, -2, 0),
