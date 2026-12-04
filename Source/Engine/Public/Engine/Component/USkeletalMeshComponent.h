@@ -189,6 +189,8 @@ namespace Engine {
          */
         bool GetBoneWorldTransform(Index_t BoneIndex, FTransform& OutTransform) const;
 
+        bool SetRagdoll(bool Enabled);
+
         /**
          * @brief 모든 뼈별 바디의 시뮬레이션 여부를 바꿉니다.
          * @param[in] Simulate true이면 물리로 움직이고, false이면 키네마틱으로 애니메이션을 따라갑니다.
@@ -788,6 +790,9 @@ namespace Engine {
          */
         UPROPERTY(Serialize, SerializeLate, Name = "BoneLocalTransforms", Getter = GetSerializedPose, Setter = SetSerializedPose, Array)
         Engine::FSkeletalMeshPose mPose{};
+
+        bool mRagdollEnabled{};
+        Uint32 mArticulatedCollisionGroup{};
 
         /**
          * @brief 물리 에셋의 설계도 순서대로 만든 뼈별 바디입니다.

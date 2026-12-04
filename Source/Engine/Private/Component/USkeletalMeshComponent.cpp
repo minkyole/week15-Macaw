@@ -425,7 +425,7 @@ namespace Engine {
      * @brief 물리 에셋이나 메시 경계 바디 셋업이 있으면 물리 상태가 필요하다고 판단합니다.
      */
     bool USkeletalMeshComponent::ShouldCreatePhysicsState() const {
-        return mCollisionEnabled && (GetPhysicsAsset() != nullptr || Engine::UMeshComponent::ShouldCreatePhysicsState());
+        return (mCollisionEnabled || mRagdollEnabled) && (GetPhysicsAsset() != nullptr || (mCollisionEnabled && Engine::UMeshComponent::ShouldCreatePhysicsState()));
     }
 
     bool USkeletalMeshComponent::IsCollisionEnabled() const {
@@ -445,13 +445,13 @@ namespace Engine {
     void USkeletalMeshComponent::OnCreatePhysicsState() {
         PhysicsRuntime::FPhysicsScene* Scene{GetWorld() != nullptr ? GetWorld()->GetPhysicsScene() : nullptr};
 
-        if (!mCollisionEnabled) {
+        if (!mCollisionEnabled && !mRagdollEnabled) {
             return;
         }
 
         if (Scene != nullptr && GetPhysicsAsset() != nullptr) {
             InitArticulated(*Scene);
-        } else {
+        } else if (mCollisionEnabled) {
             Engine::UMeshComponent::OnCreatePhysicsState();
         }
     }
@@ -498,7 +498,7 @@ namespace Engine {
         const float Scale{ActualScale == 0.0f ? 0.0001f : ActualScale};
 
         Core::TMap<Core::FString, PhysicsRuntime::FBodyInstance*> NameToBodyMap{};
-        const Uint32 CollisionGroup{PhysScene.AllocateCollisionGroup()};
+        mArticulatedCollisionGroup = PhysScene.AllocateCollisionGroup();
 
         mBodies.resize(NumBodies);
 
@@ -518,9 +518,14 @@ namespace Engine {
 
             auto Body{std::make_unique<PhysicsRuntime::FBodyInstance>()};
 
-            // 물리 에셋의 바디는 시뮬레이션을 끈 키네마틱으로 시작하고, 충돌 설정은 컴포넌트의 바디 인스턴스를 따릅니다.
+            // 물리 에셋의 바디는 시뮬레이션을 끈 키네마틱으로 시작합니다.
             Body->SetSimulatePhysics(false);
-            Body->CopyCollisionSettings(GetBodyInstance());
+            if (mRagdollEnabled) {
+                Body->SetCollisionPreset(BodySetup->IsCollisionEnabled() ? PhysicsRuntime::ECollisionPreset::BlockAll : PhysicsRuntime::ECollisionPreset::NoCollision);
+            } else {
+                Body->CopyCollisionSettings(GetBodyInstance());
+            }
+
             // 감쇠, 질량, 관성은 에셋의 바디 셋업이 정한다.
             Body->SetLinearDamping(BodySetup->GetLinearDamping());
             Body->SetAngularDamping(BodySetup->GetAngularDamping());
@@ -531,14 +536,14 @@ namespace Engine {
 
             if (Body->InitBody(*BodySetup, BoneTransform, this, PhysScene, SpawnParams)) {
                 // 충돌 설정: 이 에셋의 바디끼리는 비활성 쌍 목록을 따르고, 충돌을 끈 바디는 아무것도 부딪히지 않는다.
-                Body->SetCollisionFilter(CollisionGroup, static_cast<Uint32>(BodyIndex), BodySetup->IsCollisionEnabled());
+                Body->SetCollisionFilter(mArticulatedCollisionGroup, static_cast<Uint32>(BodyIndex), BodySetup->IsCollisionEnabled());
                 NameToBodyMap[BodySetup->GetBoneName()] = Body.get();
                 mBodies[BodyIndex].mInstance = std::move(Body);
                 mBodies[BodyIndex].mCanSimulate = BodySetup->ShouldSimulatePhysics();
             }
         }
 
-        PhysScene.SetCollisionDisabledPairs(CollisionGroup, PhysicsAsset->BuildCollisionDisabledBodyPairs());
+        PhysScene.SetCollisionDisabledPairs(mArticulatedCollisionGroup, PhysicsAsset->BuildCollisionDisabledBodyPairs());
 
         const Index_t NumConstraints{PhysicsAsset->mConstraintSetup.size()};
 
@@ -569,10 +574,32 @@ namespace Engine {
     }
 
     /**
-     * @brief 컴포넌트 바디 설정에서 물리 시뮬레이션이 켜져 있는지 반환합니다.
+     * @brief 래그돌이나 컴포넌트 바디의 물리 시뮬레이션이 켜져 있는지 반환합니다.
      */
     bool USkeletalMeshComponent::ShouldSimulateBodies() const {
-        return GetBodyInstance().ShouldSimulatePhysics();
+        return mRagdollEnabled || GetBodyInstance().ShouldSimulatePhysics();
+    }
+
+    bool USkeletalMeshComponent::SetRagdoll(bool Enabled) {
+        if (mRagdollEnabled != Enabled) {
+            if (Enabled && GetPhysicsAsset() == nullptr) {
+                return false;
+            }
+
+            mRagdollEnabled = Enabled;
+            RecreatePhysicsState();
+        }
+
+        if (!Enabled || std::ranges::any_of(mBodies, [](const FArticulatedBody& Body) {
+            return Body.mCanSimulate && Body.mInstance->ShouldSimulatePhysics();
+        })) {
+            return true;
+        }
+
+        mRagdollEnabled = false;
+        RecreatePhysicsState();
+
+        return false;
     }
 
     /**
@@ -867,6 +894,16 @@ namespace Engine {
         }
 
         mBodies.clear();
+
+        if (mArticulatedCollisionGroup != 0) {
+            PhysicsRuntime::FPhysicsScene* Scene{GetWorld() != nullptr ? GetWorld()->GetPhysicsScene() : nullptr};
+            if (Scene != nullptr) {
+                Scene->SetCollisionDisabledPairs(mArticulatedCollisionGroup, {});
+            }
+
+            mArticulatedCollisionGroup = 0;
+        }
+
         mPostPhysicsTick.SetTickEnabled(false);
     }
 
