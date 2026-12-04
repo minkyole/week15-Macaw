@@ -5,6 +5,7 @@
 #include "CoreUObject/Reflection/UClass.h"
 #include "Engine/APawn.h"
 #include "Engine/APlayerController.h"
+#include "Engine/Component/UMeshComponent.h"
 #include "Engine/Component/USkeletalMeshComponent.h"
 #include "Engine/Component/UStaticMeshComponent.h"
 #include "Engine/UWorld.h"
@@ -16,6 +17,15 @@ namespace Game {
 
     namespace {
         constexpr std::chrono::milliseconds MoveInterval{33};
+        constexpr float MeshSmoothingTime{0.1f};
+
+        void SetMeshRenderTransformOffset(Engine::APawn& Pawn, const FTransform& Offset) {
+            for (const auto& Component : Pawn.GetComponents()) {
+                if (auto* Mesh{CoreUObject::Cast<Engine::UMeshComponent>(Component.get())}) {
+                    Mesh->SetRenderTransformOffset(Offset);
+                }
+            }
+        }
 
         bool AddPawnMeshIfNeeded(Engine::APawn& Pawn) {
             for (const auto& Component : Pawn.GetComponents()) {
@@ -150,7 +160,7 @@ namespace Game {
             }
             mPawnChannels.erase(Channel);
         } else {
-            Channel->second.mTarget = Bunch.mState.mTransform;
+            Channel->second.mServerTransform = Bunch.mState.mTransform;
         }
         return true;
     }
@@ -166,7 +176,7 @@ namespace Game {
             return false;
         }
 
-        mPawnChannels.emplace(Bunch.mChannelId, FPawnChannel{CoreUObject::MakeObjectRef<Engine::APawn>(Pawn), State.mPlayerId, State.mPawnId, State.mTransform});
+        mPawnChannels.emplace(Bunch.mChannelId, FPawnChannel{CoreUObject::MakeObjectRef<Engine::APawn>(Pawn), State.mPlayerId, State.mPawnId, State.mTransform, State.mTransform.mLocation, State.mTransform.mRotation});
         mLastPawnChannelId = Bunch.mChannelId;
         return true;
     }
@@ -191,6 +201,9 @@ namespace Game {
         if (!Controller->ApplyReplicatedPawn(Pawn)) {
             return false;
         }
+        if (Pawn != nullptr) {
+            SetMeshRenderTransformOffset(*Pawn, FTransform{});
+        }
 
         mOwnedPawnChannelId = State.mPawnChannelId;
         mNextMoveTime = {};
@@ -198,14 +211,39 @@ namespace Game {
     }
 
     void FClientSession::UpdateTransforms(float DeltaTime) {
-        const float Alpha{std::clamp(DeltaTime * 25.0f, 0.0f, 1.0f)};
-        for (const auto& [ChannelId, Channel] : mPawnChannels) {
-            if (auto* Pawn{Channel.mPawn.Get()}) {
-                const FTransform Current{Pawn->GetActorTransform()};
-                const FTransform& Target{Channel.mTarget};
-                const FTransform Transform{Current.mLocation.Lerp(Target.mLocation, Alpha), Current.mRotation.Nlerp(Target.mRotation, Alpha), Target.mScale};
-                Pawn->SetActorTransform(Transform);
+        const float OwnedAlpha{std::clamp(DeltaTime * 25.0f, 0.0f, 1.0f)};
+        const float MeshAlpha{std::clamp(DeltaTime / MeshSmoothingTime, 0.0f, 1.0f)};
+        for (auto& [ChannelId, Channel] : mPawnChannels) {
+            auto* Pawn{Channel.mPawn.Get()};
+            if (Pawn == nullptr) {
+                continue;
             }
+            const auto& Target{Channel.mServerTransform};
+            const FTransform Current{Pawn->GetActorTransform()};
+            if (ChannelId == mOwnedPawnChannelId) {
+                const FTransform Transform{Current.mLocation.Lerp(Target.mLocation, OwnedAlpha), Current.mRotation.Nlerp(Target.mRotation, OwnedAlpha), Target.mScale};
+                Pawn->SetActorTransform(Transform);
+                Channel.mVisualLocation = Transform.mLocation;
+                Channel.mVisualRotation = Transform.mRotation;
+                continue;
+            }
+
+            if (!Current.Equals(Target)) {
+                Pawn->SetActorTransform(Target);
+            }
+
+            Channel.mVisualLocation = Channel.mVisualLocation.Lerp(Target.mLocation, MeshAlpha);
+            Channel.mVisualRotation = Channel.mVisualRotation.Slerp(Target.mRotation, MeshAlpha);
+            if (Channel.mVisualLocation.Equals(Target.mLocation) && Channel.mVisualRotation.Equals(Target.mRotation)) {
+                Channel.mVisualLocation = Target.mLocation;
+                Channel.mVisualRotation = Target.mRotation;
+                SetMeshRenderTransformOffset(*Pawn, FTransform{});
+                continue;
+            }
+
+            const FQuat RotationOffset{(Channel.mVisualRotation * Target.mRotation.Inverse()).Normalized()};
+            const FVector TranslationOffset{Channel.mVisualLocation - RotationOffset.RotateVector(Target.mLocation)};
+            SetMeshRenderTransformOffset(*Pawn, {TranslationOffset, RotationOffset, FVector{1.0f, 1.0f, 1.0f}});
         }
     }
 

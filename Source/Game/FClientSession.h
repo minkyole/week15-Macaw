@@ -27,7 +27,9 @@ namespace Game {
             CoreUObject::TObjectRef<Engine::APawn> mPawn{};
             Uint64 mPlayerId{};
             Core::FGuid mPawnId{Core::FGuid::Null()};
-            FTransform mTarget{};
+            FTransform mServerTransform{};
+            FVector mVisualLocation{};
+            FQuat mVisualRotation{};
         };
 
     public:
