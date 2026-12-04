@@ -18,7 +18,8 @@ namespace Game {
         constexpr std::size_t PawnOpenSize{sizeof(Uint64) + 16 + TransformSize};
         constexpr std::size_t BunchHeaderSize{sizeof(Uint32) + sizeof(Uint8) + sizeof(std::uint16_t)};
         constexpr std::size_t MaxPawnBunches{Game::MaxNetworkPlayers * 2};
-        constexpr std::size_t MoveSize{sizeof(Uint32) + 2 * sizeof(float) + 1};
+        constexpr std::size_t MoveSize{2 * sizeof(Uint32) + 2 * sizeof(float) + 1};
+        constexpr std::size_t OwnerMoveStateSize{2 * sizeof(Uint32) + TransformSize + 6 * sizeof(float) + 1};
         constexpr std::size_t MaxClassNameSize{255};
         constexpr std::size_t ControllerStateSize{16 + sizeof(Uint32)};
 
@@ -151,6 +152,7 @@ namespace Game {
     Core::FString EncodePlayerMove(const Game::FPlayerMove& Move) {
         Core::FString Payload{};
         WriteInteger(Payload, Move.mPawnChannelId, sizeof(Uint32));
+        WriteInteger(Payload, Move.mSequence, sizeof(Uint32));
         WriteFloat(Payload, Move.mDirection.x);
         WriteFloat(Payload, Move.mDirection.y);
         WriteInteger(Payload, Move.mJump ? 1 : 0, 1);
@@ -163,13 +165,51 @@ namespace Game {
         }
 
         const auto PawnChannelId{static_cast<Uint32>(ReadInteger(Payload, sizeof(Uint32)))};
+        const auto Sequence{static_cast<Uint32>(ReadInteger(Payload, sizeof(Uint32)))};
         const FVector Direction{ReadFloat(Payload), ReadFloat(Payload), 0.0f};
         const auto Jump{ReadInteger(Payload, 1)};
-        if (PawnChannelId == 0 || !Direction.IsFinite() || Direction.LengthSquared() > 1.001f || Jump > 1) {
+        if (PawnChannelId == 0 || Sequence == 0 || !Direction.IsFinite() || Direction.LengthSquared() > 1.001f || Jump > 1) {
             return false;
         }
 
-        Move = {PawnChannelId, Direction.ClampedLength(1.0f), Jump != 0};
+        Move = {PawnChannelId, Sequence, Direction.ClampedLength(1.0f), Jump != 0};
+        return true;
+    }
+
+    Core::FString EncodeOwnerMoveState(const Game::FOwnerMoveState& State) {
+        const auto& MoveState{State.mState};
+        Core::FString Payload{};
+        WriteInteger(Payload, State.mPawnChannelId, sizeof(Uint32));
+        WriteInteger(Payload, State.mLastProcessedMove, sizeof(Uint32));
+        WriteTransform(Payload, MoveState.mTransform);
+        for (const auto& Vector : {MoveState.mVelocity, MoveState.mFloorNormal}) {
+            WriteFloat(Payload, Vector.x);
+            WriteFloat(Payload, Vector.y);
+            WriteFloat(Payload, Vector.z);
+        }
+        WriteInteger(Payload, static_cast<Uint8>(MoveState.mMovementMode), 1);
+        return Payload;
+    }
+
+    bool DecodeOwnerMoveState(std::string_view Payload, Game::FOwnerMoveState& State) {
+        if (Payload.size() != OwnerMoveStateSize) {
+            return false;
+        }
+
+        Game::FOwnerMoveState Decoded{};
+        Decoded.mPawnChannelId = static_cast<Uint32>(ReadInteger(Payload, sizeof(Uint32)));
+        Decoded.mLastProcessedMove = static_cast<Uint32>(ReadInteger(Payload, sizeof(Uint32)));
+        auto& MoveState{Decoded.mState};
+        MoveState.mTransform = ReadTransform(Payload);
+        MoveState.mVelocity = {ReadFloat(Payload), ReadFloat(Payload), ReadFloat(Payload)};
+        MoveState.mFloorNormal = {ReadFloat(Payload), ReadFloat(Payload), ReadFloat(Payload)};
+        const auto Mode{ReadInteger(Payload, 1)};
+        if (Decoded.mPawnChannelId == 0 || !MoveState.mTransform.IsValid() || !MoveState.mVelocity.IsFinite() || !MoveState.mFloorNormal.IsFinite() || MoveState.mFloorNormal.LengthSquared() > 1.001f || Mode > static_cast<Uint8>(Engine::EMovementMode::Flying)) {
+            return false;
+        }
+
+        MoveState.mMovementMode = static_cast<Engine::EMovementMode>(Mode);
+        State = Decoded;
         return true;
     }
 

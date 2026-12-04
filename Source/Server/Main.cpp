@@ -66,7 +66,7 @@ namespace {
 
             const Core::FScopedStatFrame StatFrame{};
             Core::FString NetworkError{};
-            if (!Session.Tick(NetworkError)) {
+            if (!Session.Tick(DeltaTime.GetBase(), NetworkError)) {
                 return ReportFailure(NetworkError);
             }
             Engine.Tick(DeltaTime, false);

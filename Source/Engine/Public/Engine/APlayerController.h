@@ -67,11 +67,11 @@ namespace Engine {
 		bool ApplyReplicatedPawn(Engine::APawn* Pawn);
 		const FVector& GetClientMoveDirection() const;
 		bool ConsumeClientJumpInput();
+		void UpdateOwningClientCamera();
 
 	private:
 		friend class UWorld;
 		void ProcessOwningClientInput(const Core::FInput& Input);
-		void UpdateOwningClientCamera();
 
 	private:
 		UPROPERTY(Edit, Serialize, Category = "Input", Getter = GetInputMode, Setter = SetInputMode)

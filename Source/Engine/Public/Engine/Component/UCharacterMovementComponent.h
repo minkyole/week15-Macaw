@@ -3,7 +3,7 @@
 #include "Core/ReflectionMacros.h"
 #include "Core/Types.h"
 #include "Engine/Component/UPawnMovementComponent.h"
-#include "Engine/EMovementMode.h"
+#include "Engine/FCharacterMoveState.h"
 #include "UCharacterMovementComponent.generated.h"
 
 namespace Engine {
@@ -22,6 +22,11 @@ namespace Engine {
 		void Tick(float DeltaTime) override;
 		void EndPlay() override;
 		void StopMovementImmediately() override;
+
+		void SetNetworkDriven(bool Enabled);
+		void SimulateNetworkMove(float DeltaTime, const FVector& InputVector);
+		Engine::FCharacterMoveState GetMoveState() const;
+		bool ApplyMoveState(const Engine::FCharacterMoveState& State);
 
 		Engine::EMovementMode GetMovementMode() const;
 		bool SetMovementMode(Engine::EMovementMode Mode);
@@ -61,6 +66,7 @@ namespace Engine {
 		bool SetRotationRateYaw(float RateDegreesPerSecond);
 
 	private:
+		void SimulateMove(float DeltaTime, const FVector& InputVector);
 		FQuat ComputeNextRotation(const FQuat& CurrentRotation, const FVector& HorizontalVelocity, float DeltaTime) const;
 		void SimulateWalking(float DeltaTime, const FVector& InputVector);
 		void SimulateFalling(float DeltaTime, const FVector& InputVector);
@@ -98,6 +104,7 @@ namespace Engine {
 		float mRotationRateYaw{540.0f};
 
 		FVector mWalkingFloorNormal{0.0f, 0.0f, 1.0f};
+		bool mNetworkDriven{};
 	};
 
 }

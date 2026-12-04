@@ -471,7 +471,7 @@ namespace Editor {
         }
     }
 
-    void Editor::FPlayInEditorSession::TickListenServer(bool AfterWorldTick) {
+    void Editor::FPlayInEditorSession::TickListenServer(bool AfterWorldTick, float DeltaTime) {
         if (!IsListenServerActive()) {
             return;
         }
@@ -482,7 +482,7 @@ namespace Editor {
         }
 
         Core::FString Error{};
-        if (AfterWorldTick ? !mListenServer->ReplicatePawns(Error) : !mListenServer->Tick(Error)) {
+        if (AfterWorldTick ? !mListenServer->ReplicatePawns(Error) : !mListenServer->Tick(DeltaTime, Error)) {
             mContext->AddLog(Error);
             Stop();
         } else if (AfterWorldTick) {

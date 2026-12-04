@@ -7,7 +7,9 @@
 #include "Core/Log/Log.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "CoreUObject/Reflection/UClass.h"
+#include "Engine/ACharacter.h"
 #include "Engine/APawn.h"
+#include "Engine/Component/UCharacterMovementComponent.h"
 #include "Engine/Component/UShapeComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/FProject.h"
@@ -142,6 +144,12 @@ namespace Game {
         }
 
         return true;
+    }
+
+    Engine::UCharacterMovementComponent* FindNetworkCharacterMovement(const Engine::APawn* Pawn) {
+        const auto* Character{CoreUObject::Cast<Engine::ACharacter>(Pawn)};
+        auto* Movement{Character != nullptr ? Character->GetCharacterMovement() : nullptr};
+        return Movement != nullptr && Movement->GetUpdatedComponent() != nullptr && Movement->GetUpdatedComponent() == Pawn->GetRootComponent() ? Movement : nullptr;
     }
 
     void PublishEditorWorld(Core::FEditorPlayChannel& Channel, const Engine::UWorld& World, std::string_view Scene) {

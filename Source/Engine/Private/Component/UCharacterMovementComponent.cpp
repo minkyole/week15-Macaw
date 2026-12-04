@@ -5,6 +5,7 @@
 #include "Engine/Collision/FHitResult.h"
 #include "Engine/Component/USceneComponent.h"
 #include "Engine/UWorld.h"
+#include "Engine/UWorldSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -51,13 +52,52 @@ namespace Engine {
 		Engine::UWorld* World{GetWorld()};
 		const Core::FTime FrameTime{Core::FTime::FromBase(DeltaTime)};
 
-		if (World == nullptr || (World->GetWorldType() != Engine::EWorldType::Game && World->GetWorldType() != Engine::EWorldType::PIE) || !HasBegunPlay() || ShouldSkipUpdate(FrameTime)) {
+		if (mNetworkDriven || World == nullptr || (World->GetWorldType() != Engine::EWorldType::Game && World->GetWorldType() != Engine::EWorldType::PIE) || !HasBegunPlay() || ShouldSkipUpdate(FrameTime)) {
 			return;
 		}
 
-		const FVector InputVector{ConsumeInputVector()};
 		Engine::UWorld::FDispatchScope Scope{World};
+		SimulateMove(DeltaTime, ConsumeInputVector());
+	}
 
+	void UCharacterMovementComponent::SetNetworkDriven(bool Enabled) {
+		mNetworkDriven = Enabled;
+	}
+
+	void UCharacterMovementComponent::SimulateNetworkMove(float DeltaTime, const FVector& InputVector) {
+		Engine::UWorld* World{GetWorld()};
+		if (World == nullptr) {
+			return;
+		}
+
+		const auto* Settings{World->GetWorldSettings()};
+		const float StepTime{Settings != nullptr ? DeltaTime * Settings->GetTimeDilation() : DeltaTime};
+		if (ShouldSkipUpdate(Core::FTime::FromBase(StepTime))) {
+			return;
+		}
+
+		Engine::UWorld::FDispatchScope Scope{World};
+		AddInputVector(InputVector);
+		SimulateMove(StepTime, ConsumeInputVector());
+	}
+
+	Engine::FCharacterMoveState UCharacterMovementComponent::GetMoveState() const {
+		const auto* Updated{GetUpdatedComponent()};
+		return {Updated != nullptr ? Updated->GetTransform() : FTransform{}, GetVelocity(), mWalkingFloorNormal, mMovementMode};
+	}
+
+	bool UCharacterMovementComponent::ApplyMoveState(const Engine::FCharacterMoveState& State) {
+		auto* Updated{GetUpdatedComponent()};
+		if (Updated == nullptr || !Updated->SetTransform(State.mTransform) || !SetVelocity(State.mVelocity)) {
+			return false;
+		}
+
+		mMovementMode = State.mMovementMode;
+		mWalkingFloorNormal = State.mFloorNormal;
+		return true;
+	}
+
+	void UCharacterMovementComponent::SimulateMove(float DeltaTime, const FVector& InputVector) {
 		switch (mMovementMode) {
 			case Engine::EMovementMode::Walking:
 				SimulateWalking(DeltaTime, InputVector);
@@ -75,6 +115,7 @@ namespace Engine {
 	}
 
 	void UCharacterMovementComponent::EndPlay() {
+		mNetworkDriven = false;
 		StopMovementImmediately();
 		Engine::UPawnMovementComponent::EndPlay();
 	}

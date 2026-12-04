@@ -3,6 +3,7 @@
 #include "Core/Guid.h"
 #include "Core/Math/FTransform.h"
 #include "Core/Types.h"
+#include "Engine/FCharacterMoveState.h"
 
 #include <chrono>
 #include <span>
@@ -14,15 +15,25 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/6"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/7"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
     inline constexpr int PawnSnapshotRate{60};
     inline constexpr std::chrono::duration<double> PawnSnapshotInterval{1.0 / PawnSnapshotRate};
+    inline constexpr float PlayerMoveStep{static_cast<float>(PawnSnapshotInterval.count())};
+    inline constexpr std::size_t MaxPendingPlayerMoves{120};
+    inline constexpr std::size_t MaxPlayerMoveStepsPerFrame{4};
 
     struct FPlayerMove {
         Uint32 mPawnChannelId{};
+        Uint32 mSequence{};
         FVector mDirection{};
         bool mJump{};
+    };
+
+    struct FOwnerMoveState {
+        Uint32 mPawnChannelId{};
+        Uint32 mLastProcessedMove{};
+        Engine::FCharacterMoveState mState{};
     };
 
     struct FPlayerControllerState {
@@ -53,6 +64,8 @@ namespace Game {
     Core::FString DescribeNetMap(const Engine::FProject& Project, const Core::FString& Scene, Core::FString& Error);
     Core::FString EncodePlayerMove(const Game::FPlayerMove& Move);
     bool DecodePlayerMove(std::string_view Payload, Game::FPlayerMove& Move);
+    Core::FString EncodeOwnerMoveState(const Game::FOwnerMoveState& State);
+    bool DecodeOwnerMoveState(std::string_view Payload, Game::FOwnerMoveState& State);
     Core::FString EncodePlayerControllerState(const Game::FPlayerControllerState& State);
     bool DecodePlayerControllerState(std::string_view Payload, Game::FPlayerControllerState& State);
     Core::FString EncodePawnBunches(Uint64 ServerTimeMicroseconds, std::span<const Game::FPawnBunch> Bunches);

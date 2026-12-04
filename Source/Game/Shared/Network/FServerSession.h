@@ -5,12 +5,14 @@
 #include "Network/NetTransport.h"
 
 #include <chrono>
+#include <deque>
 #include <vector>
 
 namespace Engine {
     class APawn;
     class APlayerController;
     class FProject;
+    class UCharacterMovementComponent;
     class UEngine;
     class UWorld;
 }
@@ -41,6 +43,10 @@ namespace Game {
             std::chrono::steady_clock::time_point mDeadline{};
             std::chrono::steady_clock::time_point mLastMoveTime{};
             Game::FPlayerMove mMove{};
+            CoreUObject::TObjectRef<Engine::UCharacterMovementComponent> mNetworkMovement{};
+            std::deque<Game::FPlayerMove> mPendingMoves{};
+            Uint32 mLastReceivedMove{};
+            Uint32 mLastProcessedMove{};
             Game::FServerSession::EState mState{Game::FServerSession::EState::AwaitHello};
             Uint64 mPlayerId{};
             Core::TArray<Game::FServerSession::FPawnChannel> mPawnChannels{};
@@ -57,7 +63,7 @@ namespace Game {
     public:
         bool Listen(const Game::FLaunchOptions& Options, Core::FString& Error);
         std::uint16_t GetListenPort() const;
-        bool Tick(Core::FString& Error);
+        bool Tick(float DeltaTime, Core::FString& Error);
         bool ReplicatePawns(Core::FString& Error);
 
     private:
@@ -67,7 +73,7 @@ namespace Game {
         bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
         bool CompleteLogin(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         Engine::APawn* GetPawnForMove(const Game::FServerSession::FPeer& Peer, Uint32 PawnChannelId) const;
-        void ApplyPlayerMove(Game::FServerSession::FPeer& Peer);
+        void ApplyPlayerMove(Game::FServerSession::FPeer& Peer, std::size_t Steps);
         bool Reject(Game::FServerSession::FPeer& Peer, std::string_view Reason);
         void RemovePlayer(Game::FServerSession::FPeer& Peer);
 
@@ -81,6 +87,7 @@ namespace Game {
         Core::FString mMapOffer{};
         Uint64 mGeneration{};
         Uint64 mLastPlayerId{};
+        float mMoveAccumulator{};
         bool mHasLocalPlayer{};
     };
 

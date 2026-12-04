@@ -168,7 +168,7 @@ namespace Editor {
          */
         void Update();
         void UpdateMultiplayer();
-        void TickListenServer(bool AfterWorldTick);
+        void TickListenServer(bool AfterWorldTick, float DeltaTime);
 
         /**
          * @brief PIE 게임 뷰포트에 프레임 입력과 경과 시간을 전달합니다.
