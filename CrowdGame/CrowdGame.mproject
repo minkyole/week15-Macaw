@@ -1,7 +1,7 @@
 {
     "Version": 4,
     "Name": "CrowdGame",
-    "StartupScene": "Maps/Village120.masset",
+    "StartupScene": "Maps/Lobby.masset",
     "MultiplayerStartupScene": "Maps/NetworkMain.masset",
     "DefaultPlayerCharacter": {
         "SkeletalMesh": "Characters/Ch38_nonPBR/Ch38_nonPBR.masset",
