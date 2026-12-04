@@ -10,6 +10,8 @@
 #include "Engine/FPrimitiveSceneProxy.h"
 #include "PhysicsRuntime/FClothSimulData.h"
 
+#include <span>
+
 namespace Asset {
     class USkeletalMesh;
 }
@@ -54,6 +56,13 @@ namespace Engine {
          * @return 캡처한 포즈의 변경 번호입니다.
          */
         Core::FRevision GetPoseRevision() const;
+
+        /**
+         * @brief 프록시를 다시 만들지 않고 스키닝 행렬과 포즈 개정을 교체합니다.
+         * @param[in] SkinMatrices 본 인덱스 순서의 스키닝 행렬입니다.
+         * @param[in] PoseRevision 새 포즈 개정입니다.
+         */
+        void SetPose(std::span<const FMatrix> SkinMatrices, Core::FRevision PoseRevision);
 
         /**
          * @brief 천 섹션을 그리는 데 필요한 시뮬레이션 결과를 프록시에 복사합니다.
