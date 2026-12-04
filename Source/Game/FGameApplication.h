@@ -87,7 +87,14 @@ namespace Game {
          */
         bool UpdateCapture(bool BeforeDraw);
 
+        /**
+         * @brief 창이 포커스를 가진 동안 커서를 숨기고 창 중앙에 고정해 상대 이동만 게임에 전달합니다.
+         * @details Esc로 커서를 풀고, 창 안을 왼쪽 클릭하면 다시 고정합니다.
+         */
+        void UpdateMouseCapture(bool LoadingScene);
+
         Game::FCaptureOptions mCapture{};
+        bool mWantsMouseCapture{true};
         Core::TArray<FCaptureView> mCaptureViews{};
         Uint64 mCaptureFrame{};
 
