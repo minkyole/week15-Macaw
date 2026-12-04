@@ -136,6 +136,17 @@ namespace Renderer {
          */
         static Index_t GetClothAssetIndex(const Renderer::FScenePrimitive& Primitive, Index_t SubMeshIndex);
 
+        /**
+         * @brief 단순화 오차가 카메라 화면에서 1픽셀 이하인 가장 거친 LOD를 고릅니다.
+         * @details 언리얼은 LOD 오차(MaxDeviation)가 허용 픽셀 오차가 되는 거리로 화면 크기 기준을 정합니다(StaticMesh.cpp:3064, SceneManagement.cpp:966).
+         *          그림자 패스도 카메라 기준으로 고르므로 표면과 그림자가 같은 LOD를 씁니다.
+         * @param[in] Primitive 그릴 프리미티브입니다.
+         * @param[in] Mesh 그릴 메시입니다.
+         * @param[in] Family 카메라 뷰가 있는 뷰 패밀리입니다.
+         * @return 사용할 LOD 번호입니다.
+         */
+        Index_t SelectLod(const Renderer::FScenePrimitive& Primitive, const Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family) const;
+
     private:
         void AddParticleCommands(const Renderer::FScenePrimitive& Primitive, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives);
 

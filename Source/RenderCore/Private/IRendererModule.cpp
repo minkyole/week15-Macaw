@@ -64,6 +64,19 @@ namespace RenderCore {
     }
 
     /**
+     * @brief 거리에 따라 단순화한 메시 LOD를 고르는지 반환합니다.
+     */
+    bool RenderCore::IRendererModule::IsMeshLodEnabled() const {
+        return false;
+    }
+
+    /**
+     * @brief 거리에 따라 단순화한 메시 LOD를 고를지 정합니다.
+     */
+    void RenderCore::IRendererModule::SetMeshLodEnabled(bool) {
+    }
+
+    /**
      * @brief 폰트 메트릭으로 텍스트의 로컬 평면 경계를 계산합니다.
      */
     bool RenderCore::IRendererModule::GetTextBounds(const Core::FString&, FVector2&, FVector2&) const {

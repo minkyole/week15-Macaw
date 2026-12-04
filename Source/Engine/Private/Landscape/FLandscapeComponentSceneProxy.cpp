@@ -85,6 +85,9 @@ namespace {
             return {};
         }
 
+        // 지형은 타일별 격자 LOD를 따로 고르므로 메시 단순화 LOD를 만들지 않습니다.
+        Mesh->SetGeneratedLodsEnabled(false);
+
         return Mesh;
     }
 
