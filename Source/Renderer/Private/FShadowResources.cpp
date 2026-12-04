@@ -248,6 +248,49 @@ namespace Renderer {
             return Cull;
         }
 
+        /**
+         * @brief 이번 프레임에 이 캐스케이드를 반드시 다시 그려야 하는 차례인지 정합니다.
+         * @details 0번은 매 프레임, 1번은 짝수 프레임, 2번 이후는 4프레임마다 그리되 짝·홀 번호를 1·3번째 프레임에 엇갈려 놓아
+         *          한 프레임에 0번 외 캐스케이드가 하나만 그려지게 합니다.
+         */
+        bool IsCascadeDue(Index_t Cascade, Uint64 Frame) {
+            if (Cascade == 0) {
+                return true;
+            }
+
+            if (Cascade == 1) {
+                return Frame % 2 == 0;
+            }
+
+            return Frame % 4 == (Cascade % 2 == 0 ? 1u : 3u);
+        }
+
+        /**
+         * @brief 깊이 내용과 관계없는 샘플링 값까지 같아 예전 타일을 그대로 쓸 수 있는지 검사합니다. 행렬과 캐스케이드 거리는 비교하지 않습니다.
+         */
+        bool HasSameSampling(const Renderer::FGpuShadow& First, const Renderer::FGpuShadow& Second) {
+            return First.mAtlasRectangle == Second.mAtlasRectangle && First.mSharpen == Second.mSharpen && First.mInverseAtlasSize == Second.mInverseAtlasSize && First.mReceiverTransition == Second.mReceiverTransition && First.mReceiverBias == Second.mReceiverBias && First.mSoftness == Second.mSoftness;
+        }
+
+        /**
+         * @brief 현재 카메라의 캐스케이드 구간(절두체 조각의 꼭짓점 8개)이 예전 투영 안에 들어가는지 검사합니다.
+         * @details 가장자리는 새 투영이 남겨 두는 여백과 같은 4텍셀을 빼고 검사해 PCF 필터가 타일 밖을 읽지 않게 합니다.
+         */
+        bool CascadeCovers(const FMatrix& ViewProjection, const Engine::FSceneView& View, float NearDistance, float FarDistance, Uint32 Resolution) {
+            constexpr float MarginTexels{4.0f};
+            const float Limit{1.0f - 2.0f * MarginTexels / static_cast<float>(Resolution)};
+
+            for (const FVector& Corner : GetCascadeCorners(View, NearDistance, FarDistance)) {
+                const FVector4 Clip{FVector4{View.mLocation + Corner, 1.0f} * ViewProjection};
+
+                if (std::abs(Clip.x) > Limit * Clip.w || std::abs(Clip.y) > Limit * Clip.w || Clip.z < 0.0f || Clip.z > Clip.w) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         void SetupDirectionalCascade(const Engine::FSceneView& View, const Engine::FLightSceneProxy& Light, const RenderCore::FShadowSettings& Settings, float NearDistance, float FarDistance, Uint32 Resolution, bool FarCascade, FGpuShadow& Map, FDirectionalShadowCull& Cull, Core::TStaticArray<FVector4, 2>& DepthConstants) {
             const FVector Direction{Light.mDirection.Normalized()};
             const FVector Forward{View.mForward.Normalized()};
@@ -393,6 +436,7 @@ namespace Renderer {
         mPreview = std::move(Preview);
         mTileCache.Clear();
         mCasterSignatures.clear();
+        mCascadeCache.clear();
         mPreviewDirty = true;
 
         return true;
@@ -551,6 +595,20 @@ namespace Renderer {
                     Tile.mSlopeBiasPreset = Engine::EShadowBiasPreset::Level0;
                     SetupDirectionalCascade(View, Light, mSettings, SplitNear, std::max(SplitNear + MinimumCascadeSpan, ProjectionFar), Resolution, FarCascade, Map, Tile.mDirectionalCull.emplace(), Tile.mDepthConstants);
                     Map.mCascade = {SplitNear, ProjectionFar, SplitFar, FadeStart};
+
+                    if (mCascadeCache.size() <= Face) {
+                        mCascadeCache.resize(Face + 1);
+                    }
+
+                    // 쉬는 차례이고 입력이 같으며 지금 카메라 구간이 예전 투영 안에 있으면, 예전 행렬로 예전 깊이를 샘플링합니다.
+                    // 캐스케이드 거리(mCascade)는 지금 카메라 기준 값을 그대로 써서 어느 캐스케이드를 고를지는 매 프레임 정확하게 둡니다.
+                    const FCascadeCache& Cached{mCascadeCache[Face]};
+                    const bool SameInputs{Cached.mValid && Cached.mLightId == Light.mId && Cached.mBlock == Block && Cached.mDepthConstants == Tile.mDepthConstants && HasSameSampling(Cached.mMap, Map)};
+
+                    if (mSettings.mThrottleFarCascades && !IsCascadeDue(Face, mFrameNumber) && SameInputs && CascadeCovers(Cached.mMap.mViewProjection, View, SplitNear, ProjectionFar, Resolution)) {
+                        Map.mViewProjection = Cached.mMap.mViewProjection;
+                        Tile.mReuseCascade = true;
+                    }
                 } else {
                     const Core::TStaticArray<FVector, 6> Directions{{{1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}}};
                     const FVector Direction{Light.mType == Engine::ELightType::Point ? Directions[Face] : Light.mDirection};
@@ -763,6 +821,7 @@ namespace Renderer {
      */
     void Renderer::FShadowResources::BeginFrame() {
         mTileCache.BeginFrame();
+        ++mFrameNumber;
     }
 
     const FDirectionalShadowCull* FShadowResources::GetDirectionalShadowCull(Index_t Index) const {
@@ -804,7 +863,11 @@ namespace Renderer {
      * @brief 아틀라스 타일이 이미 같은 입력으로 그려져 있는지 검사합니다.
      */
     bool Renderer::FShadowResources::IsTileCurrent(Index_t Index, const Renderer::FShadowTileStamp& Stamp) {
-        return mSettings.mCacheWholeSceneShadows && !mTileDepths[Index].mDirectionalCull.has_value() && mTileCache.Find(MakeTileKey(Index), Stamp) != nullptr;
+        if (mTileDepths[Index].mDirectionalCull.has_value()) {
+            return mTileDepths[Index].mReuseCascade;
+        }
+
+        return mSettings.mCacheWholeSceneShadows && mTileCache.Find(MakeTileKey(Index), Stamp) != nullptr;
     }
 
     /**
@@ -815,7 +878,23 @@ namespace Renderer {
         mTileCache.InvalidateIf([&Block](const Renderer::FShadowTileKey&, const Renderer::FShadowTileStamp& Cached) {
             return Cached.mBlock.Overlaps(Block);
         });
-        if (!mTileDepths[Index].mDirectionalCull.has_value()) {
+        const bool Directional{mTileDepths[Index].mDirectionalCull.has_value()};
+        const Index_t Cascade{Directional ? Index - mDirectionalShadowStart : InvalidIndex};
+
+        // 이 블록에 겹쳐 있던 다른 캐스케이드의 깊이는 방금 덮어썼으므로 재사용하지 못하게 합니다.
+        for (Index_t Other{}; Other < mCascadeCache.size(); ++Other) {
+            if (Other != Cascade && mCascadeCache[Other].mValid && mCascadeCache[Other].mBlock.Overlaps(Block)) {
+                mCascadeCache[Other].mValid = false;
+            }
+        }
+
+        if (Directional) {
+            if (mCascadeCache.size() <= Cascade) {
+                mCascadeCache.resize(Cascade + 1);
+            }
+
+            mCascadeCache[Cascade] = {true, mTiles[Index].mLightId, Block, mMaps[Index], mTileDepths[Index].mDepthConstants};
+        } else {
             mTileCache.Commit(MakeTileKey(Index), Stamp, {});
         }
 

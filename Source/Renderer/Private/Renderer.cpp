@@ -2132,7 +2132,20 @@ namespace Renderer {
             }
         }
 
+        static Core::FStat GpuCascades{"gpu", "Shadow depths (CSM)", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat RedrawnCascades{"shadow", "Redrawn CSM cascades"};
+        // 방향광 캐스케이드는 Build가 연속으로 쌓으므로 첫 캐스케이드에서 열고 마지막 캐스케이드 뒤에서 닫습니다.
+        std::optional<Renderer::FGpuScope> CascadeScope{};
+
         for (Index_t Index{}; Index < Maps.size(); ++Index) {
+            const bool Cascade{mShadowResources->GetDirectionalShadowCull(Index) != nullptr};
+
+            if (Cascade && !CascadeScope.has_value()) {
+                CascadeScope.emplace(mGpuProfiler.get(), mContext.Get(), GpuCascades);
+            } else if (!Cascade && CascadeScope.has_value()) {
+                CascadeScope.reset();
+            }
+
             const Renderer::FShadowTileStamp Stamp{mShadowResources->MakeTileStamp(Index, DepthShaderRevision, LandscapeLods.mShadowRevision)};
 
             if (mShadowResources->IsTileCurrent(Index, Stamp)) {
@@ -2153,9 +2166,11 @@ namespace Renderer {
 
             if (DepthPipeline != nullptr && DrawMeshPass(*mShadowDepthPass, Scene, Family, ShadowParameters)) {
                 mShadowResources->CommitTile(Index, Stamp);
+                RedrawnCascades.Add(Cascade ? 1.0 : 0.0);
             }
         }
 
+        CascadeScope.reset();
         mShadowResources->UnbindDepth(mContext.Get());
     }
 

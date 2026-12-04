@@ -118,6 +118,23 @@ namespace Renderer {
              * @brief 이 타일 절두체 안 캐스터들의 해시이며 타일 스탬프에 들어갑니다. 방향광 캐스케이드는 캐시하지 않으므로 0입니다.
              */
             Uint64 mCasterSignature{};
+
+            /**
+             * @brief 방향광 캐스케이드가 이번 프레임에 쉬어서, 마지막에 그린 깊이와 행렬을 그대로 쓰는지 여부입니다.
+             */
+            bool mReuseCascade{};
+        };
+
+        /**
+         * @brief 방향광 캐스케이드마다 마지막으로 그린 타일의 블록·행렬·깊이 상수입니다.
+         * @details 갱신을 쉬는 프레임에는 이 행렬로 예전 깊이를 샘플링합니다. 행렬은 월드 공간 기준이므로 카메라 구간이 이 투영 안에 있으면 그대로 맞습니다.
+         */
+        struct FCascadeCache {
+            bool mValid{};
+            Core::FGuid mLightId{};
+            Renderer::FShadowAtlasBlock mBlock{};
+            Renderer::FGpuShadow mMap{};
+            Core::TStaticArray<FVector4, 2> mDepthConstants{};
         };
 
         /**
@@ -337,6 +354,16 @@ namespace Renderer {
          * @brief 타일별로 마지막에 계산한 캐스터 해시입니다.
          */
         Core::TMap<Renderer::FShadowTileKey, FCasterSignature, Renderer::FShadowTileKeyHash> mCasterSignatures{};
+
+        /**
+         * @brief 방향광 캐스케이드 번호별로 마지막에 그린 상태입니다.
+         */
+        Core::TArray<FCascadeCache> mCascadeCache{};
+
+        /**
+         * @brief BeginFrame마다 1씩 늘어 캐스케이드 갱신 차례를 정하는 프레임 번호입니다.
+         */
+        Uint64 mFrameNumber{};
 
         /**
          * @brief 미리보기에 표시할 광원별 아틀라스 타일 목록입니다.
