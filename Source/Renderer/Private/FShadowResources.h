@@ -124,6 +124,12 @@ namespace Renderer {
              * @brief 방향광 캐스케이드가 이번 프레임에 쉬어서, 마지막에 그린 깊이와 행렬을 그대로 쓰는지 여부입니다.
              */
             bool mReuseCascade{};
+
+            /**
+             * @brief 이 캐스케이드를 그릴 때 컬링 볼륨 안 캐스터들의 해시와 그때의 장면 캐스터 개정입니다. 쉬는 프레임에 캐스터가 움직였는지 비교합니다.
+             */
+            Uint64 mCascadeCasters{};
+            Core::FRevision mCascadeSceneCasters{};
         };
 
         /**
@@ -136,6 +142,14 @@ namespace Renderer {
             Renderer::FShadowAtlasBlock mBlock{};
             Renderer::FGpuShadow mMap{};
             Core::TStaticArray<FVector4, 2> mDepthConstants{};
+
+            /**
+             * @brief 예전 깊이를 그린 컬링 볼륨과 그 안 캐스터들의 해시·장면 캐스터 개정입니다.
+             * @details 장면 개정이 그대로면 아무 캐스터도 바뀌지 않았고, 달라졌으면 같은 볼륨으로 해시를 다시 구해 예전 깊이가 지금 캐스터와 같은지 확인합니다.
+             */
+            std::optional<FDirectionalShadowCull> mCull{};
+            Uint64 mCasters{};
+            Core::FRevision mSceneCasters{};
         };
 
         /**

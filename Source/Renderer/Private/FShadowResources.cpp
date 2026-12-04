@@ -254,6 +254,27 @@ namespace Renderer {
          * @details 0번은 매 프레임, 1번은 짝수 프레임, 2번 이후는 4프레임마다 그리되 짝·홀 번호를 1·3번째 프레임에 엇갈려 놓아
          *          한 프레임에 0번 외 캐스케이드가 하나만 그려지게 합니다.
          */
+        /**
+         * @brief 캐스케이드 컬링 볼륨 안 그림자 캐스터의 식별자와 그림자 개정(위치·포즈·머티리얼)을 섞은 해시입니다.
+         * @details 합은 순서와 무관하므로 장면 배열 순서가 바뀌어도 같은 값이 나옵니다.
+         */
+        Uint64 GetCascadeCasterSignature(const Renderer::FScene& Scene, const FDirectionalShadowCull& Cull) {
+            Uint64 Sum{};
+            Uint64 Count{};
+
+            for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
+                if (!Renderer::FScene::IsShadowDepthCaster(Primitive) || !Cull.Intersects(Primitive.mProxy->mBounds, Primitive.mProxy->mCastFarShadow)) {
+                    continue;
+                }
+
+                const Uint64 Identity{static_cast<Uint64>(Core::FGuidHash{}(Primitive.mProxy->mId))};
+                Sum += MixBits(Identity ^ MixBits(Renderer::FScene::GetShadowStateRevision(Primitive)));
+                ++Count;
+            }
+
+            return MixBits(Sum + MixBits(Count + 1));
+        }
+
         bool IsCascadeDue(Index_t Cascade, Uint64 Frame) {
             if (Cascade == 0) {
                 return true;
@@ -615,9 +636,18 @@ namespace Renderer {
                     const FCascadeCache& Cached{mCascadeCache[Face]};
                     const bool SameInputs{Cached.mValid && Cached.mLightId == Light.mId && Cached.mBlock == Block && Cached.mDepthConstants == Tile.mDepthConstants && HasSameSampling(Cached.mMap, Map)};
 
-                    if (mSettings.mThrottleFarCascades && !IsCascadeDue(Face, mFrameNumber) && SameInputs && CascadeCovers(Cached.mMap.mViewProjection, View, SplitNear, ProjectionFar, Resolution)) {
+                    // 예전 깊이 안의 캐스터가 움직였거나 포즈가 바뀌었으면 쉬는 차례라도 다시 그립니다. 예전 깊이를 쓰면 움직이는 캐릭터의 그림자가 프레임마다 지금 위치와 예전 위치를 오갑니다.
+                    // 언리얼도 캐시한 그림자에는 정적 프리미티브만 두고 움직이는 프리미티브는 매 프레임 그립니다(ShadowRendering.h의 SDCM_MovablePrimitivesOnly).
+                    const auto CastersUnchanged{[&] {
+                        return Cached.mCull.has_value() && (Cached.mSceneCasters == Scene.GetCasterRevision() || GetCascadeCasterSignature(Scene, *Cached.mCull) == Cached.mCasters);
+                    }};
+
+                    if (mSettings.mThrottleFarCascades && !IsCascadeDue(Face, mFrameNumber) && SameInputs && CascadeCovers(Cached.mMap.mViewProjection, View, SplitNear, ProjectionFar, Resolution) && CastersUnchanged()) {
                         Map.mViewProjection = Cached.mMap.mViewProjection;
                         Tile.mReuseCascade = true;
+                    } else if (mSettings.mThrottleFarCascades && Face > 0) {
+                        Tile.mCascadeCasters = GetCascadeCasterSignature(Scene, *Tile.mDirectionalCull);
+                        Tile.mCascadeSceneCasters = Scene.GetCasterRevision();
                     }
                 } else {
                     const Core::TStaticArray<FVector, 6> Directions{{{1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}}};
@@ -904,7 +934,8 @@ namespace Renderer {
                 mCascadeCache.resize(Cascade + 1);
             }
 
-            mCascadeCache[Cascade] = {true, mTiles[Index].mLightId, Block, mMaps[Index], mTileDepths[Index].mDepthConstants};
+            const FTileDepth& Tile{mTileDepths[Index]};
+            mCascadeCache[Cascade] = {true, mTiles[Index].mLightId, Block, mMaps[Index], Tile.mDepthConstants, Tile.mDirectionalCull, Tile.mCascadeCasters, Tile.mCascadeSceneCasters};
         } else {
             mTileCache.Commit(MakeTileKey(Index), Stamp, {});
         }
