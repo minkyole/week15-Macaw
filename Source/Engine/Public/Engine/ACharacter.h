@@ -44,6 +44,11 @@ namespace Engine {
 		bool IsJumping() const;
 
 	private:
+		friend class Engine::USkeletalMeshComponent;
+
+		void OnMeshRagdollChanged(const Engine::USkeletalMeshComponent& Mesh, bool Enabled);
+
+	private:
 		UPROPERTY(ReadOnly, Serialize, Category = "Components")
 		CoreUObject::TObjectRef<Engine::USkeletalMeshComponent> mCharacterMesh{};
 
@@ -57,6 +62,7 @@ namespace Engine {
 		CoreUObject::TObjectRef<Engine::UCharacterMovementComponent> mCharacterMovement{};
 
 		bool mPressedJump{};
+		std::optional<Engine::EMovementMode> mPreRagdollMovementMode{};
 		std::optional<FTransform> mPlayerSpawnTransform{};
 	};
 

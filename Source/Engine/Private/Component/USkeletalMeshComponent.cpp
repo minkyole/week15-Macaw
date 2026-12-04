@@ -22,6 +22,7 @@
 #include "Engine/Animation/FAnimNode_AssetPlayerBase.h"
 #include "Engine/Animation/FAnimationRuntime.h"
 #include "Engine/AActor.h"
+#include "Engine/ACharacter.h"
 #include "Asset/Animation/UAnimSequence.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "CoreUObject/Reflection/NewObject.h"
@@ -581,7 +582,8 @@ namespace Engine {
     }
 
     bool USkeletalMeshComponent::SetRagdoll(bool Enabled) {
-        if (mRagdollEnabled != Enabled) {
+        const bool WasRagdollEnabled{mRagdollEnabled};
+        if (WasRagdollEnabled != Enabled) {
             if (Enabled && GetPhysicsAsset() == nullptr) {
                 return false;
             }
@@ -590,16 +592,20 @@ namespace Engine {
             RecreatePhysicsState();
         }
 
-        if (!Enabled || std::ranges::any_of(mBodies, [](const FArticulatedBody& Body) {
+        if (Enabled && std::ranges::none_of(mBodies, [](const FArticulatedBody& Body) {
             return Body.mCanSimulate && Body.mInstance->ShouldSimulatePhysics();
         })) {
-            return true;
+            mRagdollEnabled = false;
+            RecreatePhysicsState();
         }
 
-        mRagdollEnabled = false;
-        RecreatePhysicsState();
+        if (WasRagdollEnabled != mRagdollEnabled) {
+            if (auto* Character{CoreUObject::Cast<Engine::ACharacter>(GetOwner())}) {
+                Character->OnMeshRagdollChanged(*this, mRagdollEnabled);
+            }
+        }
 
-        return false;
+        return mRagdollEnabled == Enabled;
     }
 
     /**
