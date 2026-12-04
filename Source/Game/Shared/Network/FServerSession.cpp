@@ -23,8 +23,10 @@ namespace Game {
         constexpr std::chrono::seconds HandshakeTimeout{60};
         constexpr std::chrono::milliseconds MoveTimeout{350};
         constexpr std::chrono::milliseconds CharacterMoveHold{50};
-        constexpr std::chrono::milliseconds MoveQueueLifetime{100};
-        constexpr std::size_t MoveQueueLead{1};
+        constexpr std::chrono::milliseconds MoveQueueLifetime{150};
+        constexpr std::chrono::milliseconds GameSnapshotInterval{100};
+        constexpr std::chrono::seconds GameActionWindow{1};
+        constexpr Uint32 MaxGameActionsPerWindow{16};
         constexpr Uint64 HostPlayerId{1};
 
         Game::FPawnState CapturePawn(Uint64 PlayerId, const Engine::APawn& Pawn) {
@@ -158,8 +160,15 @@ namespace Game {
 
         for (auto Position{mPeers.begin()}; Position != mPeers.end();) {
             auto& Peer{*Position};
-            if (Peer.mState == EState::Joined && !Peer.mConnection->HasPendingSend() && !ReplicatePeerPawns(Peer, Pawns, ServerTimeMicroseconds, Error)) {
-                return false;
+            if (Peer.mState == EState::Joined && !Peer.mConnection->HasPendingSend()) {
+                if (!ReplicatePeerPawns(Peer, Pawns, ServerTimeMicroseconds, Error)) {
+                    return false;
+                }
+                if (mHasLuaNetworkGame && !ReplicateGame(Peer, *mEngine.GetWorld())) {
+                    RemovePlayer(Peer);
+                    Position = mPeers.erase(Position);
+                    continue;
+                }
             }
             if (Peer.mConnection->Flush()) {
                 ++Position;
@@ -272,6 +281,7 @@ namespace Game {
 
         mMapOffer = Game::DescribeNetMap(mProject, Context->GetTransitionState().mCurrentScenePath, Error);
         mGeneration = mEngine.GetWorldGeneration();
+        mHasLuaNetworkGame = Context->GetWorld()->HasLuaNetworkGame();
         mMoveAccumulator = {};
         return !mMapOffer.empty();
     }
@@ -300,6 +310,10 @@ namespace Game {
     }
 
     bool FServerSession::HandleMessage(FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message) {
+        if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::GameAction) {
+            return HandleGameAction(Peer, World, Message.mPayload);
+        }
+
         if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::MoveInput) {
             Core::TArray<Game::FPlayerMove> Moves{};
             if (!Game::DecodePlayerMoves(Message.mPayload, Moves)) {
@@ -354,6 +368,49 @@ namespace Game {
         return CompleteLogin(Peer, World);
     }
 
+    bool FServerSession::HandleGameAction(FPeer& Peer, Engine::UWorld& World, std::string_view Payload) {
+        std::string_view Action{};
+        FVector Direction{};
+        if (!mHasLuaNetworkGame || !Game::DecodeGameAction(Payload, Action, Direction)) {
+            return Reject(Peer, "Invalid game action.");
+        }
+
+        const auto Now{std::chrono::steady_clock::now()};
+        if (Now >= Peer.mActionWindowEnd) {
+            Peer.mActionWindowEnd = Now + GameActionWindow;
+            Peer.mActionsInWindow = 0;
+        }
+        if (Peer.mActionsInWindow >= MaxGameActionsPerWindow) {
+            return true;
+        }
+
+        ++Peer.mActionsInWindow;
+        auto* Controller{Peer.mController.Get()};
+        auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+        if (Pawn != nullptr && Peer.mReplicatedPawnChannelId != 0 && !World.CallLuaNetworkGame("Action", *Pawn, Peer.mPlayerId, Action, Direction)) {
+            return Reject(Peer, "Cannot process the game action.");
+        }
+
+        return true;
+    }
+
+    bool FServerSession::ReplicateGame(FPeer& Peer, Engine::UWorld& World) {
+        const auto Now{std::chrono::steady_clock::now()};
+        if (Now < Peer.mNextGameSnapshot) {
+            return true;
+        }
+
+        auto* Controller{Peer.mController.Get()};
+        auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+        if (Pawn == nullptr) {
+            return true;
+        }
+
+        Peer.mNextGameSnapshot = Now + GameSnapshotInterval;
+        const auto Snapshot{World.CallLuaNetworkGame("Snapshot", *Pawn, Peer.mPlayerId, {}, FVector{})};
+        return (Snapshot && !Snapshot->empty() && Peer.mConnection->Queue(Game::ENetMessage::GameSnapshot, *Snapshot)) || Reject(Peer, "Cannot send the game state.");
+    }
+
     bool FServerSession::CompleteLogin(FPeer& Peer, Engine::UWorld& World) {
         Engine::AGameMode* Mode{World.GetAuthGameMode()};
         Engine::APlayerController* Controller{Mode != nullptr ? Mode->Login() : nullptr};
@@ -368,13 +425,19 @@ namespace Game {
         }
 
         Controller = Peer.mController.Get();
-        const Engine::APawn* Pawn{Controller != nullptr && !Controller->IsPendingDestroy() && Controller->GetWorld() == &World ? Controller->GetPawn() : nullptr};
+        Engine::APawn* Pawn{Controller != nullptr && !Controller->IsPendingDestroy() && Controller->GetWorld() == &World ? Controller->GetPawn() : nullptr};
         if (Pawn == nullptr) {
             RemovePlayer(Peer);
             return Reject(Peer, "The server could not spawn a player.");
         }
 
         const Uint64 PlayerId{mLastPlayerId + 1};
+        Peer.mPlayerId = PlayerId;
+        if (mHasLuaNetworkGame && !World.CallLuaNetworkGame("Join", *Pawn, PlayerId, {}, FVector{})) {
+            RemovePlayer(Peer);
+            return Reject(Peer, "Cannot register the player with the game rules.");
+        }
+
         const auto Assignment{Game::EncodePlayerControllerState({Controller->GetGuid(), Controller->GetClass()->GetName(), 0})};
         if (Assignment.empty()) {
             RemovePlayer(Peer);
@@ -384,7 +447,6 @@ namespace Game {
             return false;
         }
         mLastPlayerId = PlayerId;
-        Peer.mPlayerId = PlayerId;
         Peer.mState = EState::Joined;
         MACAW_LOG(LogServerSession, Log, "Player {} joined with controller {} and pawn {}.", PlayerId, Controller->GetGuid().ToString(), Pawn->GetGuid().ToString());
         return true;
@@ -403,12 +465,12 @@ namespace Game {
 
     void FServerSession::ExpirePlayerMoves(FPeer& Peer, std::size_t Steps) {
         const auto Now{std::chrono::steady_clock::now()};
-        const bool Backlogged{Steps != 0 && Peer.mPendingMoves.size() > Steps + MoveQueueLead};
+        const std::size_t QueueLimit{Steps + Game::MaxPlayerMovesPerBatch};
         bool Jump{};
         while (!Peer.mPendingMoves.empty()) {
             const auto& Oldest{Peer.mPendingMoves.front()};
             const bool Expired{Now - Oldest.mReceivedAt >= MoveQueueLifetime};
-            if (!Expired && (!Backlogged || Peer.mPendingMoves.size() <= Steps)) {
+            if (!Expired && Peer.mPendingMoves.size() <= QueueLimit) {
                 break;
             }
 
@@ -425,6 +487,7 @@ namespace Game {
     void FServerSession::ApplyPlayerMove(FPeer& Peer, std::size_t Steps) {
         const auto* Controller{Peer.mController.Get()};
         auto* ControlledPawn{Controller != nullptr && !Controller->IsPendingDestroy() ? Controller->GetPawn() : nullptr};
+        const bool CanMove{!mHasLuaNetworkGame || (ControlledPawn != nullptr && ControlledPawn->GetWorld()->CallLuaNetworkGame("CanMove", *ControlledPawn, Peer.mPlayerId, {}, FVector{}).has_value())};
         auto* Movement{Game::FindNetworkCharacterMovement(ControlledPawn)};
         if (auto* Previous{Peer.mNetworkMovement.Get()}; Previous != Movement) {
             if (Previous != nullptr) {
@@ -445,7 +508,8 @@ namespace Game {
             for (std::size_t Index{}; Index < Steps && !ControlledPawn->IsPendingDestroy(); ++Index) {
                 if (Peer.mPendingMoves.empty() || GetPawnForMove(Peer, Peer.mPendingMoves.front().mMove.mPawnChannelId) != ControlledPawn) {
                     const bool HoldInput{Now - Peer.mLastMoveTime < CharacterMoveHold && GetPawnForMove(Peer, Peer.mMove.mPawnChannelId) == ControlledPawn};
-                    Movement->SimulateNetworkMove(Game::PlayerMoveStep, HoldInput ? Peer.mMove.mDirection : FVector{});
+                    Movement->SetSprinting(CanMove && HoldInput && Peer.mMove.mSprint);
+                    Movement->SimulateNetworkMove(Game::PlayerMoveStep, CanMove && HoldInput ? Peer.mMove.mDirection : FVector{});
                     continue;
                 }
                 const auto Queued{Peer.mPendingMoves.front()};
@@ -454,18 +518,18 @@ namespace Game {
                 Peer.mMove = Move;
                 Peer.mMove.mJump = false;
                 Peer.mLastMoveTime = Queued.mReceivedAt;
-                Movement->SetSprinting(Move.mSprint);
-                if (Move.mJump) {
+                Movement->SetSprinting(CanMove && Move.mSprint);
+                if (CanMove && Move.mJump) {
                     CoreUObject::Cast<Engine::ACharacter>(ControlledPawn)->Jump();
                 }
-                Movement->SimulateNetworkMove(Game::PlayerMoveStep, Move.mDirection);
+                Movement->SimulateNetworkMove(Game::PlayerMoveStep, CanMove ? Move.mDirection : FVector{});
                 Peer.mAcknowledgedMove = Move.mSequence;
             }
             return;
         }
 
         auto* Pawn{GetPawnForMove(Peer, Peer.mMove.mPawnChannelId)};
-        if (Pawn == nullptr || std::chrono::steady_clock::now() - Peer.mLastMoveTime >= MoveTimeout) {
+        if (!CanMove || Pawn == nullptr || std::chrono::steady_clock::now() - Peer.mLastMoveTime >= MoveTimeout) {
             Peer.mMove = {};
             return;
         }
@@ -491,6 +555,9 @@ namespace Game {
         if (Controller != nullptr) {
             Engine::UWorld* World{Controller->GetWorld()};
             if (World != nullptr) {
+                if (auto* Pawn{Controller->GetPawn()}; mHasLuaNetworkGame && Pawn != nullptr && Peer.mPlayerId != 0) {
+                    World->CallLuaNetworkGame("Leave", *Pawn, Peer.mPlayerId, {}, FVector{});
+                }
                 if (Engine::AGameMode* Mode{World->GetAuthGameMode()}) {
                     Mode->Logout(Controller);
                 }

@@ -106,6 +106,8 @@ Shared.Config = {
 
 local Config = Shared.Config
 local UnitZ = Vector.new(0, 0, 1)
+local NetMode = World.GetNetMode and World.GetNetMode() or "Standalone"
+local NetworkAuthority = NetMode == "DedicatedServer" or NetMode == "ListenServer"
 
 local Characters = {}   -- UUID -> Entry
 local Order = {}        -- 등록 순서(점수판, 결정적 순회용)
@@ -228,6 +230,7 @@ Game.IsDown = IsDown
 
 local function SetRole(Entry, Role)
     Entry.Role = Role
+    Entry.Aiming = false
     Entry.Ammo = Role == "Hunter" and Config.StartAmmo or 0
     Entry.AmmoRecover = 0
     Entry.Cooldowns = {}
@@ -300,6 +303,7 @@ local function KnockDown(Entry, Seconds, Reason, Ragdoll, Attacker)
     Game.LeaveFacility(Entry)
     Entry.Action = nil
     Entry.DownLeft = Seconds
+    Entry.Aiming = false
     if Ragdoll then StartRagdoll(Entry, Attacker) end
     Entry.OnDown(Entry, Seconds, Reason)
 end
@@ -472,13 +476,13 @@ end
 ------------------------------------------------------------------ 하이더 행동
 
 -- 앞쪽 가장 가까운 인물을 때립니다. 헌터를 맞혔을 때만 재사용 대기시간을 씁니다.
-function Game.RequestSlap(Slapper)
+function Game.RequestSlap(Slapper, Direction)
     if Round.State ~= "Playing" or Slapper.Role ~= "Hider" or IsDown(Slapper) or Game.CooldownLeft(Slapper, "Slap") > 0 then
         return nil
     end
 
     local Here = Slapper.Actor:GetActorLocation()
-    local Forward = Slapper.Actor:GetActorTransform().Rotation:RotateVector(Vector.new(1, 0, 0))
+    local Forward = Direction or Slapper.Actor:GetActorTransform().Rotation:RotateVector(Vector.new(1, 0, 0))
     local Target, Best = nil, Config.SlapRange
     for Entry in Game.Each(function(E) return E ~= Slapper and not IsDown(E) end) do
         local Offset = Entry.Actor:GetActorLocation() - Here
@@ -528,10 +532,10 @@ local function TargetPose(Entry)
 end
 
 -- 하이더 우클릭: 가까운 대상의 등 뒤에서만 타깃설정. 표시를 다시 붙여 활성화 시간을 늦출 수 없습니다.
-function Game.RequestTarget(Hider)
+function Game.RequestTarget(Hider, Direction)
     if Round.State ~= "Playing" or Hider.Role ~= "Hider" or IsDown(Hider) then return nil end
     local Here = Hider.Actor:GetActorLocation()
-    local Facing = Hider.Actor:GetActorTransform().Rotation:RotateVector(Vector.new(1, 0, 0))
+    local Facing = Direction or Hider.Actor:GetActorTransform().Rotation:RotateVector(Vector.new(1, 0, 0))
     local Target, Best = nil, Config.TargetRange
     for Entry in Game.Each(function(E) return E ~= Hider and not IsDown(E) and not E.Targeted end) do
         local Offset = Entry.Actor:GetActorLocation() - Here
@@ -544,7 +548,7 @@ function Game.RequestTarget(Hider)
     end
     if not Target then return nil end
     local Decal = World.SpawnDecal("Target_" .. Target.Id, Config.TargetTexture, TargetPose(Target), Vector.new(0.11, 0.25, 0.25))
-    if not Decal then return nil end
+    if not Decal and not NetworkAuthority then return nil end
     Target.TargetDecal, Target.Targeted, Target.TargetArmLeft = Decal, true, Config.TargetArmTime
     return Target
 end
@@ -633,7 +637,23 @@ local function EndRound(Winner, Message)
     end
 end
 
+local function MatchPlayers()
+    local Players = {}
+    for Entry in Game.Each(function(E) return E.Kind == "Player" end) do
+        table.insert(Players, Entry)
+    end
+    return Players
+end
+
 function Game.StartRound(PlayerRole)
+    local Players = NetworkAuthority and MatchPlayers()
+    if Players and #Players < 2 then
+        Round.State = "Waiting"
+        Round.TimeLeft = Config.TimeLimit
+        for _, Entry in ipairs(Players) do SetRole(Entry, "None") end
+        return
+    end
+
     Config.PlayerRole = PlayerRole or Config.PlayerRole
     Round.Number = Round.Number + 1
     Round.Final = false
@@ -658,12 +678,21 @@ function Game.StartRound(PlayerRole)
         Entry.PendingRole = nil
         Entry.IsBot = false
         Entry.FollowTarget = nil
-        if Entry.Kind == "Player" then
+        if Entry.Kind == "Player" then Entry.Animation = nil end
+        if Entry.Kind == "Player" and not NetworkAuthority then
             SetRole(Entry, Config.PlayerRole)
         else
             SetRole(Entry, "None")
-            table.insert(Npcs, Entry)
+            if Entry.Kind == "NPC" then table.insert(Npcs, Entry) end
         end
+    end
+
+    if Players then
+        local HunterIndex = (Round.Number - 1) % #Players + 1
+        for Index, Entry in ipairs(Players) do
+            SetRole(Entry, Index == HunterIndex and "Hunter" or "Hider")
+        end
+        return
     end
 
     for _ = 1, math.min(Config.BotHiders, #Npcs) do
@@ -717,7 +746,12 @@ local function UpdateRound(DeltaTime)
 
     -- 마지막 하이더를 마지막 탄환으로 잡은 경우는 헌터 승리가 먼저입니다.
     local Hiders, Hunters, HuntersWithAmmo = CountRoles()
-    if Hiders == 0 and Hunters > 0 then
+    if NetworkAuthority and Hunters == 0 and Hiders == 0 then
+        Round.State = "Waiting"
+        Round.TimeLeft = Config.TimeLimit
+    elseif NetworkAuthority and Hunters == 0 and Hiders > 0 then
+        EndRound("Hider", "남아 있는 헌터가 없어요")
+    elseif Hiders == 0 and Hunters > 0 then
         EndRound("Hunter", "헌터가 하이더를 모두 잡았어요")
     elseif Round.TimeLeft <= 0 then
         EndRound(Hiders > 0 and "Hider" or "Hunter", "시간이 다 됐어요")
@@ -784,6 +818,10 @@ local function UpdateCharacter(Entry, DeltaTime)
     local Here = Entry.Actor:GetActorLocation()
     local Moved = Vector.new(Here.x - Entry.LastLocation.x, Here.y - Entry.LastLocation.y, 0):Length()
     Entry.LastLocation = Here
+    if NetworkAuthority and Entry.Kind == "Player" and Entry.Action and Moved > 0.3 * DeltaTime then
+        Game.LeaveFacility(Entry)
+        Entry.Action, Entry.Animation = nil, nil
+    end
     if Entry.Role == "Hider" and not Entry.IsBot and Round.State == "Playing" then
         if Moved > 0.3 * DeltaTime or Entry.Action ~= nil or IsDown(Entry) then
             Entry.IdleTime = 0
@@ -890,7 +928,200 @@ local function ApplyLobbySettings()
     end
 end
 
+local Network = {}
+Game.Network = Network
+
+function Network.Join(Pawn, PlayerId)
+    local Entry = Game.Find(Pawn) or Game.Register(Pawn, "Player")
+    Entry.PlayerId = PlayerId
+    Entry.Model = Config.Models[#Config.Models]
+    Entry.OnDown = function(DownEntry)
+        DownEntry.Animation = Config.Anim.Down
+        DownEntry.AnimationLoop = false
+        DownEntry.AnimationId = (DownEntry.AnimationId or 0) + 1
+    end
+    Entry.OnGetUp = function(UpEntry)
+        UpEntry.Animation = nil
+    end
+    return ""
+end
+
+function Network.Leave(Pawn)
+    local Entry = Game.Find(Pawn)
+    if Entry then
+        Game.LeaveFacility(Entry)
+        Game.ClearTarget(Entry)
+        Characters[Entry.Id] = nil
+        for Index, Id in ipairs(Order) do
+            if Id == Entry.Id then
+                table.remove(Order, Index)
+                break
+            end
+        end
+    end
+    return ""
+end
+
+function Network.CanMove(Pawn)
+    local Entry = Game.Find(Pawn)
+    if Entry and not IsDown(Entry) then return "" end
+end
+
+local function NetworkNotice(Entry, Message)
+    Entry.Notice = Message
+    Entry.NoticeId = (Entry.NoticeId or 0) + 1
+end
+
+local function NetworkUseFacility(Entry)
+    if Entry.AnimationLoop and Entry.Action and Config.Facilities[Entry.Action] then
+        Entry.Action, Entry.Animation = nil, nil
+        return
+    end
+
+    local Facility = Game.CopyFacilityAction(Entry)
+    if not Facility then
+        NetworkNotice(Entry, "가까이에 따라 할 동작이 없어요")
+        return
+    end
+
+    local Pose = Entry.Actor:GetActorTransform()
+    Pose.Rotation = Quat.new(UnitZ, Facility.Yaw)
+    Entry.Actor:SetActorTransform(Pose)
+    Entry.Animation, Entry.AnimationLoop = Facility.Animation, true
+end
+
+function Network.Action(Pawn, _, Action, Direction)
+    local Entry = Game.Find(Pawn)
+    if not Entry or Round.State ~= "Playing" or IsDown(Entry) then return "" end
+
+    local PlanarAim = Vector.new(Direction.x, Direction.y, 0)
+    PlanarAim = PlanarAim:Length() > 0.01 and PlanarAim:Normalized() or nil
+    if Entry.Role == "Hunter" then
+        if Action == "AimOn" or Action == "AimOff" then
+            Entry.Aiming = Action == "AimOn"
+            return ""
+        end
+        local Capsule = Pawn:GetComponentByClass("UCapsuleComponent")
+        local Height = Capsule and Capsule:GetCapsuleHalfHeight() * 0.65 or 0.5
+        local Origin = Pawn:GetActorLocation() + Vector.new(0, 0, Height)
+        if Action == "Shoot" and Game.CooldownLeft(Entry, "Shoot") == 0 then
+            if Entry.Ammo <= 0 then
+                NetworkNotice(Entry, "탄약이 없어요")
+            else
+                Entry.Cooldowns.Shoot = 0.25
+                local Target = Game.RequestShoot(Entry, Origin, Direction)
+                if Target and Target.PendingRole == "Hunter" then
+                    NetworkNotice(Entry, "하이더를 잡았어요! +" .. Config.CatchScore .. "점")
+                elseif Target and Target.Role == "None" then
+                    NetworkNotice(Entry, "일반 시민이었어요")
+                end
+            end
+        elseif Action == "Mark" then
+            local Target = Game.RequestMark(Entry, Origin, Direction)
+            NetworkNotice(Entry, Target and "용의자를 표시했어요" or "표시할 사람을 바라보세요")
+        end
+    elseif Entry.Role == "Hider" then
+        if Action == "Slap" then
+            if Game.CooldownLeft(Entry, "Slap") == 0 and Game.CooldownLeft(Entry, "SlapSwing") == 0 then
+                Entry.Cooldowns.SlapSwing = 0.6
+                Entry.Action, Entry.Animation, Entry.AnimationLoop = nil, Config.Anim.Slap, false
+                Entry.AnimationId = (Entry.AnimationId or 0) + 1
+                Game.RequestSlap(Entry, PlanarAim)
+            end
+        elseif Action == "Target" then
+            local Target = Game.RequestTarget(Entry, PlanarAim)
+            NetworkNotice(Entry, Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
+        elseif Action == "Disguise" then
+            local Model = Game.RequestDisguise(Entry)
+            if Model then
+                Entry.Mesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset", "Characters/" .. Model .. "/" .. Model .. "_Skeleton.masset")
+                NetworkNotice(Entry, "변장했어요")
+            end
+        elseif Action == "Taunt" then
+            local Points = Game.RequestTaunt(Entry)
+            if Points then
+                Entry.Action, Entry.Animation, Entry.AnimationLoop = nil, Config.Anim.Taunt, false
+                Entry.AnimationId = (Entry.AnimationId or 0) + 1
+                NetworkNotice(Entry, string.format("도발 +%d점", Points))
+            end
+        elseif Action == "Facility" then
+            NetworkUseFacility(Entry)
+        else
+            local Index = tonumber(Action:match("^Emote(%d)$"))
+            local Emote = Index and Config.Emotes[Index]
+            if Emote then
+                Game.LeaveFacility(Entry)
+                Game.SetAction(Entry, Emote.Name)
+                Entry.Animation, Entry.AnimationLoop = Emote.Animation, true
+            end
+        end
+    end
+    return ""
+end
+
+local function SnapshotRow(Rows, ...)
+    local Columns = {}
+    for Index = 1, select("#", ...) do
+        local Value = select(Index, ...)
+        Columns[Index] = type(Value) == "number" and string.format(Value % 1 == 0 and "%.0f" or "%.3f", Value)
+            or tostring(Value or ""):gsub("[\t\r\n]", " ")
+    end
+    Rows[#Rows + 1] = table.concat(Columns, "\t") .. "\n"
+end
+
+local function SnapshotMarker(Viewer, Entry)
+    if Viewer.Role ~= "Hunter" or Viewer == Entry then return "" end
+    if Entry.Marked > 0 then return "?" end
+    if Entry.Exposed > 0 then return "!" end
+    if Entry.Noise > 0 then return "~ ~" end
+    return ""
+end
+
+function Network.Snapshot(Pawn)
+    local Viewer = Game.Find(Pawn)
+    if Viewer == nil then return nil end
+
+    local Rows = {}
+    local Hiders, Hunters = CountRoles()
+    SnapshotRow(Rows, "R", Round.State, Round.TimeLeft, Round.Number, Round.Winner, Round.Message, Round.Final and 1 or 0,
+        Round.RestartLeft or 0, Hiders, Hunters, Config.Rounds)
+
+    local Facility = Viewer.Role == "Hider" and Game.NearbyFacility(Viewer)
+    SnapshotRow(Rows, "S", Viewer.PlayerId, Viewer.Role, Viewer.PendingRole, Viewer.Score, Viewer.Ammo, Viewer.DownLeft,
+        Viewer.AmmoRecover, Viewer.IdleTime, Viewer.Action, Game.CooldownLeft(Viewer, "Mark"), Game.CooldownLeft(Viewer, "Taunt"),
+        Game.CooldownLeft(Viewer, "Slap"), Game.CooldownLeft(Viewer, "Disguise"), Viewer.Hint and Viewer.Hint.Text,
+        Viewer.Exposed, Viewer.Targeted and 1 or 0, Viewer.TargetArmLeft, Viewer.TotalScore or 0,
+        Facility and (Facility.Label or "같은 동작 하기"), Viewer.NoticeId or 0, Viewer.Notice)
+
+    local Board = {}
+    for Entry in Game.Each() do
+        local Marker = SnapshotMarker(Viewer, Entry)
+        if Entry.Kind == "Player" then
+            local ShowRole = Entry == Viewer or Round.State == "Ended" or Round.State == "Leaving"
+            table.insert(Board, {Name = Entry == Viewer and "You" or ("Player " .. Entry.PlayerId),
+                Role = ShowRole and (Entry.PendingRole or Entry.Role) or "", Score = Entry.Score, Down = IsDown(Entry)})
+            SnapshotRow(Rows, "P", Entry.PlayerId, Entry.Model, Entry.Animation, Entry.AnimationLoop and 1 or 0,
+                Entry.Targeted and 1 or 0, Marker, Entry.AnimationId or 0, IsDown(Entry) and 1 or 0,
+                Entry.Aiming and Round.State == "Playing" and 1 or 0)
+        else
+            local Location = Entry.Actor:GetActorLocation()
+            SnapshotRow(Rows, "N", Entry.Name, Location.x, Location.y, Location.z, Yaw(Entry.Actor), Entry.Animation,
+                Entry.AnimationLoop and 1 or 0, Entry.AnimationRate or 1, Entry.Targeted and 1 or 0, Marker, Entry.AnimationId or 0, IsDown(Entry) and 1 or 0)
+        end
+    end
+
+    table.sort(Board, function(A, B)
+        if A.Score ~= B.Score then return A.Score > B.Score end
+        return A.Name < B.Name
+    end)
+    for _, Row in ipairs(Board) do
+        SnapshotRow(Rows, "B", Row.Name, Row.Role, Row.Score, Row.Down and 1 or 0)
+    end
+    return table.concat(Rows)
+end
+
 function BeginPlay()
+    if NetMode == "Client" then return end
     Config.IsLobby = World.FindActor("Lobby") ~= nil
     if Config.IsLobby then
         Config.PlayerRole = "Hunter"
@@ -899,23 +1130,17 @@ function BeginPlay()
     else
         Shared.Lobby = nil
         ApplyLobbySettings()
+        if NetworkAuthority then
+            Config.BotHiders = 0
+            Shared.NetworkGame = Game.Network
+        end
     end
     LoadFacilities()
 end
 
 function Tick(DeltaTime)
-    DbgT = (DbgT or 0) + DeltaTime
-    if DbgT > 1 and Round.State == "Playing" then
-        for P in Game.Each(function(E) return E.Kind == "Player" end) do
-            if not P.Targeted then
-                local Decal = World.SpawnDecal("Target_" .. P.Id, Config.TargetTexture, TargetPose(P), Vector.new(0.11, 0.25, 0.25))
-                P.TargetDecal, P.Targeted, P.TargetArmLeft = Decal, true, Config.TargetArmTime
-            end
-            P.Actor:AddActorWorldOffset(Vector.new(1.5 * DeltaTime, 1.5 * DeltaTime, 0))
-        end
-    end
     -- 모든 캐릭터가 BeginPlay에서 등록을 마친 뒤 첫 라운드를 시작합니다.
-    if Round.State == "Waiting" then
+    if Round.State == "Waiting" and (not NetworkAuthority or Config.IsLobby or #MatchPlayers() >= 2) then
         Game.StartRound()
         if Config.IsLobby then
             Round.State = "Lobby"
@@ -927,5 +1152,5 @@ function Tick(DeltaTime)
         elseif Entry.Targeted then Game.ClearTarget(Entry) end
     end
     UpdateRound(DeltaTime)
-    UpdateMarkers()
+    if NetMode ~= "DedicatedServer" then UpdateMarkers() end
 end

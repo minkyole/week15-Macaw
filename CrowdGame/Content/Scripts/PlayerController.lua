@@ -6,6 +6,9 @@
 -- 헌터   우클릭 누른 채 조준 · 좌클릭 발사 · T 용의자 표시
 -- 테스트 P 역할 바꾸고 라운드 다시 시작 · Backspace 시작 위치로
 
+local NetMode = World and World.GetNetMode and World.GetNetMode() or "Standalone"
+local NetworkView = {Visuals = {}, NoticeId = 0}
+
 local Settings = {
     -- 걷기·달리기 속도는 Mixamo 애니메이션의 원래 이동 속도입니다. 바꾸면 Animation/BS_Locomotion.masset 샘플도 같이 맞추세요.
     WalkSpeed = 1.55,
@@ -593,6 +596,25 @@ local function GunActor()
     return State.mGun
 end
 
+local function FindGunHand(Mesh, Bone)
+    if Bone then return Mesh:GetBoneWorldTransform(Bone), Bone end
+    for Index = -1, 9 do
+        local Name = (Index < 0 and "" or ("mixamorig" .. (Index == 0 and "" or Index) .. ":")) .. Settings.Gun.Bone
+        local Hand = Mesh:GetBoneWorldTransform(Name)
+        if Hand then return Hand, Name end
+    end
+end
+
+local function GunTransform(Hand, AimRotation)
+    local O, R = Settings.Gun.Offset, Settings.Gun.Rotation
+    local Model = Quat.new(UnitX, R[1]) * Quat.new(UnitY, R[2]) * Quat.new(UnitZ, R[3])
+    local Placed = Transform.new()
+    Placed.Location = Hand.Location + AimRotation:RotateVector(Vector.new(O[1], O[2], O[3]))
+    Placed.Rotation = (AimRotation * Model):Normalized()
+    Placed.Scale = Vector.new(Settings.Gun.Scale, Settings.Gun.Scale, Settings.Gun.Scale)
+    return Placed
+end
+
 local function UpdateGun()
     local Gun = GunActor()
     if Gun == nil or State.mGunMesh == nil then
@@ -608,28 +630,10 @@ local function UpdateGun()
     end
     State.mGunParked = false
     -- 모델마다 본 이름 앞부분이 달라서(mixamorig:, mixamorig5: 등) 처음 한 번 찾아 기억합니다.
-    if State.mHandBone == nil then
-        for Index = -1, 9 do
-            local Name = (Index < 0 and "" or ("mixamorig" .. (Index == 0 and "" or Index) .. ":")) .. Settings.Gun.Bone
-            if State.mMesh:GetBoneWorldTransform(Name) then
-                State.mHandBone = Name
-                break
-            end
-        end
-    end
-    local Hand = State.mHandBone and State.mMesh:GetBoneWorldTransform(State.mHandBone)
-    if Hand == nil then
-        return
-    end
+    local Hand, Bone = FindGunHand(State.mMesh, State.mHandBone)
+    State.mHandBone = Bone
     -- 위치는 손을 따라가고, 방향은 조준 방향(카메라)을 봅니다. 총은 조준할 때만 보이기 때문입니다.
-    local O, R = Settings.Gun.Offset, Settings.Gun.Rotation
-    local AimRotation = CameraRotation()
-    local Model = Quat.new(UnitX, R[1]) * Quat.new(UnitY, R[2]) * Quat.new(UnitZ, R[3])
-    local Placed = Transform.new()
-    Placed.Location = Hand.Location + AimRotation:RotateVector(Vector.new(O[1], O[2], O[3]))
-    Placed.Rotation = (AimRotation * Model):Normalized()
-    Placed.Scale = Vector.new(Settings.Gun.Scale, Settings.Gun.Scale, Settings.Gun.Scale)
-    local Ok = Gun:SetActorTransform(Placed)
+    if Hand then Gun:SetActorTransform(GunTransform(Hand, CameraRotation())) end
 end
 
 ------------------------------------------------------------------ 총알(보이기용)
@@ -1051,6 +1055,7 @@ local function Ability(Id, P)
 end
 
 local function CountRoles()
+    if NetMode == "Client" then return NetworkView.Hiders, NetworkView.Hunters end
     local Hiders, Hunters = 0, 0
     for Entry in Game.Each() do
         local Role = Entry.PendingRole or Entry.Role
@@ -1148,6 +1153,7 @@ end
 
 -- 가까이(이용 거리 안)에 있는 시설 동작의 이름입니다. E를 눌렀을 때와 같은 Game.NearbyFacility로 찾습니다. 없으면 nil.
 local function NearbyFacilityLabel()
+    if NetMode == "Client" then return NetworkView.Facility end
     local Found = Game.NearbyFacility(State.mEntry)
     return Found and (Found.Label or "같은 동작 하기")
 end
@@ -1155,10 +1161,12 @@ end
 local function DrawBottom(Entry)
     local Keys
     if Entry.Role == "Hunter" then
-        Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Alt 둘러보기", "Tab 점수판"}
+        Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Tab 점수판"}
+        if NetMode ~= "Client" and not State.mGunOut then table.insert(Keys, 3, "Alt 둘러보기") end
     elseif Entry.Role == "Hider" then
         Keys = State.mAction == "Facility" and {"E 동작 멈추기", "움직이면 동작이 끝나요"}
-            or {"우클릭 타깃설정", "Shift 달리기", "Space 점프", "Alt 둘러보기", "Tab 점수판"}
+            or {"우클릭 타깃설정", "Shift 달리기", "Space 점프", "Tab 점수판"}
+        if NetMode ~= "Client" and State.mAction ~= "Facility" then table.insert(Keys, 4, "Alt 둘러보기") end
     end
     if Keys then
         PillText("Keys", Keys, {AnchorY = 1, Y = -40, Size = 19, H = 46, Color = Cream})
@@ -1248,7 +1256,7 @@ local function DrawScoreboard()
     if not Input.IsDown(Key.Tab) then
         return
     end
-    local Rows = Game.Scoreboard()
+    local Rows = NetMode == "Client" and NetworkView.Board or Game.Scoreboard()
     local Shown = math.min(#Rows, 12)
     local Height = 120 + Shown * 38
     local Top = -Height / 2
@@ -1289,6 +1297,9 @@ local function UpdateHUD(Step)
         return
     end
 
+    if NetMode == "Client" and Round.State == "Waiting" then
+        PillText("Waiting", "플레이어를 기다리는 중", {AnchorY = 0.5, Y = -70, Size = 24, Color = Cream})
+    end
     DrawTop(Entry, Round)
     DrawStatus(Entry)
     DrawAbilities(Entry)
@@ -1306,7 +1317,259 @@ end
 
 ------------------------------------------------------------------ 수명
 
+local function OptionalText(Value)
+    if Value and Value ~= "" then return Value end
+end
+
+local function ReadNetworkSnapshot(Snapshot)
+    local FirstSnapshot = NetworkView.Snapshot == nil
+    NetworkView.Snapshot = Snapshot
+    NetworkView.Board, NetworkView.Actors = {}, {}
+    local ActiveNpcs = {}
+    for Line in Snapshot:gmatch("[^\n]+") do
+        local Fields = {}
+        for Field in (Line .. "\t"):gmatch("([^\t]*)\t") do
+            Fields[#Fields + 1] = Field
+        end
+        if Fields[1] == "R" then
+            Shared.Round = {State = Fields[2], TimeLeft = tonumber(Fields[3]), Number = tonumber(Fields[4]), Winner = OptionalText(Fields[5]),
+                Message = Fields[6], Final = tonumber(Fields[7]) == 1, RestartLeft = tonumber(Fields[8])}
+            NetworkView.Hiders, NetworkView.Hunters = tonumber(Fields[9]), tonumber(Fields[10])
+            Config.Rounds = tonumber(Fields[11])
+        elseif Fields[1] == "S" then
+            State.mEntry = {Role = Fields[3], PendingRole = OptionalText(Fields[4]), Score = tonumber(Fields[5]), Ammo = tonumber(Fields[6]),
+                DownLeft = tonumber(Fields[7]), AmmoRecover = tonumber(Fields[8]), IdleTime = tonumber(Fields[9]), Action = OptionalText(Fields[10]),
+                Cooldowns = {Mark = tonumber(Fields[11]), Taunt = tonumber(Fields[12]), Slap = tonumber(Fields[13]), Disguise = tonumber(Fields[14])},
+                Hint = OptionalText(Fields[15]) and {Text = Fields[15]}, Exposed = tonumber(Fields[16]), Targeted = tonumber(Fields[17]) == 1,
+                TargetArmLeft = tonumber(Fields[18]), TotalScore = tonumber(Fields[19])}
+            NetworkView.Facility = OptionalText(Fields[20])
+            local NoticeId = tonumber(Fields[21])
+            if NoticeId ~= NetworkView.NoticeId and OptionalText(Fields[22]) then Flash(Fields[22]) end
+            NetworkView.NoticeId = NoticeId
+        elseif Fields[1] == "B" then
+            table.insert(NetworkView.Board, {Name = Fields[2], Role = Fields[3], Score = tonumber(Fields[4]), Down = tonumber(Fields[5]) == 1})
+        elseif Fields[1] == "P" then
+            table.insert(NetworkView.Actors, {Key = "P" .. Fields[2], PlayerId = tonumber(Fields[2]), Model = OptionalText(Fields[3]),
+                Animation = OptionalText(Fields[4]), Loop = tonumber(Fields[5]) == 1, Rate = 1, Targeted = tonumber(Fields[6]) == 1,
+                Marker = Fields[7], AnimationId = Fields[8], Down = tonumber(Fields[9]) == 1, Aiming = tonumber(Fields[10]) == 1})
+        elseif Fields[1] == "N" then
+            ActiveNpcs[Fields[2]] = true
+            table.insert(NetworkView.Actors, {Key = "N" .. Fields[2], Name = Fields[2],
+                Location = Vector.new(tonumber(Fields[3]), tonumber(Fields[4]), tonumber(Fields[5])), Yaw = tonumber(Fields[6]),
+                Animation = OptionalText(Fields[7]), Loop = tonumber(Fields[8]) == 1, Rate = tonumber(Fields[9]),
+                Targeted = tonumber(Fields[10]) == 1, Marker = Fields[11], AnimationId = Fields[12], Down = tonumber(Fields[13]) == 1})
+        end
+    end
+    if FirstSnapshot then
+        for _, Npc in ipairs(World.FindActorsByPrefix("NPC_")) do
+            if not ActiveNpcs[Npc:GetName()] then World.DestroyActor(Npc) end
+        end
+    end
+end
+
+local function ApplyNetworkAnimation(Visual, Data)
+    local Mesh = Visual.Mesh
+    local ModelChanged = Data.Model and Visual.Model ~= Data.Model
+    if ModelChanged then
+        local Model = Data.Model
+        if Visual.Model or Model ~= Settings.StartModel then
+            Mesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset", "Characters/" .. Model .. "/" .. Model .. "_Skeleton.masset")
+        end
+        Visual.Model = Model
+        Visual.HandBone = nil
+    end
+    local Animation, Loop, Rate = Data.Animation, Data.Loop, Data.Rate
+    if Data.PlayerId and Animation and not Loop and Visual.AnimationId == Data.AnimationId and Visual.Animation == Animation then
+        if Mesh:IsAnimationPlaying() then Visual.ActionStarted = true
+        elseif Visual.ActionStarted then Visual.FinishedAction = Data.AnimationId end
+    end
+    if Data.PlayerId and (not Animation or (not Loop and not Data.Down and Visual.FinishedAction == Data.AnimationId)) then
+        if Visual.Animation then
+            Mesh:UseAnimGraph()
+            Visual.Animation, Visual.ActionStarted = nil, false
+        end
+        Mesh:SetAnimGraphBool("HasGun", Data.Aiming)
+        return
+    end
+    if ModelChanged or Visual.Animation ~= Animation or Visual.AnimationId ~= Data.AnimationId then
+        if Animation then Mesh:PlayAnimation(Animation, Loop, Rate) end
+        Visual.Animation, Visual.AnimationId, Visual.ActionStarted = Animation, Data.AnimationId, false
+    end
+end
+
+local function UpdateNetworkNpcTransform(Visual, Data, Step, SnapshotChanged)
+    if not Visual.Location then
+        Visual.Location, Visual.Yaw = Data.Location, Data.Yaw
+        Visual.TargetLocation, Visual.TargetYaw = Data.Location, Data.Yaw
+        Visual.MoveLeft = 0
+    elseif SnapshotChanged and (Data.Yaw ~= Visual.TargetYaw or (Data.Location - Visual.TargetLocation):Length() > 0) then
+        Visual.TargetLocation, Visual.TargetYaw = Data.Location, Data.Yaw
+        Visual.MoveLeft = (Data.Location - Visual.Location):Length() < 3 and 0.1 or Step
+    elseif Visual.MoveLeft == 0 then
+        return
+    end
+
+    if Visual.MoveLeft > 0 then
+        local Alpha = Clamp(Step / Visual.MoveLeft, 0, 1)
+        Visual.Location = Visual.Location + (Visual.TargetLocation - Visual.Location) * Alpha
+        Visual.Yaw = Visual.Yaw + WrapAngle(Visual.TargetYaw - Visual.Yaw) * Alpha
+        Visual.MoveLeft = math.max(0, Visual.MoveLeft - Step)
+    end
+    local Pose = Visual.Actor:GetActorTransform()
+    Pose.Location, Pose.Rotation = Visual.Location, Quat.new(UnitZ, Visual.Yaw)
+    Visual.Actor:SetActorTransform(Pose)
+end
+
+local function UpdateNetworkMarkers(Visual, Data)
+    if Visual.MarkerText ~= Data.Marker then
+        if OptionalText(Data.Marker) and not Visual.Marker then
+            Visual.Marker = Visual.Actor:AddClientBillboardText(Vector.new(0, 0, 1.15))
+        end
+        if Visual.Marker then
+            Visual.Marker:SetText(Data.Marker)
+            Visual.Marker:SetHiddenInGame(Data.Marker == "")
+            if Data.Marker == "?" then Visual.Marker:SetTextColor(1, 0.85, 0.2)
+            elseif Data.Marker == "!" then Visual.Marker:SetTextColor(1, 0.25, 0.25)
+            else Visual.Marker:SetTextColor(0.6, 0.85, 1) end
+        end
+        Visual.MarkerText = Data.Marker
+    end
+
+    if Data.Targeted then
+        local Pose = Visual.Actor:GetActorTransform()
+        Pose.Location = Pose.Location + Pose.Rotation:RotateVector(Vector.new(-0.17, 0, 0.4))
+        Pose.Scale = Vector.new(1, 1, 1)
+        if Visual.Decal then
+            Visual.Decal:SetActorTransform(Pose)
+        else
+            Visual.Decal = World.SpawnDecal("NetworkTarget_" .. Data.Key, Config.TargetTexture, Pose, Vector.new(0.11, 0.25, 0.25))
+        end
+    elseif Visual.Decal then
+        World.DestroyActor(Visual.Decal)
+        Visual.Decal = nil
+    end
+end
+
+local function UpdateNetworkGun(Visual, Data)
+    if not Data.Aiming then
+        if Visual.Gun then World.DestroyActor(Visual.Gun) end
+        Visual.Gun = nil
+        return
+    end
+
+    local Hand, Bone = FindGunHand(Visual.Mesh, Visual.HandBone)
+    Visual.HandBone = Bone
+    if Hand then
+        local Pose = GunTransform(Hand, Visual.Actor:GetActorTransform().Rotation)
+        if Visual.Gun then
+            Visual.Gun:SetActorTransform(Pose)
+        else
+            Visual.Gun = World.SpawnStaticMesh("NetworkGun_" .. Data.Key, Settings.Gun.Mesh, Pose, false)
+        end
+    end
+end
+
+local function UpdateNetworkActors(Step, Replicas, SnapshotChanged)
+    local Retained = {}
+    for _, Data in ipairs(NetworkView.Actors) do
+        local Visual = NetworkView.Visuals[Data.Key]
+        local Replica = nil
+        if Data.PlayerId then
+            Replica = Replicas[Data.PlayerId]
+        else
+            Replica = Visual and Visual.Actor or World.FindActor(Data.Name)
+        end
+        if Replica and Replica:IsValid() then
+            if not Visual or not Visual.Actor:IsValid() or Visual.Actor.UUID ~= Replica.UUID then
+                if Visual and Visual.Decal then World.DestroyActor(Visual.Decal) end
+                if Visual and Visual.Gun then World.DestroyActor(Visual.Gun) end
+                Visual = {Actor = Replica, Mesh = Replica:GetComponentByClass("USkeletalMeshComponent"),
+                    Marker = Replica:GetComponentByClass("UBillboardTextComponent")}
+                NetworkView.Visuals[Data.Key] = Visual
+            end
+            Retained[Data.Key] = true
+            if Data.Location then UpdateNetworkNpcTransform(Visual, Data, Step, SnapshotChanged) end
+            if Visual.Mesh then
+                ApplyNetworkAnimation(Visual, Data)
+                if Data.Location then Visual.Mesh:TickClientAnimation(Step) end
+                if Data.PlayerId then UpdateNetworkGun(Visual, Data) end
+            end
+            UpdateNetworkMarkers(Visual, Data)
+        end
+    end
+    for Key, Visual in pairs(NetworkView.Visuals) do
+        if not Retained[Key] then
+            if Visual.Decal then World.DestroyActor(Visual.Decal) end
+            if Visual.Gun then World.DestroyActor(Visual.Gun) end
+            if Key:sub(1, 1) == "N" and Visual.Actor:IsValid() then World.DestroyActor(Visual.Actor) end
+            NetworkView.Visuals[Key] = nil
+        end
+    end
+end
+
+local function NetworkInput(Entry)
+    local Playing = Shared.Round.State == "Playing" and not Game.IsDown(Entry)
+    State.mGunOut = Playing and Entry.Role == "Hunter" and Input.IsDown(Key.MouseRight)
+    local Requests = Shared.NetworkActions
+    if State.mGunOut ~= NetworkView.GunOut then
+        if State.mGunOut or NetworkView.GunOut then
+            table.insert(Requests, State.mGunOut and "AimOn" or "AimOff")
+        end
+        NetworkView.GunOut = State.mGunOut
+    end
+    if Shared.Round.State ~= "Playing" or Game.IsDown(Entry) then
+        State.mEmoteMenu = nil
+        return
+    end
+
+    if Entry.Role == "Hunter" then
+        if State.mGunOut and Input.WasPressed(Key.MouseLeft) then table.insert(Requests, "Shoot") end
+        if Input.WasPressed(Key.T) then table.insert(Requests, "Mark") end
+    elseif Entry.Role == "Hider" then
+        if Input.WasPressed(Key.R) then State.mEmoteMenu = {X = 0, Y = 0} end
+        local Menu = State.mEmoteMenu
+        if Menu then
+            local MouseX, MouseY = Input.GetMouseDelta()
+            Menu.X, Menu.Y = Clamp(Menu.X + MouseX, -150, 150), Clamp(Menu.Y + MouseY, -150, 150)
+            if not Input.IsDown(Key.R) then
+                local Index = EmoteIndex(Menu.X, Menu.Y)
+                if Index then table.insert(Requests, "Emote" .. Index) end
+                State.mEmoteMenu = nil
+            end
+            return
+        end
+        if Input.WasPressed(Key.MouseRight) then table.insert(Requests, "Target") end
+        if Input.WasPressed(Key.MouseLeft) then table.insert(Requests, "Slap") end
+        if Input.WasPressed(Key.Q) then table.insert(Requests, "Disguise") end
+        if Input.WasPressed(Key.T) then table.insert(Requests, "Taunt") end
+        if Input.WasPressed(Key.E) then table.insert(Requests, "Facility") end
+    end
+end
+
+function NetworkView.Tick(DeltaTime, Snapshot, Replicas)
+    local SnapshotChanged = Snapshot ~= NetworkView.Snapshot
+    if SnapshotChanged then ReadNetworkSnapshot(Snapshot) end
+    local Step = Clamp(DeltaTime, 0, 0.05)
+    State.mClock = (State.mClock or 0) + Step
+    local Entry = assert(State.mEntry, "Missing owning player state")
+    State.mAction = Entry.Action and Config.Facilities[Entry.Action] and "Facility" or Entry.Action
+    UpdateNetworkActors(DeltaTime, Replicas, SnapshotChanged)
+    NetworkInput(Entry)
+    UpdateHUD(Step)
+end
+
 function BeginPlay()
+    if NetMode == "DedicatedServer" then
+        World.AddPlayerStart(Actor:GetActorTransform())
+        World.DestroyActor(Actor)
+        return
+    end
+    if NetMode == "Client" then
+        Config, Game = Shared.Config, Shared.Game
+        local PlacedPlayer = World.FindActor("Player")
+        if PlacedPlayer then World.DestroyActor(PlacedPlayer) end
+        return
+    end
     -- Some saved maps list Player before Game Mode. Retry on the first Tick after the shared rules exist.
     if Shared.Config == nil or Shared.Game == nil then return end
     Config = Shared.Config
@@ -1323,6 +1586,7 @@ function BeginPlay()
     State.mGunOut = false
 
     State.mEntry = Game.Register(Actor, "Player")
+    if NetMode == "ListenServer" then State.mEntry.PlayerId = 1 end
     State.mEntry.Model = Settings.StartModel
     State.mEntry.OnRoleChanged = OnRoleChanged
     State.mEntry.OnDown = OnDown
@@ -1334,7 +1598,11 @@ function BeginPlay()
     State.mInitialized = true
 end
 
-function Tick(DeltaTime)
+function Tick(DeltaTime, Snapshot, Replicas)
+    if NetMode == "Client" then
+        NetworkView.Tick(DeltaTime, Snapshot, Replicas)
+        return
+    end
     if not State.mInitialized then
         BeginPlay()
         if not State.mInitialized then return end
@@ -1390,7 +1658,7 @@ function Tick(DeltaTime)
     if not Down and Input.WasPressed(Key.Backspace) then
         ResetPlayer()
     end
-    if not Config.IsLobby and Input.WasPressed(Key.P) then
+    if NetMode == "Standalone" and not Config.IsLobby and Input.WasPressed(Key.P) then
         Game.StartRound(Entry.Role == "Hunter" and "Hider" or "Hunter")
     end
 
