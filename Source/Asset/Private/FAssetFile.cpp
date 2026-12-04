@@ -91,7 +91,9 @@ namespace Asset {
             const Uint64 ActualHeaderSize{Version == ThumbnailAssetVersion ? ThumbnailHeaderSize : Version == GuidAssetVersion ? GuidHeaderSize : HeaderSize};
             const bool InvalidRedirector{TypeValue == static_cast<Uint32>(Asset::EAssetType::Redirector) && (Size > MaximumRedirectorPayload || Guid.IsValid() || ThumbnailSize != 0)};
 
-            const bool InvalidType{TypeValue < static_cast<Uint32>(Asset::EAssetType::Scene) || (TypeValue > static_cast<Uint32>(Asset::EAssetType::Redirector) && TypeValue != static_cast<Uint32>(Asset::EAssetType::MaterialInstance))};
+            const auto StoredType{static_cast<Asset::EAssetType>(TypeValue)};
+            const bool InvalidType{StoredType < Asset::EAssetType::Scene || (StoredType > Asset::EAssetType::Redirector
+                && StoredType != Asset::EAssetType::MaterialInstance && StoredType != Asset::EAssetType::StateTree)};
             if (!Input || Magic != AssetMagic || !ValidVersion || InvalidType || InvalidRedirector || (Version == GuidAssetVersion && !Guid.IsValid()) || Size == 0 || Size > MaximumPayload || ThumbnailSize > MaximumThumbnail || FileSize != ActualHeaderSize + Size + ThumbnailSize) {
                 Error = "Invalid asset header, version or type";
                 Guid = Core::FGuid::Null();
@@ -177,7 +179,8 @@ namespace Asset {
         Error.clear();
 
         const bool InvalidRedirector{Type == Asset::EAssetType::Redirector && (Payload.size() > MaximumRedirectorPayload || Guid.IsValid())};
-        const bool InvalidType{Type < Asset::EAssetType::Scene || (Type > Asset::EAssetType::Redirector && Type != Asset::EAssetType::MaterialInstance)};
+        const bool InvalidType{Type < Asset::EAssetType::Scene || (Type > Asset::EAssetType::Redirector
+            && Type != Asset::EAssetType::MaterialInstance && Type != Asset::EAssetType::StateTree)};
         if (Path.extension() != L".masset" || Payload.empty() || Payload.size() > MaximumPayload || InvalidType || InvalidRedirector) {
             Error = "Invalid asset path, type or payload";
 

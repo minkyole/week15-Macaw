@@ -73,7 +73,7 @@ namespace {
     };
 
     /**
-     * @brief 캔버스를 닫기 전에 그릴 링크 레이블의 좌표와 표시 정보입니다.
+     * @brief 캔버스 렌더링이 끝난 뒤 표시할 링크 레이블의 좌표와 표시 정보입니다.
      */
     struct FLinkLabel {
         ImVec2 mPosition{}; ///< 레이블의 기준 캔버스 좌표입니다.
@@ -274,7 +274,6 @@ namespace {
             return;
         }
 
-        ax::NodeEditor::Suspend();
         ImDrawList* Draw{ImGui::GetWindowDrawList()};
         Draw->PushClipRect(Context.mCanvasMin, Context.mCanvasMax, true);
 
@@ -284,7 +283,6 @@ namespace {
         }
 
         Draw->PopClipRect();
-        ax::NodeEditor::Resume();
     }
 
     /**
@@ -449,8 +447,9 @@ void TGL::Canvas::End() {
         Context.mFit = false;
     }
 
-    DrawLabels(Context);
     ax::NodeEditor::End();
+    // 화면 좌표의 레이블은 네이티브 캔버스의 클리핑이 정리된 뒤에 그립니다.
+    DrawLabels(Context);
     Context.mHoveredPin = Context.mLinkTarget ? Context.mLinkTarget : GetLogicalPin(ax::NodeEditor::GetHoveredPin());
     if (Context.mStyle.mPinHoverStyle == EPinHoverStyle::Outline) {
         DrawHoveredPin(Context);

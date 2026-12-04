@@ -24,7 +24,8 @@ namespace Editor {
         if (ImGui::BeginDragDropTarget()) {
             const char* PayloadType{Type == Asset::EAssetType::Mesh || Type == Asset::EAssetType::SkeletalMesh ? Editor::EditorAssetDragDrop::MeshPayload : Type == Asset::EAssetType::Skeleton ? Editor::EditorAssetDragDrop::SkeletonPayload : Type == Asset::EAssetType::AnimSequence ? Editor::EditorAssetDragDrop::AnimSequencePayload : Type == Asset::EAssetType::BlendSpace ? Editor::EditorAssetDragDrop::BlendSpacePayload : Type == Asset::EAssetType::AnimGraph ? Editor::EditorAssetDragDrop::AnimGraphPayload : Type == Asset::EAssetType::Shader ? Editor::EditorAssetDragDrop::ShaderPayload : Type == Asset::EAssetType::Material ? Editor::EditorAssetDragDrop::MaterialPayload : Editor::EditorAssetDragDrop::TexturePayload};
 
-            if (const ImGuiPayload* Payload{ImGui::AcceptDragDropPayload(PayloadType)}; Payload != nullptr && Payload->Data != nullptr && Payload->DataSize > 1 && static_cast<const char*>(Payload->Data)[Payload->DataSize - 1] == '\0') {
+            const char* AcceptedType{Type == Asset::EAssetType::StateTree ? Editor::EditorAssetDragDrop::StateTreePayload : PayloadType};
+            if (const ImGuiPayload* Payload{ImGui::AcceptDragDropPayload(AcceptedType)}; Payload != nullptr && Payload->Data != nullptr && Payload->DataSize > 1 && static_cast<const char*>(Payload->Data)[Payload->DataSize - 1] == '\0') {
                 const Core::FString Candidate{static_cast<const char*>(Payload->Data), static_cast<std::size_t>(Payload->DataSize - 1)};
                 const auto* Entry{Catalog.Find(Core::FilePath::FromUtf8(Candidate))};
 
