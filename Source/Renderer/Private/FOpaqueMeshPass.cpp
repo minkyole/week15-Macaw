@@ -47,6 +47,7 @@ namespace Renderer {
         const Engine::EVertexFactoryType FactoryType{ParticleBatch != nullptr ? Engine::EVertexFactoryType::Particle : Primitive.GetVertexFactoryType()};
         const bool ReceiveShadows{Family.mShowFlags.mShadows && (ParticleBatch != nullptr || Primitive.mProxy->mReceiveShadow)};
         const bool LandscapeHoles{Primitive.mLandscapeHoleMask != nullptr};
+        const float TexturePixels{GetTextureScreenSize(Family, Primitive.mProxy->mBounds)};
 
         const auto& SubMeshes{Mesh.GetMeshData().GetSubMeshes()};
         // 파티클 메시는 인스턴스마다 거리가 달라 원본으로 그립니다.
@@ -60,7 +61,7 @@ namespace Renderer {
                 continue;
             }
 
-            if (!Material->CreateResources(mDevice, mContext)) {
+            if (!Material->CreateResources(mDevice, mContext, TexturePixels)) {
                 Material = mDefaultMaterial;
             }
 

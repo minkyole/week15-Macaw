@@ -7,9 +7,24 @@
 #pragma once
 
 #include "Asset/FAssetManager.h"
+#include "Core/Math/FTransform.h"
+
+#include <optional>
 
 namespace Engine {
 
+    struct FPlayerCharacterDefaults {
+        Core::FString mMesh{};
+        Core::FString mSkeleton{};
+        Core::FString mAnimGraph{};
+        FTransform mMeshTransform{};
+        float mWalkSpeed{6.0f};
+        float mSprintSpeed{};
+        float mAcceleration{20.0f};
+        float mJumpSpeed{5.5f};
+        float mGravityScale{1.0f};
+        bool mMouseLook{};
+    };
 
     /**
      * @brief 프로젝트 설정 파일, 시작 장면과 에셋 관리를 담당합니다.
@@ -82,6 +97,8 @@ namespace Engine {
 		const Core::FString& GetDefaultGameMode() const;
 		bool SetDefaultGameMode(const Core::FString& ClassName, Core::FString& Error);
 
+        const Engine::FPlayerCharacterDefaults* GetDefaultPlayerCharacter() const;
+
         /**
          * @brief 마지막으로 연 프로젝트 설정의 버전을 반환합니다.
          * @return 프로젝트 파일에서 읽은 버전이며 열기 전에는 0입니다.
@@ -99,6 +116,7 @@ namespace Engine {
          * @return 객체가 보유한 데이터의 참조이며 소유 객체의 수명 동안 유효합니다.
          */
         const Core::FString& GetStartupScene() const;
+        Core::FString ResolveMultiplayerScene(const Core::FString& Scene) const;
 
         /**
          * @brief 현재 프로젝트 설정 파일의 절대 경로를 반환합니다.
@@ -139,7 +157,9 @@ namespace Engine {
          * @brief 콘텐츠 폴더 기준으로 저장하는 시작 장면의 상대 경로입니다.
          */
         Core::FString mStartupScene{"Maps/Main.masset"};
+        Core::FString mMultiplayerStartupScene{};
 		Core::FString mDefaultGameMode{};
+        std::optional<Engine::FPlayerCharacterDefaults> mDefaultPlayerCharacter{};
         bool mForwardShading{};
 
         /**

@@ -8,6 +8,8 @@
 #include "Engine/Component/UCharacterMovementComponent.h"
 #include "Engine/Component/USkeletalMeshComponent.h"
 #include "Engine/Component/USpringArmComponent.h"
+#include <optional>
+
 #include "ACharacter.generated.h"
 
 namespace Engine {
@@ -31,6 +33,7 @@ namespace Engine {
 		Engine::USpringArmComponent* GetCameraBoom() const;
 		Engine::UCameraComponent* GetFollowCamera() const;
 		Engine::UCharacterMovementComponent* GetCharacterMovement() const;
+		bool ApplyPlayerDefaults();
 
 		// 이동 입력 및 점프 제어
 		void MoveForward(float Value);
@@ -54,6 +57,7 @@ namespace Engine {
 		CoreUObject::TObjectRef<Engine::UCharacterMovementComponent> mCharacterMovement{};
 
 		bool mPressedJump{};
+		std::optional<FTransform> mPlayerSpawnTransform{};
 	};
 
 }

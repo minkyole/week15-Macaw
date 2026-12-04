@@ -114,6 +114,9 @@ namespace Engine {
 
 		mPendingScenePath = Request.mTargetScenePath;
 		mPendingTransitionRequest = Request;
+		if (mNetMode == Engine::ENetMode::DedicatedServer) {
+			mPendingTransitionRequest.mMode = Engine::ELevelTransitionMode::Direct;
+		}
 		mHasPendingTransitionRequest = true;
 
 		return true;
@@ -133,6 +136,15 @@ namespace Engine {
 		Engine::APlayerController* Controller{CoreUObject::Cast<Engine::APlayerController>(mPlayerController.Get())};
 
 		return Controller != nullptr && !Controller->IsPendingDestroy() ? Controller : nullptr;
+	}
+
+	bool Engine::UWorld::SetClientPlayerController(Engine::APlayerController* Controller) {
+		if (mNetMode != Engine::ENetMode::Client || !CanAddActor() || (Controller != nullptr && (Controller->GetWorld() != this || Controller->IsPendingDestroy() || !ContainsObject(Controller)))) {
+			return false;
+		}
+
+		mPlayerController = Controller;
+		return true;
 	}
 
 	Engine::AHUD* Engine::UWorld::GetHUD() const {
@@ -173,7 +185,7 @@ namespace Engine {
 		for (const auto& Candidate : mPersistentLevel->GetActors()) {
 			Engine::APlayerStart* Start{CoreUObject::Cast<Engine::APlayerStart>(Candidate.get())};
 
-			if (Start == nullptr || Start->IsPendingDestroy()) {
+			if (Start == nullptr || Start->IsPendingDestroy() || !Start->IsEnabledForNetMode(mNetMode)) {
 				continue;
 			}
 
@@ -1066,6 +1078,10 @@ namespace Engine {
         return mWorldType;
     }
 
+    Engine::ENetMode Engine::UWorld::GetNetMode() const {
+        return mNetMode;
+    }
+
     /**
      * @brief 현재 게임 실행 생명주기 상태를 반환합니다.
      */
@@ -1077,7 +1093,7 @@ namespace Engine {
      * @brief 정지 상태의 Game 또는 PIE 월드에서 게임 생명주기를 시작합니다.
      */
     bool Engine::UWorld::BeginPlay() {
-        if (mPlayState != Engine::EWorldPlayState::Stopped || IsDispatching() || mShuttingDown || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE)) {
+        if (mNetMode == Engine::ENetMode::Client || mPlayState != Engine::EWorldPlayState::Stopped || IsDispatching() || mShuttingDown || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE)) {
             return false;
         }
 
@@ -1086,12 +1102,19 @@ namespace Engine {
         mPlayState = Engine::EWorldPlayState::Starting;
         mTime = {};
         mTickCount = 0;
+        const bool HasLocalPlayer{mNetMode != Engine::ENetMode::DedicatedServer};
+        if (!HasLocalPlayer) {
+            mInputTarget = {};
+        }
 
-        // 액터의 BeginPlay에서 강체를 다룰 수 있도록 물리 장면을 먼저 만듭니다. 실패하면 물리 없이 진행합니다.
-        CreatePhysicsScene();
+        // 액터의 BeginPlay 전에 물리 장면을 만들고, 전용 서버에서 물리 초기화에 실패하면 시작을 중단합니다.
+        if (!CreatePhysicsScene() && !HasLocalPlayer) {
+            mPlayState = Engine::EWorldPlayState::Stopped;
+            return false;
+        }
 
         // 액터의 BeginPlay에서 카메라 관리자를 조회할 수 있도록 먼저 만듭니다.
-        if (auto CameraManager{CoreUObject::NewObject<Engine::APlayerCameraManager>()}; CameraManager != nullptr && CameraManager->InitializeDefaultComponents() && mPersistentLevel != nullptr) {
+        if (auto CameraManager{HasLocalPlayer ? CoreUObject::NewObject<Engine::APlayerCameraManager>() : nullptr}; CameraManager != nullptr && CameraManager->InitializeDefaultComponents() && mPersistentLevel != nullptr) {
             CameraManager->SetName("PlayerCameraManager");
 
             const CoreUObject::TObjectRef<Engine::APlayerCameraManager> Handle{CoreUObject::MakeObjectRef(CameraManager)};
@@ -1127,6 +1150,8 @@ namespace Engine {
 					ModeClassName = mWorldSettings->GetGameModeOverride();
 				} else if (mProject != nullptr && !mProject->GetDefaultGameMode().empty()) {
 					ModeClassName = mProject->GetDefaultGameMode();
+				} else if (mNetMode == Engine::ENetMode::DedicatedServer || mNetMode == Engine::ENetMode::ListenServer) {
+					ModeClassName = "AGameMode";
 				}
 
 				if (!ModeClassName.empty()) {
@@ -1172,13 +1197,13 @@ namespace Engine {
 
 		if (Engine::AGameMode* Mode{GetAuthGameMode()}) {
 			Mode->InitGame(mIncomingPlayerStartTag);
-		} else {
+		} else if (HasLocalPlayer) {
 			// 전달받은 시작 태그에 해당하는 PlayerStart로 플레이어를 배치
 			ApplyIncomingPlayerStart();
 		}
 
 		// 레벨 내 활성 플레이어 컨트롤러와 HUD 참조를 수집
-		if (mPersistentLevel != nullptr) {
+		if (HasLocalPlayer && mPersistentLevel != nullptr) {
 			for (const auto& Actor : mPersistentLevel->GetActors()) {
 				if (Actor->IsPendingDestroy()) {
 					continue;
@@ -1208,6 +1233,15 @@ namespace Engine {
 			}
 		}
 
+		CoreUObject::TObjectRef<Engine::UCameraComponent> ListenHostCamera{};
+		if (mNetMode == Engine::ENetMode::ListenServer) {
+			const auto* Controller{GetFirstPlayerController()};
+			auto* Camera{GetActiveCamera()};
+			if (Controller != nullptr && Camera != nullptr && Camera->GetOwner() == Controller->GetPawn()) {
+				ListenHostCamera = Camera;
+			}
+		}
+
 		// 파티션이 활성화된 월드는 액터 BeginPlay 전에 시작 위치 주변 셀과 충돌체를 우선 활성화
 		if (Engine::UWorldPartitionSubsystem* Partition{GetSubsystem<Engine::UWorldPartitionSubsystem>()}; Partition != nullptr && Partition->IsPartitionActive()) {
 			FVector InitialPos{Partition->GetManifest().mSettings.mGridOrigin};
@@ -1221,7 +1255,7 @@ namespace Engine {
 				HasInitialPos = true;
 			} else if (mPersistentLevel != nullptr) {
 				for (const auto& Candidate : mPersistentLevel->GetActors()) {
-					if (const Engine::APlayerStart* Start{CoreUObject::Cast<Engine::APlayerStart>(Candidate.get())}; Start != nullptr && !Start->IsPendingDestroy()) {
+					if (const Engine::APlayerStart* Start{CoreUObject::Cast<Engine::APlayerStart>(Candidate.get())}; Start != nullptr && !Start->IsPendingDestroy() && Start->IsEnabledForNetMode(mNetMode)) {
 						InitialPos = Start->GetActorLocation();
 						HasInitialPos = true;
 						break;
@@ -1253,6 +1287,10 @@ namespace Engine {
             }
         }
 
+        if (auto* Camera{ListenHostCamera.Get()}; Camera != nullptr) {
+            SetActiveCamera(Camera);
+        }
+
         // BeginPlay에서 뷰 타깃을 정하지 않았으면 편집기에서 지정한 활성 카메라를 씁니다.
         if (Engine::APlayerCameraManager* CameraManager{GetPlayerCameraManager()}) {
             if (CameraManager->GetViewTarget() == nullptr) {
@@ -1268,6 +1306,7 @@ namespace Engine {
 		SyncInitialOverlaps();
 
         mPlayState = Engine::EWorldPlayState::Playing;
+        mWaitingForStartupCollision = true;
 
         return true;
     }
@@ -1414,7 +1453,7 @@ namespace Engine {
      * @brief 월드 소속을 검증하여 입력 대상 액터를 선택하거나 해제합니다.
      */
     bool Engine::UWorld::SetInputTarget(Engine::AActor* Actor) {
-        if (!CanAddActor() || (Actor != nullptr && !ContainsObject(Actor))) {
+        if (!CanAddActor() || (Actor != nullptr && (mNetMode == Engine::ENetMode::DedicatedServer || !ContainsObject(Actor)))) {
             return false;
         }
 
@@ -1440,7 +1479,18 @@ namespace Engine {
      * @brief 뷰포트 입력을 받아 프레임 시간에 따라 액터의 동작을 갱신합니다.
      */
     bool Engine::UWorld::Input(const Core::FInput& Input, float DeltaTime) {
-        if ((mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE) || mPlayState != Engine::EWorldPlayState::Playing || IsDispatching() || !CanBeginActor() || !std::isfinite(DeltaTime) || DeltaTime < 0.0f) {
+        if (mNetMode == Engine::ENetMode::Client) {
+            auto* Controller{GetFirstPlayerController()};
+            if (Controller == nullptr || IsDispatching() || !CanAddActor() || !std::isfinite(DeltaTime) || DeltaTime < 0.0f) {
+                return false;
+            }
+
+            FDispatchScope Scope{this};
+            Controller->ProcessOwningClientInput(Input);
+            return true;
+        }
+
+        if ((mNetMode != Engine::ENetMode::Standalone && mNetMode != Engine::ENetMode::ListenServer) || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE) || mPlayState != Engine::EWorldPlayState::Playing || IsDispatching() || !CanBeginActor() || !std::isfinite(DeltaTime) || DeltaTime < 0.0f) {
             return false;
         }
 
@@ -1471,6 +1521,22 @@ namespace Engine {
         return true;
     }
 
+    bool Engine::UWorld::HasPendingStartupCollisionAssets() const {
+        for (const auto* Level : GetActiveLevels()) {
+            for (const auto& Actor : Level->GetActors()) {
+                for (const auto& Component : Actor->GetComponents()) {
+                    const auto* Mesh{CoreUObject::Cast<Engine::UMeshComponent>(Component.get())};
+
+                    if (Mesh != nullptr && Mesh->IsRegistered() && Mesh->IsCollisionAssetPending()) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @brief 시간과 실행 상태를 검증하고 일반 그룹 또는 일시정지 Tick을 실행합니다.
      * @details 일시정지는 별도 큐를 실행합니다. 일반 게임 프레임은 PostPhysics 뒤에 겹침과 카메라를 갱신한 다음 나머지 그룹을 처리합니다.
@@ -1478,6 +1544,14 @@ namespace Engine {
     bool Engine::UWorld::TickActors(Core::FTime DeltaTime, bool EditorTick, bool PauseTick) {
         if (!DeltaTime.IsFinite() || DeltaTime < Core::FTime{} || (!EditorTick && !PauseTick && !(mTime + DeltaTime).IsFinite()) || IsDispatching() || mShuttingDown) {
             return false;
+        }
+
+        if (!EditorTick && !PauseTick && mWaitingForStartupCollision) {
+            mWaitingForStartupCollision = HasPendingStartupCollisionAssets();
+
+            if (mWaitingForStartupCollision) {
+                return false;
+            }
         }
 
         const Core::FScopedStatTimer StatTimer{Engine::EngineStats::WorldTick};

@@ -4,6 +4,7 @@
 #include "Core/FilePath.h"
 #include "Engine/AActor.h"
 #include "Engine/Component/ULuaScriptComponent.h"
+#include "Engine/UWorld.h"
 
 #include <utility>
 
@@ -159,10 +160,15 @@ sol::protected_function FLuaRuntime::LoadChunk(const std::filesystem::path& Path
 }
 
 bool FLuaRuntime::CreateExecution(const Engine::FLuaScriptInstance& Instance, const sol::protected_function& Chunk, FLuaExecution& Execution) {
-    const auto BindActor{[&Instance](sol::environment& Environment) {
+    const auto BindActor{[this, &Instance](sol::environment& Environment) {
         Environment["Actor"] = FActorRef{Instance.mOwner};
         // 스크립트를 실행하는 컴포넌트 자신입니다. Tick 그룹 변경 등에 사용합니다.
         Environment["Script"] = FLuaComponentRef{Instance.mComponent.Get()};
+        if (mWorld.GetNetMode() == Engine::ENetMode::ListenServer) {
+            auto Input{mLuaVM.GetState().create_table()};
+            BindInput(Input, Instance.mOwner);
+            Environment["Input"] = std::move(Input);
+        }
     }};
     const auto ReportError{[&Instance](const char* Stage, std::string_view Message) {
         Report(Instance.mPath, Instance.mOwner.Get(), Stage, Message);

@@ -99,6 +99,13 @@ namespace Engine {
         return true;
     }
 
+    void Engine::UPrimitiveComponent::SetRenderTransformOffset(const FTransform& Offset) {
+        if (Offset.IsValid() && !mRenderTransformOffset.Equals(Offset)) {
+            mRenderTransformOffset = Offset;
+            MarkRenderTransformDirty();
+        }
+    }
+
     /**
      * @brief 프리미티브 프록시 재생성이 필요함을 표시하고 갱신을 예약합니다.
      */
@@ -181,7 +188,10 @@ namespace Engine {
         } else {
             if (mRenderTransformDirty) {
                 // 변환만 바뀌면 기존 프록시의 리소스를 재사용하고 월드 행렬과 경계만 갱신합니다.
-                Scene->UpdatePrimitiveTransform(GetGuid(), GetWorldMatrix(), GetWorldBounds());
+                FMatrix World{};
+                FBox Bounds{};
+                ResolveRenderTransform(World, Bounds);
+                Scene->UpdatePrimitiveTransform(GetGuid(), World, Bounds);
             }
 
             // 포즈처럼 매 프레임 바뀌는 값은 기존 프록시에 넣고, 넣을 수 없으면 프록시를 다시 만듭니다.
@@ -215,8 +225,7 @@ namespace Engine {
     void Engine::UPrimitiveComponent::InitializeSceneProxy(Engine::FPrimitiveSceneProxy& Proxy) const {
         Proxy.mId = GetGuid();
         Proxy.mPrimitive = GetPrimitiveType();
-        Proxy.mWorld = GetWorldMatrix();
-        Proxy.mBounds = GetWorldBounds();
+        ResolveRenderTransform(Proxy.mWorld, Proxy.mBounds);
         Proxy.mMesh = GetStaticMesh();
         Proxy.mUVScale = mUVScale;
         Proxy.mUVOffset = mUVOffset;
@@ -224,6 +233,16 @@ namespace Engine {
         Proxy.mCastFarShadow = mCastFarShadow;
         Proxy.mReceiveShadow = mReceiveShadow;
         Proxy.mReceivesDecals = mReceivesDecals;
+    }
+
+    void Engine::UPrimitiveComponent::ResolveRenderTransform(FMatrix& World, FBox& Bounds) const {
+        World = GetWorldMatrix();
+        Bounds = GetWorldBounds();
+        if (!mRenderTransformOffset.IsIdentity()) {
+            const FMatrix Offset{mRenderTransformOffset.ToMatrix()};
+            World = World * Offset;
+            Bounds = Bounds.Transformed(Offset);
+        }
     }
 
     /**

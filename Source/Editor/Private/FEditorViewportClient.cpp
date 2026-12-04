@@ -88,6 +88,10 @@ namespace Editor {
     /**
      * @brief 기즈모의 진행 중인 변환을 취소하고 공유할 편집 컨텍스트를 변경합니다.
      */
+    void Editor::FEditorViewportClient::SetServerDebugSnapshot(const Core::FEditorPlayChannel::FWorldSnapshot* Snapshot) {
+        mServerDebugSnapshot = Snapshot;
+    }
+
     void Editor::FEditorViewportClient::SetEditorContext(Editor::FEditorContext* Context) {
         if (Context == nullptr || Context == mContext) {
             return;
@@ -587,6 +591,9 @@ namespace Editor {
         const Engine::FSceneView View{CalcSceneView(Viewport->GetSize())};
 
         mDrawInterface.Clear();
+        if (mServerDebugSnapshot != nullptr) {
+            mDrawInterface.DrawServerDebug(*mServerDebugSnapshot);
+        }
 
         if (mShowFlags.mMovementPaths) {
             if (const auto* NavigationSystem{World->GetSubsystem<Engine::UNavigationSystem>()}; NavigationSystem != nullptr) {

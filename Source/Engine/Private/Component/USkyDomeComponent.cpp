@@ -29,16 +29,8 @@ namespace Engine {
             return false;
         }
 
-        const Core::FString PanoramaPath{Core::FilePath::ToGenericUtf8(AssetPath)};
-        Asset::UTexture2D* Panorama{LoadPanorama(PanoramaPath)};
-
-        if (!PanoramaPath.empty() && Panorama == nullptr && GetWorld() != nullptr && GetWorld()->GetAssets() != nullptr) {
-            return false;
-        }
-
-        mPanoramaPath = PanoramaPath;
-        mPanorama = Panorama;
-        SynchronizeSkyDome();
+        mPanoramaPath = Core::FilePath::ToGenericUtf8(AssetPath);
+        ResolvePanorama();
 
         return true;
     }
@@ -54,6 +46,8 @@ namespace Engine {
     }
 
     void Engine::USkyDomeComponent::UnregisterComponent() {
+        mPanoramaLoad.Reset();
+
         if (GetWorld() != nullptr && GetWorld()->GetScene() != nullptr) {
             GetWorld()->GetScene()->RemoveSkyDome(GetGuid());
         }
@@ -83,21 +77,15 @@ namespace Engine {
         SynchronizeSkyDome();
     }
 
-    Asset::UTexture2D* Engine::USkyDomeComponent::LoadPanorama(const Core::FString& Path) const {
+    Asset::UTexture2D* Engine::USkyDomeComponent::LoadPanorama(const Core::FString& Path) {
         Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
 
-        if (Assets == nullptr || Path.empty()) {
-            return nullptr;
-        }
-
-        Core::FString Error{};
-        Asset::UTexture2D* Panorama{Assets->LoadTexture(Core::FilePath::FromUtf8(Path), Error)};
-
-        if (Panorama == nullptr) {
-            Core::ErrorHandler::Report("Sky Dome", "Cannot load panorama '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return Panorama;
+        return mPanoramaLoad.Resolve<Asset::UTexture2D>(Assets, Path, [Weak] {
+            if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                Component->ResolvePanorama();
+            }
+        });
     }
 
 }

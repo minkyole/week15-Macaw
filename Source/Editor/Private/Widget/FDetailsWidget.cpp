@@ -7,6 +7,7 @@
 #include "Core/Types.h"
 #include "Engine/ALevelSequenceActor.h"
 #include "Editor/Widget/FDetailsWidget.h"
+#include "Editor/FPlayInEditorSession.h"
 #include "Editor/Widget/FEditorQuantityInputWidget.h"
 #include "Editor/FEditorContext.h"
 #include "Editor/Subsystem/USubobjectDataSubsystem.h"
@@ -427,8 +428,9 @@ namespace Editor {
     /**
      * @brief FDetailsWidget의 초기 상태와 전달받은 의존성을 구성합니다.
      */
-    Editor::FDetailsWidget::FDetailsWidget(Editor::FEditorContext* Context)
-		: Editor::FEditorContextWidget{Context, "Details"} {
+    Editor::FDetailsWidget::FDetailsWidget(Editor::FEditorContext* Context, Editor::FPlayInEditorSession* PlaySession)
+		: Editor::FEditorContextWidget{Context, "Details"},
+          mPlaySession{PlaySession} {
     }
 
     /**
@@ -486,10 +488,49 @@ namespace Editor {
         }
     }
 
+    void Editor::FDetailsWidget::DrawServerActor() {
+        const auto* Actor{mPlaySession->GetSelectedServerActor()};
+        if (Actor == nullptr) {
+            ImGui::TextDisabled("Select a server actor in the Outliner");
+            return;
+        }
+
+        const auto& Transform{Actor->mTransform};
+        const FRotator Rotation{Transform.mRotation};
+        const Core::FString Id{Actor->mId.ToString()};
+        ImGui::SeparatorText("Server Actor");
+        if (ImGui::BeginTable("ServerActorDetails", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+            const auto Row{[](const char* Name) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextUnformatted(Name);
+                ImGui::TableSetColumnIndex(1);
+            }};
+            Row("Name");
+            ImGui::TextWrapped("%s", Actor->mName.data());
+            Row("Class");
+            ImGui::TextWrapped("%s", Actor->mClassName.data());
+            Row("GUID");
+            ImGui::TextWrapped("%s", Id.c_str());
+            Row("Location (m)");
+            ImGui::TextWrapped("%.2f, %.2f, %.2f", Transform.mLocation.x, Transform.mLocation.y, Transform.mLocation.z);
+            Row("Pitch / Yaw / Roll");
+            ImGui::TextWrapped("%.2f, %.2f, %.2f", Rotation.pitch, Rotation.yaw, Rotation.roll);
+            Row("Scale");
+            ImGui::TextWrapped("%.2f, %.2f, %.2f", Transform.mScale.x, Transform.mScale.y, Transform.mScale.z);
+            ImGui::EndTable();
+        }
+    }
+
     /**
      * @brief 패널 고유의 ImGui 위젯과 내용을 그립니다.
      */
     void Editor::FDetailsWidget::DrawContent(float) {
+        if (mPlaySession->IsInspectingServer()) {
+            DrawServerActor();
+            return;
+        }
+
         Editor::FEditorContext* Context{GetEditorContext()};
         Core::TArray<CoreUObject::TObjectRef<CoreUObject::UObject>> Targets{};
 

@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
+
 #include "Core/Literals/QuantityTypes.h"
 #include "Core/Math/FMatrix.h"
 #include "Engine/Animation/FAnimNode_Base.h"
@@ -91,7 +93,8 @@ namespace Engine {
         /**
          * @brief 에셋 로드를 이미 시도했는지 나타냅니다. 실패한 경로를 매 프레임 다시 읽지 않기 위한 값입니다.
          */
-        bool mLoadAttempted{};
+        Asset::FDeferredAssetLoad mAssetLoad{};
+        bool mSimulationFailed{};
 
         /**
          * @brief 스켈레톤 뼈 이름에서 뼈 번호를 찾는 표입니다.

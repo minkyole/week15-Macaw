@@ -9,6 +9,7 @@
 #include "Core/ReflectionMacros.h"
 #include "Core/Types.h"
 #include "Engine/ELevelTransitionMode.h"
+#include "Engine/ENetMode.h"
 #include "Engine/EWorldType.h"
 #include "Engine/FWorldHandle.h"
 #include "Engine/FEditorCameraState.h"
@@ -80,6 +81,7 @@ namespace Engine {
 
 		// 월드가 분리된 상태에서도 유지되는 컨텍스트의 월드 용도를 반환
 		Engine::EWorldType GetWorldType() const;
+		bool SetNetMode(Engine::ENetMode NetMode);
 
         /**
          * @brief 엔진에 등록된 컨텍스트의 월드 핸들을 반환합니다.
@@ -144,6 +146,7 @@ namespace Engine {
 
 		// 월드 분리 중에도 유지되는 컨텍스트 용도
 		Engine::EWorldType mWorldType{Engine::EWorldType::Editor};
+		Engine::ENetMode mNetMode{Engine::ENetMode::Standalone};
 
 		// 컨텍스트 수명 동안 레벨 전환을 가로질러 유지되는 게임 인스턴스
 		std::unique_ptr<Engine::UGameInstance> mGameInstance{};

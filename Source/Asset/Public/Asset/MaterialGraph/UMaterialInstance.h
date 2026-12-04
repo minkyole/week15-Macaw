@@ -27,7 +27,7 @@ namespace Asset {
         bool SetParent(Asset::UMaterial& Parent, Core::FString& Error);
 
         const Core::TArray<Asset::FMaterialParameterOverride>& GetOverrides() const;
-        bool SetOverrides(Core::TArray<Asset::FMaterialParameterOverride> Overrides, Core::FString& Error, Asset::FAssetManager* Assets = nullptr);
+        bool SetOverrides(Core::TArray<Asset::FMaterialParameterOverride> Overrides, Core::FString& Error, Asset::FAssetManager* Assets = nullptr, bool DeferTextures = false);
 
         const Core::FGuid& GetPreviewMeshGuid() const;
         void SetPreviewMeshGuid(const Core::FGuid& Guid);
@@ -36,12 +36,12 @@ namespace Asset {
         const Asset::UMaterial* GetGraphSource() const override;
         Core::FRevision GetGraphOverridesRevision() const override;
         void ApplyGraphParameterOverrides(const Asset::FMaterialGraphProgram& Program, std::span<FVector4> Values) const override;
-        Asset::UTexture2D* GetGraphTextureOverride(const Core::FGuid& ParameterId) const override;
+        Asset::UTexture2D* GetGraphTextureOverride(const Core::FGuid& ParameterId, bool LoadNow, bool& Pending) const override;
 
     private:
         CoreUObject::TObjectRef<Asset::UMaterial> mParent{};
         Core::TArray<Asset::FMaterialParameterOverride> mOverrides{};
-        Core::TMap<Core::FGuid, CoreUObject::TObjectRef<Asset::UTexture2D>, Core::FGuidHash> mTextureOverrides{};
+        Core::TMap<Core::FGuid, Asset::UMaterial::FTextureReference, Core::FGuidHash> mTextureOverrides{};
         Core::FRevision mOverridesRevision{};
         Core::FGuid mPreviewMeshGuid{Core::FGuid::Null()};
     };

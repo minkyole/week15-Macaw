@@ -33,6 +33,8 @@ namespace Engine {
 
 namespace Editor {
 
+    class FPlayInEditorSession;
+
     class FEditorAssetCatalog;
     class FAssetThumbnailCache;
 
@@ -141,7 +143,7 @@ namespace Editor {
          * @brief FDetailsWidget의 초기 상태와 전달받은 의존성을 구성합니다.
          * @param[in,out] Context 패널이 조회하고 편집할 에디터 컨텍스트입니다.
          */
-        explicit FDetailsWidget(Editor::FEditorContext* Context);
+        FDetailsWidget(Editor::FEditorContext* Context, Editor::FPlayInEditorSession* PlaySession);
 
         /**
          * @brief 객체의 수명을 끝내고 소유한 리소스를 정리합니다.
@@ -176,6 +178,7 @@ namespace Editor {
         void FinishInactiveSceneEdit();
 
     private:
+        void DrawServerActor();
 
         /**
          * @brief 활성화된 프로퍼티 항목의 변경을 하나의 장면 편집 범위로 시작합니다.
@@ -346,6 +349,7 @@ namespace Editor {
         bool DrawAssetPicker(const char* Label, Core::FString& Path, Asset::EAssetType Type, const char* EmptyLabel, const Core::FString& InheritedPath = {}, bool IncludeMaterialInstances = false);
 
     private:
+        Editor::FPlayInEditorSession* mPlaySession{};
 
         /**
          * @brief 클래스·프로퍼티별 기본값 캐시입니다.

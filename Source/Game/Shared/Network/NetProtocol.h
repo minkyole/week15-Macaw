@@ -1,0 +1,82 @@
+#pragma once
+
+#include "Core/Guid.h"
+#include "Core/Math/FTransform.h"
+#include "Core/Types.h"
+#include "Engine/FCharacterMoveState.h"
+
+#include <chrono>
+#include <span>
+#include <string_view>
+
+namespace Engine {
+    class FProject;
+}
+
+namespace Game {
+
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/9"};
+    inline constexpr std::size_t MaxNetworkPlayers{16};
+    inline constexpr int PawnSnapshotRate{60};
+    inline constexpr std::chrono::duration<double> PawnSnapshotInterval{1.0 / PawnSnapshotRate};
+    inline constexpr float PlayerMoveStep{static_cast<float>(PawnSnapshotInterval.count())};
+    inline constexpr std::size_t MaxPendingPlayerMoves{120};
+    inline constexpr std::size_t MaxPlayerMoveStepsPerFrame{4};
+    inline constexpr std::size_t MaxPlayerMovesPerBatch{8};
+
+    struct FPlayerMove {
+        Uint32 mPawnChannelId{};
+        Uint32 mSequence{};
+        FVector mDirection{};
+        bool mJump{};
+        bool mSprint{};
+    };
+
+    struct FOwnerMoveState {
+        Uint32 mPawnChannelId{};
+        Uint32 mAcknowledgedMove{};
+        Engine::FCharacterMoveState mState{};
+    };
+
+    struct FPlayerControllerState {
+        Core::FGuid mControllerId{Core::FGuid::Null()};
+        Core::FString mClassName{};
+        Uint32 mPawnChannelId{};
+    };
+
+    struct FPawnMovementState {
+        FTransform mTransform{};
+        FVector mVelocity{};
+        Engine::EMovementMode mMode{Engine::EMovementMode::None};
+    };
+
+    struct FPawnState {
+        Uint64 mPlayerId{};
+        Core::FGuid mPawnId{Core::FGuid::Null()};
+        Core::FString mClassName{};
+        Game::FPawnMovementState mMovement{};
+    };
+
+    enum class EPawnBunchType : Uint8 {
+        Open = 1,
+        Update,
+        Close
+    };
+
+    struct FPawnBunch {
+        Uint32 mChannelId{};
+        Game::EPawnBunchType mType{};
+        Game::FPawnState mState{};
+    };
+
+    Core::FString DescribeNetMap(const Engine::FProject& Project, const Core::FString& Scene, Core::FString& Error);
+    Core::FString EncodePlayerMoves(std::span<const Game::FPlayerMove> Moves);
+    bool DecodePlayerMoves(std::string_view Payload, Core::TArray<Game::FPlayerMove>& Moves);
+    Core::FString EncodeOwnerMoveState(const Game::FOwnerMoveState& State);
+    bool DecodeOwnerMoveState(std::string_view Payload, Game::FOwnerMoveState& State);
+    Core::FString EncodePlayerControllerState(const Game::FPlayerControllerState& State);
+    bool DecodePlayerControllerState(std::string_view Payload, Game::FPlayerControllerState& State);
+    Core::FString EncodePawnBunches(Uint64 ServerTimeMicroseconds, std::span<const Game::FPawnBunch> Bunches);
+    bool DecodePawnBunches(std::string_view Payload, Uint64& ServerTimeMicroseconds, Core::TArray<Game::FPawnBunch>& Bunches);
+
+}

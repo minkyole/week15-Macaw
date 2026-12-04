@@ -5,7 +5,6 @@
  */
 
 #include "Engine/Animation/FAnimGraphNodeRegistry.h"
-#include "Asset/Animation/UAnimSequence.h"
 #include "Asset/Animation/UAnimGraph.h"
 #include "Engine/Animation/FAnimNode_BlendSpacePlayer.h"
 #include "Engine/Animation/FAnimNode_RigidBody.h"
@@ -54,9 +53,7 @@ namespace Engine {
             const Engine::FAnimGraphParameterInfo Loop{"Loop", Engine::EAnimGraphParameterType::Bool, "true"};
 
             Types.push_back({"SequencePlayer", "Sequence Player", {}, {{"Sequence", Engine::EAnimGraphParameterType::AnimSequence}, SequencePlayRate, Loop}, [](const Engine::FAnimGraphNodeBuildContext& Context) {
-                auto Node{std::make_unique<Engine::FAnimNode_SequencePlayer>()};
-
-                Node->mSequence = Context.mLoadSequence ? Context.mLoadSequence(Context.GetString("Sequence")) : nullptr;
+                auto Node{std::make_unique<Engine::FAnimNode_SequencePlayer>(Context.GetString("Sequence"))};
                 Node->mPlayRate = Context.GetFloat("PlayRate");
                 Node->mLoop = Context.GetBool("Loop");
 
@@ -72,9 +69,7 @@ namespace Engine {
             }});
 
             Types.push_back({"BlendSpacePlayer", "Blend Space Player", {}, {{"BlendSpace", Engine::EAnimGraphParameterType::BlendSpace}, {"X", Engine::EAnimGraphParameterType::Float, "0", true}, PlayRate, Loop}, [](const Engine::FAnimGraphNodeBuildContext& Context) {
-                auto Node{std::make_unique<Engine::FAnimNode_BlendSpacePlayer>()};
-
-                Node->mBlendSpace = Context.mLoadBlendSpace ? Context.mLoadBlendSpace(Context.GetString("BlendSpace")) : nullptr;
+                auto Node{std::make_unique<Engine::FAnimNode_BlendSpacePlayer>(Context.GetString("BlendSpace"))};
                 Node->mX = Context.GetFloat("X");
                 Node->mPlayRate = Context.GetFloat("PlayRate");
                 Node->mLoop = Context.GetBool("Loop");

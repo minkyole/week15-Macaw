@@ -48,16 +48,8 @@ namespace Engine {
             return true;
         }
 
-        Asset::UMaterial* Material{LoadMaterial(Path)};
-
-        if (!Path.empty() && GetWorld() != nullptr && GetWorld()->GetAssets() != nullptr && Material == nullptr) {
-            return false;
-        }
-
         mMaterialPath = Path;
-        mMaterial = Material;
-
-        MarkRenderStateDirty();
+        ResolveMaterial();
 
         return true;
     }
@@ -82,6 +74,10 @@ namespace Engine {
         }
 
         return mMaterialPath.empty() || mMaterial != nullptr;
+    }
+
+    bool Engine::UMeshComponent::IsCollisionAssetPending() const {
+        return false;
     }
 
     /**
@@ -138,7 +134,7 @@ namespace Engine {
 
         const std::filesystem::path AssetPath{Core::FilePath::FromUtf8(Path)};
 
-        if (Path.find('\0') != Core::FString::npos || (!Path.empty() && (Core::FilePath::GetContentMount(AssetPath) == Core::FilePath::EContentMount::Invalid || AssetPath.extension() != L".masset" || LoadMaterial(Path) == nullptr))) {
+        if (Path.find('\0') != Core::FString::npos || (!Path.empty() && (Core::FilePath::GetContentMount(AssetPath) == Core::FilePath::EContentMount::Invalid || AssetPath.extension() != L".masset"))) {
             return false;
         }
 
@@ -200,14 +196,14 @@ namespace Engine {
             return nullptr;
         }
 
-        Core::FString Error{};
-        Asset::UMaterial* Material{Assets->LoadMaterial(Core::FilePath::FromUtf8(Path), Error)};
+        const auto Weak{CoreUObject::MakeObjectRef(const_cast<Engine::UMeshComponent*>(this))};
 
-        if (Material == nullptr) {
-            Core::ErrorHandler::Report("Material", "Cannot load material '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return Material;
+        return mMaterialLoads[Path].Resolve<Asset::UMaterial>(Assets, Path, [Weak] {
+            if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                Component->ResolveMaterial();
+                Component->MarkRenderStateDirty();
+            }
+        });
     }
 
     /**
@@ -236,6 +232,7 @@ namespace Engine {
 
         Engine::UPrimitiveComponent::UnregisterComponent();
 
+        mMaterialLoads.clear();
         mMaterial = nullptr;
     }
 

@@ -29,6 +29,12 @@ namespace Engine {
         constexpr Int32 ArcSegmentsPerTurn{32};
     }
 
+    void Engine::FPrimitiveDrawInterface::DrawServerDebug(const Core::FEditorPlayChannel::FWorldSnapshot& Snapshot) {
+        for (const auto& Line : Snapshot.mLines) {
+            DrawLine(Line.mStart, Line.mEnd, {1.0f, 0.48f, 0.12f}, true, 2.0f, 1.0f, false);
+        }
+    }
+
     /**
      * @brief 주어진 좌표와 색상으로 보조 선분을 프레임 목록에 추가합니다.
      */

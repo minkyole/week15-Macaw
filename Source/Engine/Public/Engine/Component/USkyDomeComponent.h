@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
+
 #include "CoreUObject/TObjectRef.h"
 #include "Engine/Component/USceneComponent.h"
 #include "USkyDomeComponent.generated.h"
@@ -65,13 +67,14 @@ namespace Engine {
          * @param[in] Path 텍스처 에셋의 UTF-8 경로입니다.
          * @return 로드한 텍스처의 비소유 주소입니다. 경로가 비어 있거나 로드할 수 없으면 nullptr입니다.
          */
-        Asset::UTexture2D* LoadPanorama(const Core::FString& Path) const;
+        Asset::UTexture2D* LoadPanorama(const Core::FString& Path);
 
     private:
         UPROPERTY(Edit, Serialize, Category = "Settings", Name = "Panorama", Getter = GetPanoramaPath, Setter = SetPanoramaPath, Meta = (AssetType = "Texture"))
         Core::FString mPanoramaPath{"/Engine/Sky/Epic_BlueSunset_EquiRect_flat.dds.masset"}; ///< 씬에 저장할 파노라마 텍스처 에셋 경로입니다.
 
         CoreUObject::TObjectRef<Asset::UTexture2D> mPanorama{}; ///< 월드의 에셋 관리자가 소유한 파노라마 텍스처의 비소유 참조입니다.
+        Asset::FDeferredAssetLoad mPanoramaLoad{};
     };
 
 }
