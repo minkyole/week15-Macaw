@@ -233,6 +233,11 @@ namespace Renderer {
         Core::TArray<Engine::FDecalSceneProxy> mDecals{};
 
         /**
+         * @brief 본 팔레트를 GPU에 올리기 전에 위치·법선 행렬을 모아 두는 재사용 배열입니다.
+         */
+        Core::TArray<Core::TStaticArray<FMatrix, 2>> mSkinUploadScratch{};
+
+        /**
          * @brief 광원 GUID를 조밀한 광원 배열의 인덱스에 연결합니다.
          */
         Core::TMap<Core::FGuid, Index_t, Core::FGuidHash> mLightIndices{};

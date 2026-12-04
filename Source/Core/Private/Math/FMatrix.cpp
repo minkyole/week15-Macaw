@@ -489,6 +489,40 @@ bool FMatrix::TryInverse(FMatrix& Result) const {
 }
 
 /**
+ * @brief 법선 변환에 쓰는 위쪽 3×3 부분의 역전치 행렬을 구합니다.
+ */
+bool FMatrix::TryGetNormalTransform(FMatrix& Result) const {
+    // 행 r0, r1, r2인 3×3 행렬 A의 역전치는 (r1×r2, r2×r0, r0×r1) / det(A)이며 det(A) = r0·(r1×r2)입니다.
+    const __m128 Mask{_mm_castsi128_ps(_mm_set_epi32(0, -1, -1, -1))};
+    const __m128 Row0{_mm_and_ps(mRows[0], Mask)};
+    const __m128 Row1{_mm_and_ps(mRows[1], Mask)};
+    const __m128 Row2{_mm_and_ps(mRows[2], Mask)};
+    const __m128 Cofactor0{Core::Math::Simd::Cross3(Row1, Row2)};
+    const __m128 Cofactor1{Core::Math::Simd::Cross3(Row2, Row0)};
+    const __m128 Cofactor2{Core::Math::Simd::Cross3(Row0, Row1)};
+    const float Determinant{_mm_cvtss_f32(Core::Math::Simd::Dot<3>(Row0, Cofactor0))};
+
+    if (!std::isfinite(Determinant) || Determinant == 0.0f) {
+        return false;
+    }
+
+    const __m128 Scale{_mm_set1_ps(1.0f / Determinant)};
+    FMatrix Normal{};
+
+    Normal.mRows[0] = _mm_mul_ps(Cofactor0, Scale);
+    Normal.mRows[1] = _mm_mul_ps(Cofactor1, Scale);
+    Normal.mRows[2] = _mm_mul_ps(Cofactor2, Scale);
+
+    if (!Normal.IsFinite()) {
+        return false;
+    }
+
+    Result = Normal;
+
+    return true;
+}
+
+/**
  * @brief 행과 열을 교환한 전치행렬을 반환합니다.
  */
 FMatrix FMatrix::Transposed() const {

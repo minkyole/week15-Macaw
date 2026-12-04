@@ -502,17 +502,19 @@ namespace Renderer {
 
         // 각 본의 위치 변환과 법선 역전치를 함께 올려 비균일 스케일도 처리합니다.
         // 한 원소의 배치(행렬 2개)는 Skinning.hlsl의 FSkinBone과 일치해야 합니다.
-        Core::TArray<Core::TStaticArray<FMatrix, 2>> Bones{};
+        // 셰이더는 법선 행렬의 3×3만 쓰므로 4×4 역행렬 대신 3×3 역전치만 구하고, 배열은 매 업로드마다 재사용합니다.
+        Core::TArray<Core::TStaticArray<FMatrix, 2>>& Bones{mSkinUploadScratch};
+        Bones.clear();
         Bones.reserve(Skinned->GetSkinMatrices().size());
 
         for (const FMatrix& Skin : Skinned->GetSkinMatrices()) {
-            FMatrix Inverse{};
+            FMatrix Normal{};
 
-            if (!Skin.IsFinite() || !Skin.TryInverse(Inverse) || !Inverse.IsFinite()) {
+            if (!Skin.IsFinite() || !Skin.TryGetNormalTransform(Normal)) {
                 return false;
             }
 
-            Bones.push_back({Skin, Inverse.Transposed()});
+            Bones.push_back({Skin, Normal});
         }
 
         if (Bones.empty() || Bones.size() > 100000) {
