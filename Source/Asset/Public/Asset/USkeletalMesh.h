@@ -324,6 +324,29 @@ namespace Asset {
          */
         bool CreateClothVertexBuffer(ID3D11Device* Device);
 
+        /**
+         * @brief CPU 정점 순서의 본 인덱스·가중치 GPU 배치를 만듭니다.
+         * @return 정점마다 하나씩인 가중치 배열입니다.
+         */
+        Core::TArray<FSkinWeightVertex> BuildSkinWeightVertices() const;
+
+        /**
+         * @brief CPU 정점 순서의 천 입자 삼각형 정보를 만듭니다.
+         * @return 천 섹션이 없으면 빈 배열, 있으면 정점마다 하나씩인 배열입니다.
+         */
+        Core::TArray<FClothVertexGpu> BuildClothVertices() const;
+
+        /**
+         * @brief 형상에 가중치와 천 정보를 정점 합치기 비교 속성으로 넘깁니다.
+         * @details 위치·법선·UV가 같아도 가중치나 천 매핑이 다른 정점은 합치면 안 되기 때문입니다. 값이 바뀌면 가중치·천 버퍼도 비웁니다.
+         */
+        void UpdateGeometryWeldAttributes();
+
+        /**
+         * @brief 가중치나 천 연결이 바뀌었을 때 정점별 GPU 버퍼를 비우고 정점 합치기 속성을 다시 만들게 합니다.
+         */
+        void InvalidateGpuVertices();
+
     private:
 
         /**
@@ -353,6 +376,11 @@ namespace Asset {
          * @brief 메시 정점마다 붙어 있는 천 입자 삼각형 정보이며 천 섹션 연결이 바뀌면 다시 만듭니다.
          */
         FClothVertexBuffer mClothVertexBuffer{};
+
+        /**
+         * @brief 형상에 넘긴 정점 합치기 속성이 현재 가중치·천 연결과 맞는지 여부입니다.
+         */
+        bool mGeometryWeldAttributesCurrent{};
 
         /**
          * @brief 이 메시가 참조하는 물리 에셋 경로입니다.

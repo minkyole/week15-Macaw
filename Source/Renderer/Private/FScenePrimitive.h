@@ -76,6 +76,8 @@ namespace Renderer {
 
             const Asset::UStaticMesh* mMesh{}; ///< 출력 버퍼를 만든 형상이며 바뀌면 다시 스키닝합니다.
 
+            Uint32 mVertexCount{}; ///< 출력한 GPU 정점 수이며 형상의 정점 합치기 결과가 바뀌면 다시 스키닝합니다.
+
             Core::FRevision mPoseRevision{}; ///< 마지막으로 스키닝한 본 팔레트의 포즈 리비전입니다.
 
             bool mValid{}; ///< 현재 프레임 패스가 이 출력을 읽어도 되는지 여부입니다.

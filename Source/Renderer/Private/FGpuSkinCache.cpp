@@ -56,20 +56,24 @@ namespace Renderer {
                 continue;
             }
 
-            if (Cache.mValid && Cache.mMesh == Mesh && Cache.mPoseRevision == Primitive.mUploadedPoseRevision) {
+            if (!SkeletalMesh->CreateResources(Device) || (!Mesh->HasResources() && !Mesh->CreateResources(Device))) {
+                Cache.mValid = false;
+
+                continue;
+            }
+
+            // 형상은 같은 정점을 합친 GPU 정점 수로 버퍼를 만들고, 가중치 버퍼도 같은 순서로 모읍니다.
+            const Uint32 VertexCount{Mesh->GetGpuVertexCount()};
+
+            if (Cache.mValid && Cache.mMesh == Mesh && Cache.mVertexCount == VertexCount && Cache.mPoseRevision == Primitive.mUploadedPoseRevision) {
                 continue;
             }
 
             Cache.mValid = false;
 
-            if (!SkeletalMesh->CreateResources(Device) || (!Mesh->HasResources() && !Mesh->CreateResources(Device))) {
-                continue;
-            }
-
-            const Uint32 VertexCount{Mesh->GetVertexCount()};
             ID3D11ShaderResourceView* Inputs[]{Mesh->GetPositionShaderResourceView(), Mesh->GetTangentShaderResourceView(), SkeletalMesh->GetSkinWeightShaderResourceView()};
 
-            if (VertexCount == 0 || SkeletalMesh->GetSkinWeights().size() != VertexCount || Inputs[0] == nullptr || Inputs[1] == nullptr || Inputs[2] == nullptr) {
+            if (VertexCount == 0 || Inputs[0] == nullptr || Inputs[1] == nullptr || Inputs[2] == nullptr) {
                 continue;
             }
 
@@ -96,6 +100,7 @@ namespace Renderer {
             Context->Dispatch((VertexCount + SkinCacheThreadGroupSize - 1) / SkinCacheThreadGroupSize, 1, 1);
 
             Cache.mMesh = Mesh;
+            Cache.mVertexCount = VertexCount;
             Cache.mPoseRevision = Primitive.mUploadedPoseRevision;
             Cache.mValid = true;
             SkinnedVertices += VertexCount;
