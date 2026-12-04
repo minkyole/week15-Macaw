@@ -12,12 +12,12 @@ namespace Core {
 
 namespace Engine {
     class APawn;
+    class APlayerController;
     class UWorld;
 }
 
 namespace Game {
 
-    class ALocalNetworkPlayerController;
     class FNetConnection;
 
     class FClientSession {
@@ -30,20 +30,21 @@ namespace Game {
         };
 
     public:
-        bool Start(Engine::UWorld& World, Uint64 PlayerId);
+        bool Start(Engine::UWorld& World, const Game::FPlayerControllerState& State);
         bool Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& Error);
 
     private:
         bool ApplyPawnBunch(Engine::UWorld& World, const Game::FPawnBunch& Bunch);
         bool OpenPawnChannel(Engine::UWorld& World, const Game::FPawnBunch& Bunch);
+        bool ApplyPlayerControllerState(const Game::FPlayerControllerState& State);
         void UpdateTransforms(float DeltaTime);
         bool SendPlayerMove(Game::FNetConnection& Connection);
 
     private:
         std::unordered_map<Uint32, Game::FClientSession::FPawnChannel> mPawnChannels{};
-        CoreUObject::TObjectRef<Game::ALocalNetworkPlayerController> mLocalPlayerController{};
+        CoreUObject::TObjectRef<Engine::APlayerController> mLocalPlayerController{};
         std::chrono::steady_clock::time_point mNextMoveTime{};
-        Uint64 mPlayerId{};
+        Core::FGuid mServerControllerId{Core::FGuid::Null()};
         Uint32 mOwnedPawnChannelId{};
         Uint32 mLastPawnChannelId{};
     };

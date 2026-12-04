@@ -1485,7 +1485,7 @@ namespace Engine {
             }
 
             FDispatchScope Scope{this};
-            Controller->Input(Input, DeltaTime);
+            Controller->ProcessOwningClientInput(Input);
             return true;
         }
 

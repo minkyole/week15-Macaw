@@ -13,13 +13,19 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/4"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/5"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
 
     struct FPlayerMove {
         Uint32 mPawnChannelId{};
         FVector mDirection{};
         bool mJump{};
+    };
+
+    struct FPlayerControllerState {
+        Core::FGuid mControllerId{Core::FGuid::Null()};
+        Core::FString mClassName{};
+        Uint32 mPawnChannelId{};
     };
 
     struct FPawnState {
@@ -44,6 +50,8 @@ namespace Game {
     Core::FString DescribeNetMap(const Engine::FProject& Project, const Core::FString& Scene, Core::FString& Error);
     Core::FString EncodePlayerMove(const Game::FPlayerMove& Move);
     bool DecodePlayerMove(std::string_view Payload, Game::FPlayerMove& Move);
+    Core::FString EncodePlayerControllerState(const Game::FPlayerControllerState& State);
+    bool DecodePlayerControllerState(std::string_view Payload, Game::FPlayerControllerState& State);
     Core::FString EncodePawnBunches(std::span<const Game::FPawnBunch> Bunches);
     bool DecodePawnBunches(std::string_view Payload, Core::TArray<Game::FPawnBunch>& Bunches);
 

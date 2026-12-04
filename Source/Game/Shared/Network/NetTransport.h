@@ -14,7 +14,8 @@ namespace Game {
         Joined,
         Rejected,
         MoveInput,
-        PawnBunches
+        PawnBunches,
+        PlayerControllerState
     };
 
     struct FNetMessage {
