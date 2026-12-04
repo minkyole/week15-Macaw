@@ -904,16 +904,6 @@ function BeginPlay()
 end
 
 function Tick(DeltaTime)
-    DbgT = (DbgT or 0) + DeltaTime
-    if DbgT > 1 and Round.State == "Playing" then
-        for P in Game.Each(function(E) return E.Kind == "Player" end) do
-            if not P.Targeted then
-                local Decal = World.SpawnDecal("Target_" .. P.Id, Config.TargetTexture, TargetPose(P), Vector.new(0.11, 0.25, 0.25))
-                P.TargetDecal, P.Targeted, P.TargetArmLeft = Decal, true, Config.TargetArmTime
-            end
-            P.Actor:AddActorWorldOffset(Vector.new(1.5 * DeltaTime, 1.5 * DeltaTime, 0))
-        end
-    end
     -- 모든 캐릭터가 BeginPlay에서 등록을 마친 뒤 첫 라운드를 시작합니다.
     if Round.State == "Waiting" then
         Game.StartRound()
