@@ -88,8 +88,15 @@ n.location=Vector.new(100,100,0.95)
 assert(G.RequestSlap(H)==T and T.Ragdoll and T.DownLeft==5 and H.Cooldowns.Slap==60,'hunter slap uses five-second ragdoll')
 G.StartRound('Hider');T.Role='None'
 assert(G.RequestSlap(H)==T and T.Ragdoll and T.DownLeft==5 and not H.Cooldowns.Slap,'ordinary NPC slap also ragdolls without hunter cooldown')
+G.StartRound('Hider');H.Role='Hunter';H.Ammo=10;T.Role='None'
+local cast=env.World.Raycast
+env.World.Raycast=function() return {IsHit=true,Actor=t,Distance=1} end
+assert(G.RequestShoot(H,Vector.new(0,0,1),Vector.new(1,0,0))==T and T.Ragdoll and tm.ragdoll and T.DownLeft==5,'shot NPC ragdolls for five seconds like a slap')
+G.StartRound('Hider');H.Role='Hunter';H.Ammo=10;T.Role='Hider'
+assert(G.RequestShoot(H,Vector.new(0,0,1),Vector.new(1,0,0))==T and T.Ragdoll and T.DownLeft==5 and T.PendingRole=='Hunter','caught hider also ragdolls')
+env.World.Raycast=cast;H.Role='Hider'
 G.StartRound('Hider');T.Role='Hunter';T.Ammo=10
 assert(G.RequestTarget(H)==T)
 t.valid=false;env.Tick(0.01)
 assert(not T.Targeted and destroyed==2,'destroyed targets release their decal')
-print('PASS targeting direction/range/occlusion; 10-second activation; NPC attack; five-second ragdoll/recovery; repeated attacks; round/despawn cleanup; slap parity')
+print('PASS targeting direction/range/occlusion; 10-second activation; NPC attack; five-second ragdoll/recovery; repeated attacks; round/despawn cleanup; slap parity; shot ragdoll')
