@@ -4,6 +4,7 @@
  * @ingroup Engine
  */
 
+#include <atomic>
 #include "Core/Types.h"
 #include "Engine/UWorld.h"
 #include "FLuaRuntime.h"
@@ -14,6 +15,7 @@
 #include "Engine/Component/USkyDomeComponent.h"
 #include "Engine/Component/UDecalComponent.h"
 #include "Engine/EngineStats.h"
+#include "Engine/Landscape/ULandscapeComponent.h"
 #include "Engine/Component/ULightComponentBase.h"
 
 #include "Engine/MeshPicking.h"
@@ -560,6 +562,7 @@ namespace Engine {
 
         Engine::UWorld::FDispatchScope Scope{this};
         mPersistentLevel = std::move(Level);
+        MarkRaycastStructureChanged();
         mPersistentLevel->SetOuter(this);
         mSubsystems.Initialize(*this, Engine::UWorldSubsystem::StaticClass());
         mPersistentLevel->SetWorld(this);
@@ -588,6 +591,7 @@ namespace Engine {
 		}
 
 		mStreamingLevels.push_back(std::move(Level));
+		MarkRaycastStructureChanged();
 		RawLevel->SetWorld(this);
 
 		if (CanBeginActor()) {
@@ -659,6 +663,7 @@ namespace Engine {
 
 		std::unique_ptr<Engine::ULevel> Removed{std::move(mStreamingLevels[FoundIndex])};
 		mStreamingLevels.erase(mStreamingLevels.begin() + static_cast<std::ptrdiff_t>(FoundIndex));
+		MarkRaycastStructureChanged();
 
 		{
 			Engine::UWorld::FDispatchScope Scope{this};
@@ -934,6 +939,7 @@ namespace Engine {
         }
 
         Actor->mPendingDestroy = true;
+        MarkRaycastStructureChanged();
 
         mPendingActors.push_back(Handle);
         FlushPendingActors();
@@ -971,6 +977,17 @@ namespace Engine {
         mDirtyComponents.erase(mDirtyComponents.begin(), mDirtyComponents.begin() + static_cast<std::ptrdiff_t>(Count));
     }
 
+    namespace {
+        /**
+         * @brief 레벨·액터·컴포넌트 구성과 프리미티브 메시의 리비전이며, 바뀌면 모든 월드가 광선 검사 후보를 다시 모읍니다.
+         */
+        std::atomic<Uint64> GRaycastStructureRevision{1};
+    }
+
+    void Engine::UWorld::MarkRaycastStructureChanged() {
+        GRaycastStructureRevision.fetch_add(1, std::memory_order_relaxed);
+    }
+
     /**
      * @brief 월드 프리미티브의 메시를 검사하여 광선에 가장 가까운 충돌을 찾습니다.
      */
@@ -982,29 +999,76 @@ namespace Engine {
             return false;
         }
 
+        const Uint64 StructureRevision{GRaycastStructureRevision.load(std::memory_order_relaxed)};
+        const auto ComputeBounds{[](const Engine::UPrimitiveComponent& Primitive) {
+            return Primitive.GetMeshData().GetBounds().Transformed(Primitive.GetWorldMatrix());
+        }};
+
+        // 구성이 바뀌었으면 후보를 처음부터 모으고, 아니면 그사이 움직인 프리미티브의 경계만 고칩니다.
+        if (mRaycastBuiltRevision != StructureRevision) {
+            mRaycastEntries.clear();
+            mRaycastRefreshedEntries.clear();
+            mRaycastMoved.clear();
+
+            for (Engine::ULevel* Level : GetActiveLevels()) {
+                if (Level == nullptr) {
+                    continue;
+                }
+
+                for (const auto& Actor : Level->GetActors()) {
+                    if (Actor->IsPendingDestroy()) {
+                        continue;
+                    }
+
+                    for (const auto& Component : Actor->GetComponents()) {
+                        Engine::UPrimitiveComponent* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(Component.get())};
+
+                        if (Primitive == nullptr) {
+                            continue;
+                        }
+
+                        Primitive->mRaycastSlot = mRaycastEntries.size();
+
+                        // 메시 교체 지점을 아는 스태틱 메시·지형만 경계를 캐시합니다. 스켈레탈 메시처럼 포즈로 형상이 바뀌는 나머지는 검사마다 다시 계산합니다.
+                        if (CoreUObject::Cast<Engine::UStaticMeshComponent>(Primitive) == nullptr && CoreUObject::Cast<Engine::ULandscapeComponent>(Primitive) == nullptr) {
+                            mRaycastRefreshedEntries.push_back(mRaycastEntries.size());
+                        }
+
+                        mRaycastEntries.push_back({ComputeBounds(*Primitive), Primitive, Actor.get()});
+                    }
+                }
+            }
+
+            mRaycastBuiltRevision = StructureRevision;
+        } else {
+            for (Engine::UPrimitiveComponent* Primitive : mRaycastMoved) {
+                if (Primitive->mRaycastSlot < mRaycastEntries.size() && mRaycastEntries[Primitive->mRaycastSlot].mComponent == Primitive) {
+                    mRaycastEntries[Primitive->mRaycastSlot].mBounds = ComputeBounds(*Primitive);
+                }
+            }
+
+            mRaycastMoved.clear();
+        }
+
+        for (const Index_t Index : mRaycastRefreshedEntries) {
+            mRaycastEntries[Index].mBounds = ComputeBounds(*mRaycastEntries[Index].mComponent);
+        }
+
         bool Found{};
         float Closest{std::numeric_limits<float>::max()};
 
-		for (Engine::ULevel* Level : GetActiveLevels()) {
-			if (Level == nullptr) {
-				continue;
-			}
+        // 예전처럼 레벨·액터·컴포넌트 순서로 검사해, 거리가 같은 충돌도 예전과 같은 결과를 고릅니다.
+        for (const FRaycastEntry& Entry : mRaycastEntries) {
+            if (Entry.mActor == Ignored || !Entry.mBounds.Intersects(NormalizedRay, Closest)) {
+                continue;
+            }
 
-			for (const auto& Actor : Level->GetActors()) {
-				if (Actor->IsPendingDestroy() || Actor.get() == Ignored) {
-					continue;
-				}
+            if (Engine::RaycastMesh(&Entry.mComponent->GetMeshData(), Entry.mComponent->GetWorldMatrix(), NormalizedRay, Closest)) {
+                Hit = {CoreUObject::MakeObjectRef(Entry.mActor), CoreUObject::MakeObjectRef(Entry.mComponent), NormalizedRay.mOrigin + NormalizedRay.mDirection * Closest, Core::FLength::FromBase(Closest)};
+                Found = true;
+            }
+        }
 
-				for (const auto& Component : Actor->GetComponents()) {
-					Engine::UPrimitiveComponent* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(Component.get())};
-
-					if (Primitive != nullptr && Engine::RaycastMesh(&Primitive->GetMeshData(), Primitive->GetWorldMatrix(), NormalizedRay, Closest)) {
-						Hit = {CoreUObject::MakeObjectRef(Actor), CoreUObject::MakeObjectRef(Primitive), NormalizedRay.mOrigin + NormalizedRay.mDirection * Closest, Core::FLength::FromBase(Closest)};
-						Found = true;
-					}
-				}
-			}
-		}
 
         return Found;
     }
@@ -1083,6 +1147,7 @@ namespace Engine {
 		mHUD = {};
 		mStreamingLevels.clear();
         mPersistentLevel.reset();
+        MarkRaycastStructureChanged();
         mScene.reset();
     }
 
