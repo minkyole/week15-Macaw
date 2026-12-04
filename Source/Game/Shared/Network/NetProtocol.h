@@ -15,13 +15,14 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/7"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/8"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
     inline constexpr int PawnSnapshotRate{60};
     inline constexpr std::chrono::duration<double> PawnSnapshotInterval{1.0 / PawnSnapshotRate};
     inline constexpr float PlayerMoveStep{static_cast<float>(PawnSnapshotInterval.count())};
     inline constexpr std::size_t MaxPendingPlayerMoves{120};
     inline constexpr std::size_t MaxPlayerMoveStepsPerFrame{4};
+    inline constexpr std::size_t MaxPlayerMovesPerBatch{8};
 
     struct FPlayerMove {
         Uint32 mPawnChannelId{};
@@ -32,7 +33,7 @@ namespace Game {
 
     struct FOwnerMoveState {
         Uint32 mPawnChannelId{};
-        Uint32 mLastProcessedMove{};
+        Uint32 mAcknowledgedMove{};
         Engine::FCharacterMoveState mState{};
     };
 
@@ -62,8 +63,8 @@ namespace Game {
     };
 
     Core::FString DescribeNetMap(const Engine::FProject& Project, const Core::FString& Scene, Core::FString& Error);
-    Core::FString EncodePlayerMove(const Game::FPlayerMove& Move);
-    bool DecodePlayerMove(std::string_view Payload, Game::FPlayerMove& Move);
+    Core::FString EncodePlayerMoves(std::span<const Game::FPlayerMove> Moves);
+    bool DecodePlayerMoves(std::string_view Payload, Core::TArray<Game::FPlayerMove>& Moves);
     Core::FString EncodeOwnerMoveState(const Game::FOwnerMoveState& State);
     bool DecodeOwnerMoveState(std::string_view Payload, Game::FOwnerMoveState& State);
     Core::FString EncodePlayerControllerState(const Game::FPlayerControllerState& State);
