@@ -498,6 +498,28 @@ namespace Editor {
 
             AddLog(Core::FString{"r.meshlod = "} + (Renderer->IsMeshLodEnabled() ? "1" : "0"));
         }});
+        mConsoleCommands.Register({"r.HZBOcclusion", "[0/1]", {"0", "1"}, [this](const Editor::FConsoleInvocation& Invocation) {
+            const std::optional<Core::FString> Value{ReadConsoleValue(Invocation.mArguments)};
+            RenderCore::IRendererModule* Renderer{GetRenderer()};
+
+            if (!Value || (!Value->empty() && *Value != "0" && *Value != "1")) {
+                AddLog(MakeUsage(Invocation));
+
+                return;
+            }
+
+            if (Renderer == nullptr) {
+                AddLog("r.hzbocclusion: renderer is unavailable.");
+
+                return;
+            }
+
+            if (!Value->empty()) {
+                Renderer->SetHzbOcclusionEnabled(*Value == "1");
+            }
+
+            AddLog(Core::FString{"r.hzbocclusion = "} + (Renderer->IsHzbOcclusionEnabled() ? "1" : "0"));
+        }});
         RegisterShadowNumber("r.shadow.CacheWholeSceneShadows", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mCacheWholeSceneShadows, 0, 1, 1, "r.shadow.CWSS");
         RegisterShadowNumber("r.shadow.CSM.Count", "[0-10] (0 uses the light's CascadeCount)", {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}, &RenderCore::FShadowSettings::mCascadeOverride, 0, 10);
         RegisterShadowNumber("r.shadow.PCF.Size", "[3/5/7]", {"3", "5", "7"}, &RenderCore::FShadowSettings::mPCFSize, 3, 7, 2);

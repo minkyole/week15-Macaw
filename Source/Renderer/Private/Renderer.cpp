@@ -35,6 +35,7 @@
 #include "FScene.h"
 #include "FLandscapeRenderSystem.h"
 #include "FGpuSkinCache.h"
+#include "FHzbOcclusion.h"
 #include "Engine/Landscape/FLandscapeComponentSceneProxy.h"
 #include "FMeshPassParameters.h"
 #include "FMeshDrawCommand.h"
@@ -272,6 +273,8 @@ namespace Renderer {
         mShaderInstances.clear();
         mLightingResources.reset();
         mGpuSkinCache.reset();
+        mHzbOcclusion.reset();
+        mActiveOcclusion = nullptr;
         mShadowResources.reset();
         mDefaultMaterial.reset();
         mDefaultMaterialTexture.reset();
@@ -566,6 +569,19 @@ namespace Renderer {
         const bool MarkDecalReceivers{DrawDecals || Family.mViewMode == Engine::EViewMode::SceneStencil};
         const bool NeedsLighting{Family.mViewMode != Engine::EViewMode::Unlit && Family.mViewMode != Engine::EViewMode::Wireframe && Family.mViewMode != Engine::EViewMode::WorldNormal};
 
+        // 앞 프레임 불투명 깊이의 HZB로 불투명·반투명 패스에서 가려진 프리미티브를 뺍니다. 가림 컬링을 쓰지 않는 뷰는 기록을 끊습니다.
+        const bool HzbOcclusion{mHzbOcclusionCulling && mHzbOcclusion != nullptr && mHzbOcclusion->IsReady() && !PhysicsBodies && Family.mViewMode != Engine::EViewMode::Wireframe && Target->GetSceneDepth() != nullptr};
+        Renderer::FHzbHistory& HzbHistory{Target->GetHzbHistory()};
+        mActiveOcclusion = nullptr;
+
+        if (HzbOcclusion) {
+            static Core::FStat HzbFetchTime{"render", "HZB readback CPU", Core::EStatUnit::Milliseconds};
+            const Core::FScopedStatTimer HzbFetchTimer{HzbFetchTime};
+            mActiveOcclusion = HzbHistory.Fetch(mContext.Get(), Target->GetWidth(), Target->GetHeight());
+        } else {
+            HzbHistory.Reset();
+        }
+
         if (PhysicsBodies) {
             mContext->RSSetViewports(1, &SceneTarget.mViewport);
             mViewBuffer.Update(mContext.Get(), Family.mView.mViewProjection);
@@ -590,6 +606,18 @@ namespace Renderer {
 
             if (!LandscapeCommands.empty() && Flags.mLandscapeWireframeOnTop) {
                 mStats.mDrawCalls += DrawLandscapeDebugPass(SceneTarget, LandscapeCommands, ELandscapeDebugMode::WireframeOnTop);
+            }
+
+            // 완성된 불투명 깊이로 HZB를 만들어 다음 프레임의 가림 판정에 씁니다. 언리얼도 베이스 패스 뒤 장면 깊이로 HZB를 만듭니다.
+            // 컴퓨트 셰이더가 깊이·스텐실을 읽으면 GPU가 압축을 풀어 스텐실로 픽셀을 걸러 내는 조명 패스가 느려지므로, 조명까지 끝난 뒤에 읽습니다.
+            if (HzbOcclusion) {
+                static Core::FStat GpuHzb{"gpu", "HZB build", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+                static Core::FStat HzbBuildTime{"render", "HZB build CPU", Core::EStatUnit::Milliseconds};
+                const Core::FScopedStatTimer HzbBuildTimer{HzbBuildTime};
+                const Renderer::FGpuScope HzbScope{mGpuProfiler.get(), mContext.Get(), GpuHzb};
+
+                mContext->OMSetRenderTargets(0, nullptr, nullptr);
+                mHzbOcclusion->Build(mDevice.Get(), mContext.Get(), HzbHistory, Target->GetSceneDepth()->GetShaderResourceView(), Target->GetWidth(), Target->GetHeight(), Family.mView.mViewProjection);
             }
         }
 
@@ -622,6 +650,9 @@ namespace Renderer {
             mStats.mDrawCalls += Translucency.mDrawCalls;
             mStats.mVisiblePrimitives += Translucency.mVisiblePrimitives;
         }
+
+        // 에디터 요소와 다른 뷰는 가림 판정을 하지 않습니다.
+        mActiveOcclusion = nullptr;
 
         FinishLighting();
 
@@ -1048,6 +1079,27 @@ namespace Renderer {
     }
 
     /**
+     * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 빼는지 반환합니다.
+     */
+    bool Renderer::FRenderer::IsHzbOcclusionEnabled() const {
+        return mHzbOcclusionCulling;
+    }
+
+    /**
+     * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 뺄지 정합니다.
+     */
+    void Renderer::FRenderer::SetHzbOcclusionEnabled(bool Enabled) {
+        mHzbOcclusionCulling = Enabled;
+    }
+
+    /**
+     * @brief 지금 그리는 카메라 뷰에서 가림 판정에 쓸 HZB를 반환합니다.
+     */
+    const Renderer::FHzbOcclusionView* Renderer::FRenderer::GetActiveOcclusion() const {
+        return mActiveOcclusion;
+    }
+
+    /**
      * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
      */
     bool Renderer::FRenderer::ReloadChangedShaders() {
@@ -1276,6 +1328,11 @@ namespace Renderer {
             Core::ErrorHandler::Report("Renderer", "GPU skin cache shader is unavailable; skeletal meshes are skinned in the vertex shader", Core::ErrorHandler::EErrorLevel::Warning);
         }
 
+        // HZB 셰이더가 없으면 가림 컬링 없이 절두체 컬링만 합니다.
+        if (!Compile("HzbBuild.hlsl", "ComputeMain", "cs_5_0", ComputeCode) || !mHzbOcclusion->CreateShaders(mDevice.Get(), ComputeCode->GetByteCode())) {
+            Core::ErrorHandler::Report("Renderer", "HZB occlusion shader is unavailable; occlusion culling is disabled", Core::ErrorHandler::EErrorLevel::Warning);
+        }
+
         Microsoft::WRL::ComPtr<ID3D11VertexShader> DepthClearVertex{};
 
         if (!Compile("Depth.hlsl", "ClearMain", "vs_5_0", VertexCode) || FAILED(mDevice->CreateVertexShader(VertexCode->GetByteCode().data(), VertexCode->GetByteCode().size(), nullptr, DepthClearVertex.GetAddressOf()))) {
@@ -1336,6 +1393,7 @@ namespace Renderer {
         mLandscapeRenderSystem = std::make_unique<FLandscapeRenderSystem>();
         mLightingResources = std::make_unique<Renderer::FLightingResources>();
         mGpuSkinCache = std::make_unique<Renderer::FGpuSkinCache>();
+        mHzbOcclusion = std::make_unique<Renderer::FHzbOcclusion>();
         mShadowResources = std::make_unique<Renderer::FShadowResources>();
         mShadowDepthPass = std::make_unique<Renderer::FShadowDepthPass>(*this, mDevice.Get(), mContext.Get(), mMeshes);
         mOpaqueMeshPass = std::make_unique<Renderer::FOpaqueMeshPass>(*this, mDevice.Get(), mContext.Get(), mMeshes);
