@@ -40,19 +40,13 @@ local Settings = {
         Rotation = {0, 0, math.pi / 2}, -- 라디안, 총 모델을 총구가 앞(+X)을 보도록 돌리는 X, Y, Z 축 회전
         Scale = 0.08,
     },
-    -- 발사할 때 총구에서 맞은 곳까지 날아가는 총알입니다(보이기만 하고 판정은 GameMode의 레이캐스트).
-    Bullet = {
-        Mesh = "Meshes/Bullet/bullet/bullet.masset",
-        -- 카메라 바로 뒤에서 보면 총알이 점으로만 보여서, 예광탄처럼 길고 가늘게 늘립니다.
-        Length = 1.2,             -- m
-        Width = 0.06,             -- m
-        Speed = 30,               -- m/s
-        MaxDistance = 80,         -- m, 아무것도 안 맞았을 때 날아가는 거리
-        Flip = false,             -- 총알 머리가 뒤를 보면 true
+    -- 사격 판정은 GameMode의 레이캐스트이고, 보이는 것은 파티클 이펙트뿐입니다.
+    Shot = {
+        MaxDistance = 80,         -- m, 아무것도 안 맞았을 때 이펙트가 닿는 거리
     },
 }
 
--- 숨긴 총·총알은 땅 아래로 치웁니다. World.Raycast는 숨김과 상관없이 모든 메시를 검사해서, 근처에 두면 사격을 가로막습니다.
+-- 숨긴 총과 이펙트는 땅 아래로 치웁니다. World.Raycast는 숨김과 상관없이 모든 메시를 검사해서, 근처에 두면 사격을 가로막습니다.
 local Parked = Vector.new(0, 0, -1000)
 
 local State = {}
@@ -636,66 +630,6 @@ local function UpdateGun()
     if Hand then Gun:SetActorTransform(GunTransform(Hand, CameraRotation())) end
 end
 
------------------------------------------------------------------- 총알(보이기용)
-
-local Bullets = {}  -- {Actor, From, To, Travel, Length}
-
--- 총알 모델의 가장 긴 축을 앞(+X)으로 돌리고 Settings.Bullet.Length 길이가 되게 하는 보정입니다. 처음 한 번 잽니다.
-local BulletFit
-
-local function MeasureBullet(Actor)
-    local Mesh = Actor:GetComponentByClass("UStaticMeshComponent")
-    local Probe = Transform.new()
-    Probe.Location = Parked
-    Actor:SetActorTransform(Probe)
-    local Min, Max = Mesh:GetWorldBounds()
-    local Size = {Max.x - Min.x, Max.y - Min.y, Max.z - Min.z}
-    local Longest = math.max(Size[1], Size[2], Size[3])
-    local Thin = Settings.Bullet.Width / math.max(math.min(Size[1], Size[2], Size[3]), 0.0001)
-    local Long = Settings.Bullet.Length / math.max(Longest, 0.0001)
-    -- 스케일은 모델 축 기준이라, 가장 긴 축만 길게 늘립니다.
-    local Scale = Vector.new(Longest == Size[1] and Long or Thin, Longest == Size[2] and Long or Thin, Longest == Size[3] and Long or Thin)
-    local Turn = Quat.new(UnitZ, 0)
-    if Longest == Size[3] then
-        Turn = Quat.new(UnitY, math.pi / 2)
-    elseif Longest == Size[2] then
-        Turn = Quat.new(UnitZ, -math.pi / 2)
-    end
-    if Settings.Bullet.Flip then
-        Turn = Quat.new(UnitZ, math.pi) * Turn
-    end
-    -- 모델 원점이 메시 가운데가 아닐 수 있어서, 가운데가 총알 위치에 오도록 보정합니다.
-    local Center = (Min + Max) * 0.5 - Parked
-    BulletFit = {Turn = Turn, Scale = Scale, Center = Vector.new(Center.x * Scale.x, Center.y * Scale.y, Center.z * Scale.z)}
-end
-
-local function TakeBullet()
-    for _, Bullet in ipairs(Bullets) do
-        if Bullet.To == nil then
-            return Bullet
-        end
-    end
-    local Name = "Player Bullet " .. (#Bullets + 1)
-    local Actor = World.FindActor(Name) or World.SpawnStaticMesh(Name, Settings.Bullet.Mesh, Transform.new(), false)
-    if Actor == nil then
-        return nil
-    end
-    if BulletFit == nil then
-        MeasureBullet(Actor)
-    end
-    local Bullet = {Actor = Actor}
-    table.insert(Bullets, Bullet)
-    return Bullet
-end
-
-local function PlaceBullet(Bullet, Location, Rotation)
-    local Placed = Transform.new()
-    Placed.Rotation = (Rotation * BulletFit.Turn):Normalized()
-    Placed.Location = Location - Placed.Rotation:RotateVector(BulletFit.Center)
-    Placed.Scale = BulletFit.Scale
-    Bullet.Actor:SetActorTransform(Placed)
-end
-
 ------------------------------------------------------------------ 발사 파티클 이펙트
 -- 엔진 파티클 시스템으로 그립니다.
 --   GunBeam   : 총구→명중 지점 빔(백열 광선 + 휘감는 전기 줄기) + 총구 불꽃. 끝점은 SetBeamTarget으로 정합니다.
@@ -820,43 +754,9 @@ local function UpdateShotFx(Step)
 end
 
 -- 총구에서 조준선이 닿는 곳까지 날립니다. 맞은 곳은 발사 전에 따로 재서, 날아가는 총알이 판정을 가리지 않게 합니다.
-local function FireBullet(Origin, Direction, HitDistance)
-    do
-        local From = State.mGun and State.mGun:GetActorLocation() or Origin
-        FireShotFx(From + Direction * 0.2, Origin + Direction * (HitDistance or Settings.Bullet.MaxDistance), HitDistance ~= nil)
-    end
-    local Bullet = TakeBullet()
-    if Bullet == nil then
-        return
-    end
-    local Target = Origin + Direction * (HitDistance or Settings.Bullet.MaxDistance)
+local function FireShot(Origin, Direction, HitDistance)
     local From = State.mGun and State.mGun:GetActorLocation() or Origin
-    local Path = Target - From
-    local Length = math.sqrt(Dot(Path, Path))
-    if Length < 0.05 then
-        return
-    end
-    Bullet.From, Bullet.To, Bullet.Length, Bullet.Travel = From, Target, Length, 0
-    Bullet.Direction = Path * (1 / Length)
-    -- 총구→목표 방향으로 눕힙니다(카메라 회전과 같은 Yaw·Pitch 규칙).
-    local D = Bullet.Direction
-    Bullet.Rotation = (Quat.new(UnitZ, math.atan2(D.y, D.x)) * Quat.new(UnitY, -math.asin(Clamp(D.z, -1, 1)))):Normalized()
-    PlaceBullet(Bullet, From, Bullet.Rotation)
-end
-
-local function UpdateBullets(Step)
-    UpdateShotFx(Step)
-    for _, Bullet in ipairs(Bullets) do
-        if Bullet.To then
-            Bullet.Travel = Bullet.Travel + Settings.Bullet.Speed * Step
-            if Bullet.Travel >= Bullet.Length then
-                Bullet.To = nil
-                Bullet.Actor:SetActorLocation(Parked)
-            else
-                PlaceBullet(Bullet, Bullet.From + Bullet.Direction * Bullet.Travel, Bullet.Rotation)
-            end
-        end
-    end
+    FireShotFx(From + Direction * 0.2, Origin + Direction * (HitDistance or Settings.Shot.MaxDistance), HitDistance ~= nil)
 end
 
 local function Aim()
@@ -1009,7 +909,7 @@ local function HunterInput()
             local Origin, Direction = Aim()
             local Hit = World.Raycast(Origin, Direction, Actor)
             local Target = Game.RequestShoot(State.mEntry, Origin, Direction)
-            FireBullet(Origin, Direction, Hit.IsHit and Hit.Distance or nil)
+            FireShot(Origin, Direction, Hit.IsHit and Hit.Distance or nil)
             if Target and Target.Role == "Hider" then
                 Flash("하이더를 잡았어요! +" .. Config.CatchScore .. "점")
             elseif Target then
@@ -1623,7 +1523,7 @@ function Tick(DeltaTime, Snapshot, Replicas)
         State.mSpeed = 0
         UpdateAnimation()
         UpdateGun()
-        UpdateBullets(Step)
+        UpdateShotFx(Step)
         EndHUD()
         return
     end
@@ -1694,6 +1594,6 @@ function Tick(DeltaTime, Snapshot, Replicas)
     end
     UpdateCamera(Step)
     UpdateGun()
-    UpdateBullets(Step)
+    UpdateShotFx(Step)
     UpdateHUD(Step)
 end
