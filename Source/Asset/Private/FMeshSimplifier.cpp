@@ -7,8 +7,9 @@
 #include "Asset/FMeshSimplifier.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
-#include <unordered_map>
+#include <limits>
 
 namespace Asset {
 
@@ -58,7 +59,7 @@ namespace Asset {
         };
 
         struct FCandidate {
-            double mCost{}; ///< 합친 이차식을 면적 합으로 나눈 평균 거리 제곱입니다.
+            float mCost{}; ///< 합친 이차식을 면적 합으로 나눈 평균 거리 제곱이며, 음이 아니므로 비트 그대로 정렬 키가 됩니다.
 
             Uint32 mFrom{};
 
@@ -79,10 +80,6 @@ namespace Asset {
 
         double Dot(const FVector3d& A, const FVector3d& B) {
             return A.X * B.X + A.Y * B.Y + A.Z * B.Z;
-        }
-
-        Uint64 EdgeKey(Uint32 A, Uint32 B) {
-            return A < B ? (Uint64{A} << 32) | B : (Uint64{B} << 32) | A;
         }
 
         /**
@@ -132,6 +129,46 @@ namespace Asset {
         }
 
         /**
+         * @brief 후보를 비용 오름차순으로 정렬합니다.
+         * @details 음이 아닌 float는 비트를 부호 없는 정수로 읽어도 순서가 같으므로 11비트씩 세 번 자릿수 정렬(LSD radix)합니다. 비교 정렬보다 후보 수에 선형입니다.
+         */
+        void SortCandidates(Core::TArray<FCandidate>& Candidates, Core::TArray<FCandidate>& Scratch) {
+            constexpr Uint32 Bits{11};
+            constexpr Uint32 Buckets{1u << Bits};
+
+            Scratch.resize(Candidates.size());
+            Core::TArray<FCandidate>* Source{&Candidates};
+            Core::TArray<FCandidate>* Target{&Scratch};
+
+            for (Uint32 Shift{}; Shift < 32; Shift += Bits) {
+                Core::TStaticArray<Uint32, Buckets> Offsets{};
+
+                for (const FCandidate& Candidate : *Source) {
+                    ++Offsets[(std::bit_cast<Uint32>(Candidate.mCost) >> Shift) & (Buckets - 1)];
+                }
+
+                Uint32 Sum{};
+
+                for (Uint32& Offset : Offsets) {
+                    const Uint32 Count{Offset};
+                    Offset = Sum;
+                    Sum += Count;
+                }
+
+                for (const FCandidate& Candidate : *Source) {
+                    (*Target)[Offsets[(std::bit_cast<Uint32>(Candidate.mCost) >> Shift) & (Buckets - 1)]++] = Candidate;
+                }
+
+                std::swap(Source, Target);
+            }
+
+            // 세 번 바꿔 결과가 Scratch에 있으므로 원래 배열과 맞바꿉니다.
+            if (Source != &Candidates) {
+                Candidates.swap(Scratch);
+            }
+        }
+
+        /**
          * @brief 이 값보다 본 영향이 많이 다르면 관절 주변이 포즈에 따라 어긋나므로 합치지 않습니다.
          */
         constexpr float MaxInfluenceDistance{0.5f};
@@ -157,32 +194,102 @@ namespace Asset {
             }
         }
 
-        // 각 변을 쓰는 삼각형이 정확히 두 개가 아니면(열린 가장자리, UV 이음매, 비다양체) 그 정점은 고정합니다.
-        Core::TArray<bool> Locked(VertexCount, false);
-        {
-            std::unordered_map<Uint64, Uint32> EdgeUses{};
-            EdgeUses.reserve(Result.mIndices.size());
+        // 서브메시는 공유 정점 버퍼의 일부만 쓰므로, 쓰는 정점만 0부터 다시 번호를 매겨 정점별 배열을 그만큼만 둡니다.
+        constexpr Uint32 Unused{std::numeric_limits<Uint32>::max()};
+        Core::TArray<Uint32> LocalOf(VertexCount, Unused);
+        Core::TArray<Uint32> GlobalOf{};
+        Core::TArray<Uint32>& Local{Result.mIndices};
 
-            for (std::size_t Corner{}; Corner < Result.mIndices.size(); Corner += 3) {
-                for (Index_t Edge{}; Edge < 3; ++Edge) {
-                    ++EdgeUses[EdgeKey(Result.mIndices[Corner + Edge], Result.mIndices[Corner + (Edge + 1) % 3])];
-                }
+        for (Uint32& Index : Local) {
+            if (LocalOf[Index] == Unused) {
+                LocalOf[Index] = static_cast<Uint32>(GlobalOf.size());
+                GlobalOf.push_back(Index);
             }
 
-            for (const auto& [Key, Uses] : EdgeUses) {
-                if (Uses != 2) {
-                    Locked[static_cast<Uint32>(Key >> 32)] = true;
-                    Locked[static_cast<Uint32>(Key)] = true;
+            Index = LocalOf[Index];
+        }
+
+        const std::size_t LocalCount{GlobalOf.size()};
+        Core::TArray<Core::TStaticArray<float, 3>> LocalPositions(LocalCount);
+        Core::TArray<Asset::FVertexInfluence> LocalInfluences(UseInfluences ? LocalCount : 0);
+
+        for (std::size_t Vertex{}; Vertex < LocalCount; ++Vertex) {
+            LocalPositions[Vertex] = Positions[GlobalOf[Vertex]];
+
+            if (UseInfluences) {
+                LocalInfluences[Vertex] = Influences[GlobalOf[Vertex]];
+            }
+        }
+
+        // 정점 → 삼각형 인접 목록(CSR)입니다. 단계마다 남은 삼각형으로 다시 만듭니다.
+        Core::TArray<Uint32> TriangleOffsets(LocalCount + 1);
+        Core::TArray<Uint32> VertexTriangles{};
+        Core::TArray<Uint32> Cursor(LocalCount);
+
+        const auto BuildAdjacency{[&] {
+            std::fill(TriangleOffsets.begin(), TriangleOffsets.end(), 0u);
+
+            for (const Uint32 Index : Local) {
+                ++TriangleOffsets[Index + 1];
+            }
+
+            for (std::size_t Vertex{}; Vertex < LocalCount; ++Vertex) {
+                TriangleOffsets[Vertex + 1] += TriangleOffsets[Vertex];
+            }
+
+            VertexTriangles.resize(Local.size());
+            std::copy(TriangleOffsets.begin(), TriangleOffsets.end() - 1, Cursor.begin());
+
+            for (std::size_t Corner{}; Corner < Local.size(); ++Corner) {
+                VertexTriangles[Cursor[Local[Corner]]++] = static_cast<Uint32>(Corner / 3);
+            }
+        }};
+
+        BuildAdjacency();
+
+        // 각 변을 쓰는 삼각형이 정확히 두 개가 아니면(열린 가장자리, UV 이음매, 비다양체) 그 정점은 고정합니다.
+        // 변 (V, W)를 쓰는 삼각형 수는 V의 인접 삼각형에 W가 나오는 횟수이므로, 정점마다 이웃 W의 횟수를 셉니다.
+        Core::TArray<bool> Locked(LocalCount, false);
+        {
+            Core::TArray<Uint32> Uses(LocalCount, 0u);
+
+            for (Uint32 Vertex{}; Vertex < LocalCount; ++Vertex) {
+                for (Uint32 Slot{TriangleOffsets[Vertex]}; Slot < TriangleOffsets[Vertex + 1]; ++Slot) {
+                    const std::size_t Base{std::size_t{VertexTriangles[Slot]} * 3};
+
+                    for (Index_t Offset{}; Offset < 3; ++Offset) {
+                        ++Uses[Local[Base + Offset]];
+                    }
+                }
+
+                // 넓이 없는 삼각형이 붙어 자기 자신이 두 번 이상 나오면 고정하고, 센 횟수는 다음 정점을 위해 되돌립니다.
+                Locked[Vertex] = Uses[Vertex] != TriangleOffsets[Vertex + 1] - TriangleOffsets[Vertex];
+
+                for (Uint32 Slot{TriangleOffsets[Vertex]}; Slot < TriangleOffsets[Vertex + 1]; ++Slot) {
+                    const std::size_t Base{std::size_t{VertexTriangles[Slot]} * 3};
+
+                    for (Index_t Offset{}; Offset < 3; ++Offset) {
+                        const Uint32 Neighbor{Local[Base + Offset]};
+                        Locked[Vertex] = Locked[Vertex] || (Neighbor != Vertex && Uses[Neighbor] != 2);
+                    }
+                }
+
+                for (Uint32 Slot{TriangleOffsets[Vertex]}; Slot < TriangleOffsets[Vertex + 1]; ++Slot) {
+                    const std::size_t Base{std::size_t{VertexTriangles[Slot]} * 3};
+
+                    for (Index_t Offset{}; Offset < 3; ++Offset) {
+                        Uses[Local[Base + Offset]] = 0;
+                    }
                 }
             }
         }
 
         // 정점마다 주변 삼각형 평면의 이차식을 면적 가중으로 모읍니다.
-        Core::TArray<FQuadric> Quadrics(VertexCount);
+        Core::TArray<FQuadric> Quadrics(LocalCount);
 
-        for (std::size_t Corner{}; Corner < Result.mIndices.size(); Corner += 3) {
-            const Uint32 A{Result.mIndices[Corner]}, B{Result.mIndices[Corner + 1]}, C{Result.mIndices[Corner + 2]};
-            const FVector3d Normal{Cross(Subtract(Positions[B], Positions[A]), Subtract(Positions[C], Positions[A]))};
+        for (std::size_t Corner{}; Corner < Local.size(); Corner += 3) {
+            const Uint32 A{Local[Corner]}, B{Local[Corner + 1]}, C{Local[Corner + 2]};
+            const FVector3d Normal{Cross(Subtract(LocalPositions[B], LocalPositions[A]), Subtract(LocalPositions[C], LocalPositions[A]))};
             const double Length{std::sqrt(Dot(Normal, Normal))};
 
             if (Length <= 0.0) {
@@ -190,7 +297,7 @@ namespace Asset {
             }
 
             const double NX{Normal.X / Length}, NY{Normal.Y / Length}, NZ{Normal.Z / Length};
-            const double D{-(NX * Positions[A][0] + NY * Positions[A][1] + NZ * Positions[A][2])};
+            const double D{-(NX * LocalPositions[A][0] + NY * LocalPositions[A][1] + NZ * LocalPositions[A][2])};
             const double Area{Length * 0.5};
 
             for (const Uint32 Vertex : {A, B, C}) {
@@ -199,52 +306,47 @@ namespace Asset {
         }
 
         const double MaxCost{double{MaxError} * MaxError};
-        double ResultCost{};
-        Core::TArray<Uint32> TriangleOffsets(VertexCount + 1);
-        Core::TArray<Uint32> VertexTriangles{};
+        float ResultCost{};
         Core::TArray<FCandidate> Candidates{};
-        Core::TArray<bool> Touched(VertexCount);
+        Core::TArray<FCandidate> SortScratch{};
+        Core::TArray<bool> Touched(LocalCount);
+        Core::TArray<Uint32> Remap(LocalCount);
 
-        while (Result.mIndices.size() > TargetIndexCount) {
-            const std::size_t TriangleCount{Result.mIndices.size() / 3};
+        for (bool First{true}; Local.size() > TargetIndexCount; First = false) {
+            const std::size_t TriangleCount{Local.size() / 3};
 
-            // 정점 → 삼각형 인접 목록을 CSR로 만듭니다.
-            std::fill(TriangleOffsets.begin(), TriangleOffsets.end(), 0u);
-
-            for (const Uint32 Index : Result.mIndices) {
-                ++TriangleOffsets[Index + 1];
+            if (!First) {
+                BuildAdjacency();
             }
 
-            for (std::size_t Vertex{}; Vertex < VertexCount; ++Vertex) {
-                TriangleOffsets[Vertex + 1] += TriangleOffsets[Vertex];
-            }
-
-            VertexTriangles.resize(Result.mIndices.size());
-            Core::TArray<Uint32> Cursor(TriangleOffsets.begin(), TriangleOffsets.end() - 1);
-
-            for (std::size_t Corner{}; Corner < Result.mIndices.size(); ++Corner) {
-                VertexTriangles[Cursor[Result.mIndices[Corner]]++] = static_cast<Uint32>(Corner / 3);
-            }
-
-            // 고정되지 않은 정점을 이웃 정점 위치로 옮기는 후보와 그 비용을 모읍니다.
+            // 변마다 이차식을 한 번만 합쳐 두 방향의 비용을 함께 구합니다.
+            // 닫힌 변은 감김 방향이 반대인 삼각형 둘이 쓰므로 From < To인 모서리에서 한 번만 만나고, 열린 변은 양 끝이 고정이라 후보가 되지 않습니다.
             Candidates.clear();
 
-            for (std::size_t Corner{}; Corner < Result.mIndices.size(); ++Corner) {
-                const Uint32 From{Result.mIndices[Corner]};
-                const Uint32 To{Result.mIndices[Corner - Corner % 3 + (Corner + 1) % 3]};
+            for (std::size_t Corner{}; Corner < Local.size(); ++Corner) {
+                const Uint32 From{Local[Corner]};
+                const Uint32 To{Local[Corner - Corner % 3 + (Corner + 1) % 3]};
 
-                for (const auto [Source, Target] : {std::pair{From, To}, std::pair{To, From}}) {
-                    if (Locked[Source] || (UseInfluences && InfluenceDistance(Influences[Source], Influences[Target]) > MaxInfluenceDistance)) {
-                        continue;
-                    }
+                if (From > To || (Locked[From] && Locked[To])) {
+                    continue;
+                }
 
-                    FQuadric Merged{Quadrics[Source]};
-                    Merged.Add(Quadrics[Target]);
-                    const double Cost{Merged.mWeight > 0.0 ? std::max(0.0, Merged.Evaluate(Positions[Target])) / Merged.mWeight : 0.0};
+                FQuadric Merged{Quadrics[From]};
+                Merged.Add(Quadrics[To]);
 
-                    if (Cost <= MaxCost) {
-                        Candidates.push_back({Cost, Source, Target});
-                    }
+                if (Merged.mWeight <= 0.0) {
+                    continue;
+                }
+
+                const double ToCost{Locked[From] ? std::numeric_limits<double>::infinity() : std::max(0.0, Merged.Evaluate(LocalPositions[To])) / Merged.mWeight};
+                const double FromCost{Locked[To] ? std::numeric_limits<double>::infinity() : std::max(0.0, Merged.Evaluate(LocalPositions[From])) / Merged.mWeight};
+
+                if (ToCost <= MaxCost) {
+                    Candidates.push_back({static_cast<float>(ToCost), From, To});
+                }
+
+                if (FromCost <= MaxCost) {
+                    Candidates.push_back({static_cast<float>(FromCost), To, From});
                 }
             }
 
@@ -252,14 +354,10 @@ namespace Asset {
                 break;
             }
 
-            std::sort(Candidates.begin(), Candidates.end(), [](const FCandidate& First, const FCandidate& Second) {
-                return First.mCost < Second.mCost;
-            });
+            SortCandidates(Candidates, SortScratch);
 
             // 한 번에 여러 정점을 옮기되, 이번 단계에서 이미 바뀐 삼각형을 다시 건드리지 않아 뒤집힘 검사가 유효하게 합니다.
-            Core::TArray<Uint32> Remap(VertexCount);
-
-            for (Uint32 Vertex{}; Vertex < VertexCount; ++Vertex) {
+            for (Uint32 Vertex{}; Vertex < LocalCount; ++Vertex) {
                 Remap[Vertex] = Vertex;
             }
 
@@ -276,13 +374,18 @@ namespace Asset {
                     continue;
                 }
 
+                // 본 영향 비교는 비싸므로 실제로 옮겨 보려는 후보에만 합니다. 두 방향이 대칭이라 후보 생성에서 거르는 것과 결과가 같습니다.
+                if (UseInfluences && InfluenceDistance(LocalInfluences[Candidate.mFrom], LocalInfluences[Candidate.mTo]) > MaxInfluenceDistance) {
+                    continue;
+                }
+
                 // 옮긴 뒤 법선이 뒤집히거나 넓이가 사라지는 삼각형이 생기면 이 후보를 버립니다.
                 bool Valid{true};
                 std::size_t Collapsed{};
 
                 for (Uint32 Slot{TriangleOffsets[Candidate.mFrom]}; Slot < TriangleOffsets[Candidate.mFrom + 1] && Valid; ++Slot) {
                     const std::size_t Base{std::size_t{VertexTriangles[Slot]} * 3};
-                    Core::TStaticArray<Uint32, 3> Triangle{Result.mIndices[Base], Result.mIndices[Base + 1], Result.mIndices[Base + 2]};
+                    Core::TStaticArray<Uint32, 3> Triangle{Local[Base], Local[Base + 1], Local[Base + 2]};
 
                     if (Triangle[0] == Candidate.mTo || Triangle[1] == Candidate.mTo || Triangle[2] == Candidate.mTo) {
                         ++Collapsed;
@@ -290,13 +393,13 @@ namespace Asset {
                         continue;
                     }
 
-                    const FVector3d Before{Cross(Subtract(Positions[Triangle[1]], Positions[Triangle[0]]), Subtract(Positions[Triangle[2]], Positions[Triangle[0]]))};
+                    const FVector3d Before{Cross(Subtract(LocalPositions[Triangle[1]], LocalPositions[Triangle[0]]), Subtract(LocalPositions[Triangle[2]], LocalPositions[Triangle[0]]))};
 
                     for (Uint32& Vertex : Triangle) {
                         Vertex = Vertex == Candidate.mFrom ? Candidate.mTo : Vertex;
                     }
 
-                    const FVector3d After{Cross(Subtract(Positions[Triangle[1]], Positions[Triangle[0]]), Subtract(Positions[Triangle[2]], Positions[Triangle[0]]))};
+                    const FVector3d After{Cross(Subtract(LocalPositions[Triangle[1]], LocalPositions[Triangle[0]]), Subtract(LocalPositions[Triangle[2]], LocalPositions[Triangle[0]]))};
                     const double Alignment{Dot(Before, After)};
 
                     Valid = Alignment > 0.25 * std::sqrt(Dot(Before, Before) * Dot(After, After));
@@ -316,7 +419,7 @@ namespace Asset {
                     const std::size_t Base{std::size_t{VertexTriangles[Slot]} * 3};
 
                     for (Index_t Offset{}; Offset < 3; ++Offset) {
-                        Touched[Result.mIndices[Base + Offset]] = true;
+                        Touched[Local[Base + Offset]] = true;
                     }
                 }
             }
@@ -328,22 +431,26 @@ namespace Asset {
             // 옮긴 정점을 반영하고 넓이가 없어진 삼각형을 지웁니다.
             std::size_t Write{};
 
-            for (std::size_t Corner{}; Corner < Result.mIndices.size(); Corner += 3) {
-                const Uint32 A{Remap[Result.mIndices[Corner]]}, B{Remap[Result.mIndices[Corner + 1]]}, C{Remap[Result.mIndices[Corner + 2]]};
+            for (std::size_t Corner{}; Corner < Local.size(); Corner += 3) {
+                const Uint32 A{Remap[Local[Corner]]}, B{Remap[Local[Corner + 1]]}, C{Remap[Local[Corner + 2]]};
 
                 if (A == B || B == C || C == A) {
                     continue;
                 }
 
-                Result.mIndices[Write++] = A;
-                Result.mIndices[Write++] = B;
-                Result.mIndices[Write++] = C;
+                Local[Write++] = A;
+                Local[Write++] = B;
+                Local[Write++] = C;
             }
 
-            Result.mIndices.resize(Write);
+            Local.resize(Write);
         }
 
-        Result.mError = static_cast<float>(std::sqrt(ResultCost));
+        for (Uint32& Index : Local) {
+            Index = GlobalOf[Index];
+        }
+
+        Result.mError = std::sqrt(ResultCost);
 
         return Result;
     }
