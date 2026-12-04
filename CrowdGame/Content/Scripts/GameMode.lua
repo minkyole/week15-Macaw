@@ -273,6 +273,8 @@ local function EndRagdoll(Entry)
 end
 
 local function StartRagdoll(Entry, Attacker)
+    if Entry.Ragdoll then return end
+
     Entry.Capsule = Entry.Capsule or Entry.Actor:GetComponentByClass("UCapsuleComponent")
     if Entry.Capsule then
         Entry.CapsuleMode = Entry.Capsule:GetCollisionMode()
