@@ -237,6 +237,11 @@ namespace PhysicsRuntime {
      * @brief 충돌 그룹 안에서 서로 충돌하지 않을 바디 쌍을 등록합니다.
      */
     void PhysicsRuntime::FPhysicsScene::SetCollisionDisabledPairs(Uint32 GroupId, const Core::TArray<std::pair<Uint32, Uint32>>& Pairs) {
+        if (Pairs.empty()) {
+            mDisabledPairs.erase(GroupId);
+            return;
+        }
+
         std::unordered_set<Uint64>& Set{mDisabledPairs[GroupId]};
 
         Set.clear();

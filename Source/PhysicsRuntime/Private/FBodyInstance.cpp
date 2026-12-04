@@ -956,12 +956,13 @@ namespace PhysicsRuntime {
      * @brief 질량 설정으로 동적 강체의 질량과 관성을 다시 계산합니다.
      */
     void PhysicsRuntime::FBodyInstance::UpdateMassProperties(physx::PxRigidDynamic& Dynamic) const {
+        constexpr bool IncludeNonSimShapes{true};
         bool Updated{};
 
         if (mMassInKg > Core::FMass{}) {
-            Updated = physx::PxRigidBodyExt::setMassAndUpdateInertia(Dynamic, mMassInKg.GetBase());
+            Updated = physx::PxRigidBodyExt::setMassAndUpdateInertia(Dynamic, mMassInKg.GetBase(), nullptr, IncludeNonSimShapes);
         } else if (mScene != nullptr && mScene->GetRuntime() != nullptr) {
-            Updated = physx::PxRigidBodyExt::updateMassAndInertia(Dynamic, mScene->GetRuntime()->GetSettings().mDefaultDensity.GetBase());
+            Updated = physx::PxRigidBodyExt::updateMassAndInertia(Dynamic, mScene->GetRuntime()->GetSettings().mDefaultDensity.GetBase(), nullptr, IncludeNonSimShapes);
         }
 
         if (!Updated) {
