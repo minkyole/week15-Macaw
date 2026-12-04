@@ -50,6 +50,14 @@ namespace Renderer {
         static bool IsVisible(const FMatrix& ViewProjection, const FBox& Bounds);
 
         /**
+         * @brief 경계 중심의 뷰 깊이(클립 w)를 계산합니다.
+         * @param[in] ViewProjection 월드 좌표를 클립 공간으로 변환하는 행렬입니다.
+         * @param[in] Bounds 깊이를 잴 월드 경계 상자입니다.
+         * @return 카메라 앞쪽 거리이며, 가까울수록 작습니다.
+         */
+        static float GetViewDepth(const FMatrix& ViewProjection, const FBox& Bounds);
+
+        /**
          * @brief 파이프라인 조회와 메시 자원 생성에 사용할 렌더러 의존성을 보관합니다.
          * @param[in] Renderer 파이프라인과 기본 머티리얼을 조회할 렌더러입니다.
          * @param[in] Device 메시·머티리얼 GPU 자원 생성에 사용할 Direct3D 장치의 비소유 주소입니다.

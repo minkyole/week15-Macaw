@@ -995,6 +995,20 @@ namespace Renderer {
     }
 
     /**
+     * @brief 불투명 패스 앞에 깊이 프리패스를 그리는지 반환합니다.
+     */
+    bool Renderer::FRenderer::IsDepthPrepassEnabled() const {
+        return mDepthPrepass;
+    }
+
+    /**
+     * @brief 불투명 패스 앞에 깊이 프리패스를 그릴지 정합니다.
+     */
+    void Renderer::FRenderer::SetDepthPrepassEnabled(bool Enabled) {
+        mDepthPrepass = Enabled;
+    }
+
+    /**
      * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
      */
     bool Renderer::FRenderer::ReloadChangedShaders() {
@@ -2178,8 +2192,24 @@ namespace Renderer {
         const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives)};
 
         if (Built) {
-            ID3D11RasterizerState* Rasterizer{OpaquePass && Family.mViewMode == Engine::EViewMode::Wireframe ? mWireframeRasterizer.Get() : Parameters.mRasterizer};
-            const Uint32 DrawCalls{SubmitMeshCommands(Rasterizer, Pass.GetType(), Commands, MarkDecalReceivers)};
+            const bool Wireframe{OpaquePass && Family.mViewMode == Engine::EViewMode::Wireframe};
+            ID3D11RasterizerState* Rasterizer{Wireframe ? mWireframeRasterizer.Get() : Parameters.mRasterizer};
+            // 와이어프레임은 뒤에 가려진 선도 보여야 하므로 프리패스를 쓰지 않습니다.
+            const bool Prepass{OpaquePass && mDepthPrepass && !Wireframe && Target.mDepth != nullptr};
+
+            if (Prepass) {
+                static Core::FStat GpuPrepass{"gpu", "Depth prepass", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+                static Core::FStat PrepassDrawCalls{"render", "Depth prepass draw calls"};
+                const Renderer::FGpuScope PrepassScope{mGpuProfiler.get(), mContext.Get(), GpuPrepass};
+
+                // 깊이만 기록하므로 컬러 타깃을 떼어 G-buffer 대역폭을 쓰지 않습니다.
+                mContext->OMSetRenderTargets(0, nullptr, Target.mDepth);
+                PrepassDrawCalls.Add(SubmitDepthPrepass(Rasterizer, Commands));
+                mContext->OMSetRenderTargets(static_cast<UINT>(Parameters.mColorAttachments.size()), Parameters.mColorAttachments.data(), Target.mDepth);
+                mContext->OMSetDepthStencilState(mDepthEnabled.Get(), 0);
+            }
+
+            const Uint32 DrawCalls{SubmitMeshCommands(Rasterizer, Pass.GetType(), Commands, MarkDecalReceivers, nullptr, !Prepass)};
 
             if (auto* Output{Parameters.mLandscapeDebugCommands}; Output != nullptr) {
                 for (const auto& Command : Commands) {
@@ -2230,7 +2260,118 @@ namespace Renderer {
     /**
      * @brief 정렬된 드로 목록을 상태 변경을 줄여 제출하고 인스턴스를 묶어 그립니다.
      */
-    Uint32 Renderer::FRenderer::SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush) {
+    void Renderer::FRenderer::UploadMeshInstances(std::span<const Renderer::FMeshDrawCommand> Commands) {
+        if (std::none_of(Commands.begin(), Commands.end(), [](const Renderer::FMeshDrawCommand& Command) {
+            return Command.mPipeline->IsInstanced();
+        })) {
+            return;
+        }
+
+        Core::TArray<Renderer::FMeshInstanceData> Instances{};
+        Instances.reserve(Commands.size());
+
+        for (const Renderer::FMeshDrawCommand& Command : Commands) {
+            const Engine::FParticleMeshInstance* Particle{Command.mParticleInstance};
+            if (Particle != nullptr) {
+                Instances.push_back({{Particle->mWorld, Particle->mWorldInverse}, Particle->mColor});
+            } else {
+                Instances.push_back({Command.mPrimitive->mObjectConstants});
+            }
+        }
+
+        Core::FString Error{};
+
+        if (!mMeshInstanceBuffer.Upload(mContext.Get(), Instances, Error)) {
+            Core::ErrorHandler::Fatal("Renderer", Error);
+        }
+
+        mMeshInstanceBuffer.Bind(mContext.Get(), 4);
+    }
+
+    Uint32 Renderer::FRenderer::SubmitDepthPrepass(ID3D11RasterizerState* Rasterizer, std::span<const Renderer::FMeshDrawCommand> Commands) {
+        UploadMeshInstances(Commands);
+        mContext->OMSetDepthStencilState(mDepthEnabled.Get(), 0);
+
+        // 언리얼의 r.MinScreenRadiusForDepthPrepass 기본값과 같은 기준입니다. 경계 구 반지름이 거리의 3%보다 작으면 가리는 면적이 작아 프리패스 비용만 듭니다.
+        constexpr float MinScreenRadius{0.03f};
+        const auto IsOccluder{[](const Renderer::FMeshDrawCommand& Command) {
+            // 스킨·천·파티클은 정점 셰이더가 무거워 두 번 그리는 비용이 크고, 지형은 LOD 상수를 따로 받으므로 정적 메시만 그립니다.
+            if (Command.mParticleInstance != nullptr || Command.mClothAssetIndex != InvalidIndex || Command.mPrimitive->mProxy->GetVertexFactoryType() != Engine::EVertexFactoryType::Static) {
+                return false;
+            }
+
+            const FBox& Bounds{Command.mPrimitive->mProxy->mBounds};
+            const float Radius{(Bounds.mMaximum - Bounds.mMinimum).Length() * 0.5f};
+
+            return Command.mViewDepth <= Radius || Radius > MinScreenRadius * Command.mViewDepth;
+        }};
+
+        Renderer::FMaterialPipeline* LastPipeline{};
+        Asset::UStaticMesh* LastMesh{};
+        Uint32 DrawCalls{};
+
+        for (Index_t First{}; First < Commands.size();) {
+            const Renderer::FMeshDrawCommand& Command{Commands[First]};
+            Index_t End{static_cast<Index_t>(First + 1)};
+
+            if (!IsOccluder(Command)) {
+                First = End;
+
+                continue;
+            }
+
+            // 깊이만 쓰므로 머티리얼이 달라도 같은 메시 구간이면 한 번에 그립니다. 인스턴스 번호는 명령 번호와 같아 연속입니다.
+            if (Command.mPipeline->IsInstanced()) {
+                while (End < Commands.size() && Commands[End].mPipeline == Command.mPipeline && Commands[End].mMesh == Command.mMesh && Commands[End].mFirstIndex == Command.mFirstIndex && Commands[End].mIndexCount == Command.mIndexCount && IsOccluder(Commands[End])) {
+                    ++End;
+                }
+            }
+
+            const Renderer::FVertexFactory& VertexFactory{Command.mPipeline->GetVertexFactory()};
+
+            if (LastPipeline != Command.mPipeline) {
+                if (LastPipeline != nullptr && &LastPipeline->GetVertexFactory() != &VertexFactory) {
+                    LastPipeline->GetVertexFactory().UnbindResources(mContext.Get());
+                }
+
+                // 베이스 패스와 같은 정점 셰이더를 써야 같은 위치가 나오므로 파이프라인을 그대로 바인딩하고 픽셀 셰이더만 뗍니다.
+                Command.mPipeline->Bind(mContext.Get(), Rasterizer);
+                mContext->PSSetShader(nullptr, nullptr, 0);
+                LastPipeline = Command.mPipeline;
+            }
+
+            if (LastMesh != Command.mMesh) {
+                Command.mMesh->Bind(mContext.Get());
+                LastMesh = Command.mMesh;
+            }
+
+            if (!VertexFactory.BindResources(mContext.Get(), *Command.mPrimitive, Command.mClothAssetIndex)) {
+                First = End;
+
+                continue;
+            }
+
+            const UINT FirstIndex{static_cast<UINT>(Command.mFirstIndex)};
+
+            if (Command.mPipeline->IsInstanced()) {
+                mContext->DrawIndexedInstanced(Command.mIndexCount, static_cast<UINT>(End - First), FirstIndex, 0, static_cast<UINT>(First));
+            } else {
+                Command.mPrimitive->mObjectBuffer.Bind(mContext.Get(), RenderCore::EShaderStage::Vertex | RenderCore::EShaderStage::Pixel, 0);
+                mContext->DrawIndexed(Command.mIndexCount, FirstIndex, 0);
+            }
+
+            ++DrawCalls;
+            First = End;
+        }
+
+        if (LastPipeline != nullptr) {
+            LastPipeline->GetVertexFactory().UnbindResources(mContext.Get());
+        }
+
+        return DrawCalls;
+    }
+
+    Uint32 Renderer::FRenderer::SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush, bool UploadInstances) {
         // LandscapeSplat.hlsli의 가중치와 레이어 슬롯입니다.
         constexpr UINT WeightmapTextureSlot{32};
         constexpr UINT LandscapeLayerTextureSlot{33};
@@ -2248,28 +2389,9 @@ namespace Renderer {
             return Command.mParticleInstance == nullptr && Command.mPrimitive->mProxy->mReceivesDecals;
         }};
 
-        if (std::any_of(Commands.begin(), Commands.end(), [](const Renderer::FMeshDrawCommand& Command) {
-            return Command.mPipeline->IsInstanced();
-        })) {
-            Core::TArray<Renderer::FMeshInstanceData> Instances{};
-            Instances.reserve(Commands.size());
-
-            for (const Renderer::FMeshDrawCommand& Command : Commands) {
-                const Engine::FParticleMeshInstance* Particle{Command.mParticleInstance};
-                if (Particle != nullptr) {
-                    Instances.push_back({{Particle->mWorld, Particle->mWorldInverse}, Particle->mColor});
-                } else {
-                    Instances.push_back({Command.mPrimitive->mObjectConstants});
-                }
-            }
-
-            Core::FString Error{};
-
-            if (!mMeshInstanceBuffer.Upload(mContext.Get(), Instances, Error)) {
-                Core::ErrorHandler::Fatal("Renderer", Error);
-            }
-
-            mMeshInstanceBuffer.Bind(mContext.Get(), 4);
+        // 깊이 프리패스가 같은 목록으로 이미 올렸으면 다시 올리지 않습니다.
+        if (UploadInstances) {
+            UploadMeshInstances(Commands);
         }
 
         Renderer::FMaterialPipeline* LastPipeline{};

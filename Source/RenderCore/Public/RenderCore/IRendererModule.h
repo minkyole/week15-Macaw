@@ -197,6 +197,18 @@ namespace RenderCore {
         virtual void SetShadowSettings(const RenderCore::FShadowSettings& Settings);
 
         /**
+         * @brief 불투명 패스 앞에 깊이 프리패스를 그리는지 반환합니다.
+         * @return 깊이 프리패스를 쓰면 true입니다.
+         */
+        virtual bool IsDepthPrepassEnabled() const;
+
+        /**
+         * @brief 불투명 패스 앞에 깊이 프리패스를 그릴지 정합니다.
+         * @param[in] Enabled 다음 뷰부터 적용할 사용 여부입니다.
+         */
+        virtual void SetDepthPrepassEnabled(bool Enabled);
+
+        /**
          * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
          * @return 요청한 처리를 완료하면 true, 실패하면 false입니다.
          */
