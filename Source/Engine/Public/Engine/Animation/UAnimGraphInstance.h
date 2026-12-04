@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
+
 #include "CoreUObject/TObjectRef.h"
 
 #include "Asset/Animation/UAnimGraph.h"
@@ -16,7 +18,6 @@
 namespace Engine {
     struct FAnimNode_AssetPlayerBase;
     struct FAnimValueNode_Base;
-    struct FAnimGraphNodeBuildContext;
 
     /**
      * @brief 그래프 에셋의 변수 하나가 실행 중에 갖는 값입니다.
@@ -214,7 +215,9 @@ namespace Engine {
          * @param Depth 탐색할 상위 보기의 깊이 또는 노드 배치 깊이입니다.
          * @return 인스턴스가 소유하는 루트 포즈 노드이며 실패하면 nullptr입니다.
          */
-        Engine::FAnimNode_Base* BuildGraph(const Asset::UAnimGraph& Source, const Engine::FAnimGraphNodeBuildContext& BaseContext, Uint32 Depth);
+        void BuildRuntimeGraph(const Asset::UAnimGraph* Graph);
+
+        Engine::FAnimNode_Base* BuildGraph(const Asset::UAnimGraph& Source, Uint32 Depth);
 
         void NativeInitializeAnimation() override;
 
@@ -237,6 +240,7 @@ namespace Engine {
          */
         UPROPERTY(Edit, Serialize, Category = "Animation", Name = "AnimGraph", Meta = (AssetType = "AnimGraph"), Getter = GetAnimGraph, Setter = SetAnimGraph)
         Core::FString mAnimGraph{};
+        Asset::FDeferredAssetLoad mGraphLoad{};
 
         /**
          * @brief 그래프에서 만든 노드입니다.

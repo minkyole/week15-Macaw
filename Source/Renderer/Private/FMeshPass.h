@@ -57,6 +57,7 @@ namespace Renderer {
          * @return 카메라 앞쪽 거리이며, 가까울수록 작습니다.
          */
         static float GetViewDepth(const FMatrix& ViewProjection, const FBox& Bounds);
+        static float GetTextureScreenSize(const Engine::FSceneViewFamily& Family, const FBox& Bounds);
 
         /**
          * @brief 파이프라인 조회와 메시 자원 생성에 사용할 렌더러 의존성을 보관합니다.

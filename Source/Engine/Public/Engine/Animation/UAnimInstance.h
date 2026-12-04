@@ -15,6 +15,7 @@
 #include "UAnimInstance.generated.h"
 
 namespace Asset {
+    class FAssetManager;
     class UAnimSequence;
     class UBlendSpace;
     class USkeleton;
@@ -355,14 +356,13 @@ namespace Engine {
          * @param[in] Path Content 기준 경로이며 비어 있으면 nullptr를 반환합니다.
          * @return 실패하면 경고를 남기고 nullptr를 반환합니다.
          */
-        const Asset::UAnimSequence* LoadAnimSequence(const Core::FString& Path) const;
+        Asset::FAssetManager* GetAssetManager() const;
 
         /**
          * @brief 소유 컴포넌트의 월드 에셋 관리자로 블렌드 스페이스를 로드합니다.
          * @param[in] Path Content 기준 경로이며 비어 있으면 nullptr를 반환합니다.
          * @return 실패하면 경고를 남기고 nullptr를 반환합니다.
          */
-        const Asset::UBlendSpace* LoadBlendSpace(const Core::FString& Path) const;
 
     protected:
 
@@ -381,6 +381,7 @@ namespace Engine {
         const FSequenceBoneMapping& GetSequenceBoneMapping(const Asset::UAnimSequence& Sequence);
 
         friend struct FAnimNode_SequencePlayer;
+        friend struct FAnimNode_BlendSpacePlayer;
         friend class USkeletalMeshComponent;
 
         void QueueSequenceNotifies(const Asset::UAnimSequence& Sequence, double PreviousTime, double CurrentTime, double DeltaTime, bool Looping, bool PlaybackStarted);

@@ -12,8 +12,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace Engine {
+
+    FAnimNode_BlendSpacePlayer::FAnimNode_BlendSpacePlayer(Core::FString Path)
+        : mBlendSpacePath{std::move(Path)} {
+    }
 
     void FAnimNode_BlendSpacePlayer::Initialize(Engine::UAnimInstance& AnimInstance) {
         mSampleWeights.clear();
@@ -25,6 +30,14 @@ namespace Engine {
     void FAnimNode_BlendSpacePlayer::Update(const Engine::FAnimationUpdateContext& Context) {
         SetRootMotionDelta({});
         mX = mXInput.Evaluate(Context, mX);
+
+        if (mBlendSpace == nullptr && !mBlendSpacePath.IsNull()) {
+            mBlendSpace = mAssetLoad.Resolve<const Asset::UBlendSpace>(Context.GetAnimInstance().GetAssetManager(), mBlendSpacePath.GetPath());
+
+            if (mBlendSpace != nullptr) {
+                mNormalizedTime = mPlayRate < 0.0f ? 1.0f : 0.0f;
+            }
+        }
 
         if (mBlendSpace == nullptr) {
             mSampleWeights.clear();
@@ -129,7 +142,7 @@ namespace Engine {
         Engine::FAnimNodeValue BlendSpace{};
 
         BlendSpace.mName = "Blend Space";
-        BlendSpace.mValue = mBlendSpace != nullptr ? mBlendSpace->GetName() : "(없음)";
+        BlendSpace.mValue = mBlendSpace != nullptr ? mBlendSpace->GetName() : mBlendSpacePath.IsNull() ? "(없음)" : mBlendSpacePath.GetPath();
         OutValues.push_back(std::move(BlendSpace));
 
         Engine::FAnimNodeValue X{};

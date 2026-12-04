@@ -12,6 +12,7 @@
 #include "FLandscapeViewLods.h"
 #include "FScene.h"
 #include "FScenePrimitive.h"
+#include "FVertexFactory.h"
 #include "Engine/FSkeletalMeshSceneProxy.h"
 #include "Asset/UMaterial.h"
 #include "Asset/UStaticMesh.h"
@@ -25,9 +26,20 @@
 #include "Renderer/Renderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 namespace Renderer {
+
+    float FMeshPass::GetTextureScreenSize(const Engine::FSceneViewFamily& Family, const FBox& Bounds) {
+        const auto& View{Family.mView};
+        const FVector Center{(Bounds.mMinimum + Bounds.mMaximum) * 0.5f};
+        const float Radius{(Bounds.mMaximum - Bounds.mMinimum).Length() * 0.5f};
+        const float Scale{std::abs(View.mProjection(1, 1)) * View.mSize.y};
+        const float Depth{View.mOrthographic ? 1.0f : std::max((Center - View.mLocation).Dot(View.mForward) - Radius, 0.01f)};
+
+        return std::max(Radius * Scale / Depth, 1.0f);
+    }
 
     /**
      * @brief 파이프라인 조회와 메시 자원 생성에 사용할 렌더러 의존성을 보관합니다.
@@ -175,11 +187,17 @@ namespace Renderer {
 
             const auto* Skinned{Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Primitive.mProxy)};
             Asset::USkeletalMesh* SkeletalMesh{Skinned != nullptr ? Skinned->GetSkeletalMesh() : nullptr};
+            // 공유 형상 버퍼 외에 스킨 정점 버퍼도 같은 장치에서 준비합니다.
             if (SkeletalMesh != nullptr && (!Primitive.mSkinBuffer.IsCreated() || !SkeletalMesh->CreateResources(mDevice))) {
                 return;
             }
 
             if (Mesh == nullptr || (!Mesh->HasResources() && !Mesh->CreateResources(mDevice)) || !Primitive.mObjectBuffer.IsCreated()) {
+                return;
+            }
+
+            // 공유 메시 버퍼 외에 높이맵처럼 정점 처리 방식에 따라 필요한 GPU 리소스를 준비합니다.
+            if (!Renderer::FVertexFactory::Get(Proxy.GetVertexFactoryType()).CreateResources(mDevice, Proxy)) {
                 return;
             }
 

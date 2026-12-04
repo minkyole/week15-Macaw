@@ -66,6 +66,10 @@ namespace Engine {
 		return true;
 	}
 
+	bool APlayerStart::IsEnabledForNetMode(Engine::ENetMode NetMode) const {
+		return !mMultiplayerOnly || NetMode != Engine::ENetMode::Standalone;
+	}
+
 	Engine::UCapsuleComponent* APlayerStart::GetCapsuleComponent() const {
 		for (const auto& Component : GetComponents()) {
 			if (Engine::UCapsuleComponent* Capsule{CoreUObject::Cast<Engine::UCapsuleComponent>(Component.get())}) {

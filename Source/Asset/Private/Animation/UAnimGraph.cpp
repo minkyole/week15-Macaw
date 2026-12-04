@@ -637,7 +637,7 @@ namespace Asset {
             }
 
             if (Archive.IsLoading()) {
-                Variable.mSource = Source == static_cast<Uint32>(Asset::EAnimGraphVariableSource::OwnerSpeed) ? Asset::EAnimGraphVariableSource::OwnerSpeed : Asset::EAnimGraphVariableSource::Manual;
+                Variable.mSource = Source <= static_cast<Uint32>(Asset::EAnimGraphVariableSource::CharacterIsFalling) ? static_cast<Asset::EAnimGraphVariableSource>(Source) : Asset::EAnimGraphVariableSource::Manual;
             }
 
             Archive.EndObject();

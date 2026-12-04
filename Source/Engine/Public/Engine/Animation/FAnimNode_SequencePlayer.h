@@ -6,7 +6,10 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
+
 #include "CoreUObject/TObjectRef.h"
+#include "CoreUObject/TSoftObjectPtr.h"
 
 #include "Engine/Animation/FAnimNode_AssetPlayerBase.h"
 
@@ -21,6 +24,10 @@ namespace Engine {
      * @details 언리얼 FAnimNode_SequencePlayer에 대응합니다. 시퀀스가 없으면 받은 레퍼런스 포즈를 그대로 둡니다.
      */
     struct FAnimNode_SequencePlayer : public Engine::FAnimNode_AssetPlayerBase {
+    public:
+        FAnimNode_SequencePlayer() = default;
+        explicit FAnimNode_SequencePlayer(Core::FString Path);
+
     public:
         void Update(const Engine::FAnimationUpdateContext& Context) override;
 
@@ -48,7 +55,8 @@ namespace Engine {
 
     private:
         Engine::FAnimFloatLink mPlayRateInput{};
-
+        CoreUObject::TSoftObjectPtr<const Asset::UAnimSequence> mSequencePath{};
+        Asset::FDeferredAssetLoad mAssetLoad{};
 
         /**
          * @brief 시퀀스 시간 진행을 일시 정지할지 여부입니다.
