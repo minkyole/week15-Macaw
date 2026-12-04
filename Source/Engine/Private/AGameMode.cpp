@@ -160,7 +160,7 @@ namespace Engine {
 		for (const auto& Actor : World->GetPersistentLevel()->GetActors()) {
 			Engine::APlayerStart* Start{CoreUObject::Cast<Engine::APlayerStart>(Actor.get())};
 
-			if (Start == nullptr || Start->IsPendingDestroy()) {
+			if (Start == nullptr || Start->IsPendingDestroy() || !Start->IsEnabledForNetMode(World->GetNetMode())) {
 				continue;
 			}
 

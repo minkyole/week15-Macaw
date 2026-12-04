@@ -5,6 +5,7 @@
 #include "CoreUObject/TObjectRef.h"
 #include "Engine/AActor.h"
 #include "Engine/Component/UArrowComponent.h"
+#include "Engine/ENetMode.h"
 #include "APlayerStart.generated.h"
 
 namespace Engine {
@@ -25,6 +26,7 @@ namespace Engine {
 
 		const Core::FString& GetPlayerStartTag() const;
 		bool SetPlayerStartTag(const Core::FString& Tag);
+		bool IsEnabledForNetMode(Engine::ENetMode NetMode) const;
 
 		Engine::UCapsuleComponent* GetCapsuleComponent() const;
 		Engine::UArrowComponent* GetArrowComponent() const;
@@ -32,6 +34,9 @@ namespace Engine {
 	private:
 		UPROPERTY(Edit, Serialize, Category = "PlayerStart", Getter = GetPlayerStartTag, Setter = SetPlayerStartTag)
 		Core::FString mPlayerStartTag{};
+
+		UPROPERTY(Edit, Serialize, Category = "PlayerStart")
+		bool mMultiplayerOnly{};
 
 		UPROPERTY(ReadOnly, Serialize, Category = "Components")
 		CoreUObject::TObjectRef<Engine::UArrowComponent> mArrowComponent{};
