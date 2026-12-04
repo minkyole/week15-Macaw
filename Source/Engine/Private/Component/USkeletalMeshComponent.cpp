@@ -720,13 +720,20 @@ namespace Engine {
         }
 
         const Core::FScopedStatTimer StatTimer{PhysicsRuntime::PhysicsStats::KinematicSync};
+        const Core::TArray<FMatrix>& GlobalTransforms{mPose.GetGlobalTransforms()};
+        // 컴포넌트의 월드 행렬은 모든 바디가 같으므로 한 번만 만듭니다.
+        const FMatrix ComponentToWorld{GetTransform().ToMatrix()};
         Index_t UpdatedBodies{};
 
         for (const auto& Entry : mBodies) {
             const auto& Body{Entry.mInstance};
             FTransform BoneTransform{};
 
-            if (Body != nullptr && !Body->ShouldSimulatePhysics() && GetBoneWorldTransform(Body->mInstanceBoneIndex, BoneTransform) && Body->SetBodyTransform(BoneTransform)) {
+            if (Body == nullptr || Body->ShouldSimulatePhysics() || Body->mInstanceBoneIndex >= GlobalTransforms.size()) {
+                continue;
+            }
+
+            if ((GlobalTransforms[Body->mInstanceBoneIndex] * ComponentToWorld).TryGetTransform(BoneTransform) && Body->SetBodyTransform(BoneTransform)) {
                 ++UpdatedBodies;
             }
         }
