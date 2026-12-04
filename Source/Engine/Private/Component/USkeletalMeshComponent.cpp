@@ -79,6 +79,7 @@ namespace Engine {
      */
     USkeletalMeshComponent::USkeletalMeshComponent() {
         SetEditorTickable(true);
+        GetPrimaryComponentTick().SetCanEverTick(true);
         mPostPhysicsTick.AddPrerequisite(GetPrimaryComponentTick());
     }
 

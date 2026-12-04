@@ -24,7 +24,10 @@ namespace Engine {
     /**
      * @brief AActor의 초기 상태와 전달받은 의존성을 구성합니다.
      */
-    Engine::AActor::AActor() = default;
+    Engine::AActor::AActor() {
+        // 언리얼처럼 기본 Tick은 꺼 둡니다. 기본 Tick은 빈 함수라, Tick을 구현한 클래스만 생성자에서 켭니다.
+        mPrimaryActorTick.SetCanEverTick(false);
+    }
 
     /**
      * @brief 객체의 수명을 끝내고 소유한 리소스를 정리합니다.
