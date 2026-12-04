@@ -1,6 +1,14 @@
 #ifndef MacawLightingCommonIncluded
 #define MacawLightingCommonIncluded
 
+// G-buffer 반사율 첨부(RGBA16F)의 w에 정수로 더해 담는 표면 플래그입니다. 다른 첨부는 알파가 없거나 8비트라 플래그를 여기 모읍니다.
+static const uint GBufferReceiveShadowsFlag = {1};
+static const uint GBufferPixelLightingFlag = {2};
+
+bool HasGBufferFlag(float Flags, uint Flag) {
+    return ((uint)Flags & Flag) != 0;
+}
+
 #include "MaterialCommon.hlsli"
 #include "LightData.hlsli"
 

@@ -452,6 +452,11 @@ namespace Asset {
 
             break;
 
+        case DXGI_FORMAT_R11G11B10_FLOAT:
+            Format = Asset::ETextureFormat::R11G11B10Float;
+
+            break;
+
         case DXGI_FORMAT_R32G32B32A32_FLOAT:
             Format = Asset::ETextureFormat::RGBA32Float;
 
@@ -756,6 +761,7 @@ namespace Asset {
         case Asset::ETextureFormat::R32Float:
         case Asset::ETextureFormat::D24S8:
         case Asset::ETextureFormat::D32Float:
+        case Asset::ETextureFormat::R11G11B10Float:
             return 4;
 
         case Asset::ETextureFormat::RGBA16Float:
@@ -798,6 +804,9 @@ namespace Asset {
 
         case Asset::ETextureFormat::RGBA16Float:
             return DXGI_FORMAT_R16G16B16A16_FLOAT;
+
+        case Asset::ETextureFormat::R11G11B10Float:
+            return DXGI_FORMAT_R11G11B10_FLOAT;
 
         case Asset::ETextureFormat::RGBA32Float:
             return DXGI_FORMAT_R32G32B32A32_FLOAT;
