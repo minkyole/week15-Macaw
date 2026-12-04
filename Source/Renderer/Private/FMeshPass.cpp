@@ -26,9 +26,20 @@
 #include "Renderer/Renderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 namespace Renderer {
+
+    float FMeshPass::GetTextureScreenSize(const Engine::FSceneViewFamily& Family, const FBox& Bounds) {
+        const auto& View{Family.mView};
+        const FVector Center{(Bounds.mMinimum + Bounds.mMaximum) * 0.5f};
+        const float Radius{(Bounds.mMaximum - Bounds.mMinimum).Length() * 0.5f};
+        const float Scale{std::abs(View.mProjection(1, 1)) * View.mSize.y};
+        const float Depth{View.mOrthographic ? 1.0f : std::max((Center - View.mLocation).Dot(View.mForward) - Radius, 0.01f)};
+
+        return std::max(Radius * Scale / Depth, 1.0f);
+    }
 
     /**
      * @brief 파이프라인 조회와 메시 자원 생성에 사용할 렌더러 의존성을 보관합니다.

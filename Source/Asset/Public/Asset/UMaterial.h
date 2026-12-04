@@ -235,7 +235,7 @@ namespace Asset {
          * @param[in] Context 상수 버퍼를 갱신할 Direct3D 11 장치 컨텍스트입니다.
          * @return 성공하면 true, 실패하면 false입니다.
          */
-        bool CreateResources(ID3D11Device* Device, ID3D11DeviceContext* Context);
+        bool CreateResources(ID3D11Device* Device, ID3D11DeviceContext* Context, float RequestedTexturePixels = 0.0f);
 
         /**
          * @brief 소유한 GPU 자원을 해제합니다.
