@@ -14,12 +14,26 @@
 #include "Platform/Window.h"
 #include "Renderer/Renderer.h"
 
+#include <filesystem>
+#include <string>
+
 namespace Game {
 
     /**
      * @brief 프로젝트를 열고 시작 장면을 Game 월드로 불러와 창, 입력, 렌더링 루프를 실행합니다.
      * @ingroup Game
      */
+    /**
+     * @brief 창을 띄우지 않고 지정한 카메라 위치들에서 화면을 PNG로 저장한 뒤 끝내는 오프스크린 캡처 설정입니다.
+     * @details 뷰 파일은 한 줄에 "이름 X Y Z Pitch Yaw"(m, 도)이며, "이름 game"이면 게임 카메라 그대로 찍습니다.
+     */
+    struct FCaptureOptions {
+        std::filesystem::path mDirectory{}; ///< 비어 있으면 캡처하지 않습니다.
+        std::filesystem::path mViewsFile{};
+        Uint32 mWarmupFrames{240}; ///< 첫 장 전에 기다릴 프레임 수(로딩·BeginPlay 안정화)입니다.
+        Uint32 mFramesPerView{20};
+    };
+
     class FGameApplication {
     public:
         /**
@@ -39,6 +53,38 @@ namespace Game {
          * @return 정상 종료하면 0, 초기화나 프레임 처리에 실패하면 1입니다.
          */
         int Run(const std::filesystem::path& ProjectFile);
+
+        /**
+         * @brief 다음 Run을 오프스크린 캡처 모드로 실행합니다.
+         */
+        void SetCaptureOptions(Game::FCaptureOptions Options);
+
+        /**
+         * @brief 장면을 에디터 월드로 열어 높이맵 지형(ALandscape)을 만들고 빌드한 뒤 다른 경로에 저장합니다.
+         * @return 성공하면 0, 실패하면 1입니다.
+         */
+        int BakeLandscape(const std::filesystem::path& ProjectFile, const std::filesystem::path& SceneIn, const std::filesystem::path& SceneOut, const Core::FString& HeightmapPath, Int32 ComponentsX, Int32 ComponentsY, float X, float Y);
+
+    private:
+        struct FCaptureView {
+            std::string mName{};
+            bool mGameCamera{};
+            FVector mLocation{};
+            float mPitch{};
+            float mYaw{};
+        };
+
+        bool LoadCaptureViews(Core::FString& Error);
+
+        /**
+         * @brief 캡처 모드에서 이번 프레임 카메라를 맞추고, 뷰가 끝나는 프레임이면 PNG를 저장합니다.
+         * @return 모든 뷰를 찍었으면 true입니다.
+         */
+        bool UpdateCapture(bool BeforeDraw);
+
+        Game::FCaptureOptions mCapture{};
+        Core::TArray<FCaptureView> mCaptureViews{};
+        Uint64 mCaptureFrame{};
 
     private:
         /**

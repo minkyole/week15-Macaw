@@ -23,6 +23,16 @@ local Mesh
 local Loop
 local Rate
 local OneShot = false  -- 한 번 재생하는 동작(따귀 반응, 일어나기)이 끝나면 반복 애니메이션으로 돌아갑니다.
+local WorkRange = 0.5  -- 맵에서 시설 자리 위에 놓인 NPC는 그 자리를 잡고 시설 동작(농사일 등)을 반복합니다.
+
+-- 지금 서 있는 시설 자리를 잡으면 그 시설 동작을 반복 애니메이션으로 씁니다.
+local function TakeWorkSlot()
+    local Slot = Shared.Game.TryUseFacility(Entry, WorkRange)
+    if Slot then
+        Loop = Slot.Animation
+        Rate = 1
+    end
+end
 
 local function PlayLoop()
     OneShot = false
@@ -47,6 +57,7 @@ function BeginPlay()
         Mesh:PlayAnimation(Config.Anim.Down, false, 1)
     end
     Entry.OnGetUp = function()
+        TakeWorkSlot()  -- 쓰러지면 자리를 놓으므로 일어나며 다시 잡습니다.
         PlayOnce(Config.Anim.GetUp)
     end
     Entry.OnSlapped = function()
@@ -55,6 +66,7 @@ function BeginPlay()
         end
     end
 
+    TakeWorkSlot()
     PlayLoop()
 end
 

@@ -10,6 +10,9 @@
 
 #include <shellapi.h>
 #include <string_view>
+#include <string>
+#include <vector>
+#include "Core/FilePath.h"
 
 /**
  * @brief 명령행을 해석하고 게임 애플리케이션을 실행합니다.
@@ -36,6 +39,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
     std::filesystem::path ProjectFile{std::filesystem::path{Executable.data()}.parent_path() / "Game.mproject"};
     bool ValidArguments{true};
+    Game::FCaptureOptions Capture{};
+    std::vector<std::wstring> Bake{};
     int ArgumentCount{};
     wchar_t** Arguments{CommandLineToArgvW(GetCommandLineW(), &ArgumentCount)};
 
@@ -50,6 +55,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
         if (Argument == L"--project" && Index + 1 < ArgumentCount) {
             ProjectFile = Arguments[++Index];
+        } else if (Argument == L"--capture" && Index + 1 < ArgumentCount) {
+            Capture.mDirectory = Arguments[++Index];
+        } else if (Argument == L"--views" && Index + 1 < ArgumentCount) {
+            Capture.mViewsFile = Arguments[++Index];
+        } else if (Argument == L"--bake-landscape" && Index + 7 < ArgumentCount) {
+            Bake.assign(Arguments + Index + 1, Arguments + Index + 8);
+            Index += 7;
+        } else if (Argument == L"--warmup" && Index + 1 < ArgumentCount) {
+            Capture.mWarmupFrames = static_cast<Uint32>(std::wcstoul(Arguments[++Index], nullptr, 10));
         } else {
             ValidArguments = false;
         }
@@ -62,9 +76,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     if (ValidArguments) {
         Game::FGameApplication Application{};
 
+        if (!Bake.empty()) {
+            Result = Application.BakeLandscape(ProjectFile, Bake[0], Bake[1], Core::FilePath::ToGenericUtf8(std::filesystem::path{Bake[2]}), std::stoi(Bake[3]), std::stoi(Bake[4]), std::stof(Bake[5]), std::stof(Bake[6]));
+            CoUninitialize();
+            return Result;
+        }
+
+        Application.SetCaptureOptions(std::move(Capture));
         Result = Application.Run(ProjectFile);
     } else {
-        Core::ErrorHandler::Report("Game", "Usage: MacawGame.exe [--project Project.mproject]", Core::ErrorHandler::EErrorLevel::Error);
+        Core::ErrorHandler::Report("Game", "Usage: MacawGame.exe [--project Project.mproject] [--capture OutDir [--views Views.txt] [--warmup Frames]]", Core::ErrorHandler::EErrorLevel::Error);
     }
 
     CoUninitialize();

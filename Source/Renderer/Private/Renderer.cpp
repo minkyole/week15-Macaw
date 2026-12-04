@@ -6,6 +6,9 @@
 
 #include "Core/Types.h"
 #include "Renderer/Renderer.h"
+
+#include <wincodec.h>
+#pragma comment(lib, "windowscodecs.lib")
 #include "Asset/FAssetManager.h"
 #include "RendererStats.h"
 #include "Core/FilePath.h"
@@ -779,6 +782,93 @@ namespace Renderer {
         mContext->CopyResource(mBackBuffer->GetTexture(), Native->GetOutputColor()->GetTexture());
 
         return true;
+    }
+
+    /**
+     * @brief 렌더 타깃의 최종 색을 스테이징 텍스처로 복사해 WIC로 PNG를 씁니다.
+     */
+    bool Renderer::FRenderer::SaveRenderTargetPng(Engine::FRenderTarget* Target, const std::filesystem::path& Path) {
+        const auto* Native{dynamic_cast<Renderer::FDXRenderTarget*>(Target)};
+
+        if (Native == nullptr || Native->GetOutputColor() == nullptr || Native->GetOutputColor()->GetTexture() == nullptr) {
+            return false;
+        }
+
+        ID3D11Texture2D* Source{Native->GetOutputColor()->GetTexture()};
+        D3D11_TEXTURE2D_DESC Description{};
+        Source->GetDesc(&Description);
+
+        const bool Bgra{Description.Format == DXGI_FORMAT_B8G8R8A8_UNORM || Description.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB};
+        const bool Rgba{Description.Format == DXGI_FORMAT_R8G8B8A8_UNORM || Description.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB};
+
+        if (!Bgra && !Rgba) {
+            return false;
+        }
+
+        D3D11_TEXTURE2D_DESC StagingDescription{Description};
+        StagingDescription.Usage = D3D11_USAGE_STAGING;
+        StagingDescription.BindFlags = 0;
+        StagingDescription.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        StagingDescription.MiscFlags = 0;
+        StagingDescription.MipLevels = 1;
+        StagingDescription.ArraySize = 1;
+        StagingDescription.SampleDesc = {1, 0};
+
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> Staging{};
+
+        if (FAILED(mDevice->CreateTexture2D(&StagingDescription, nullptr, Staging.GetAddressOf()))) {
+            return false;
+        }
+
+        mContext->CopySubresourceRegion(Staging.Get(), 0, 0, 0, 0, Source, 0, nullptr);
+
+        D3D11_MAPPED_SUBRESOURCE Mapped{};
+
+        if (FAILED(mContext->Map(Staging.Get(), 0, D3D11_MAP_READ, 0, &Mapped))) {
+            return false;
+        }
+
+        // WIC PNG 인코더에는 BGRA로 넘기고, 알파는 불투명으로 채웁니다.
+        const Uint32 Width{Description.Width};
+        const Uint32 Height{Description.Height};
+        std::vector<Uint8> Pixels(static_cast<std::size_t>(Width) * Height * 4);
+
+        for (Uint32 Y{}; Y < Height; ++Y) {
+            const Uint8* Row{static_cast<const Uint8*>(Mapped.pData) + static_cast<std::size_t>(Y) * Mapped.RowPitch};
+            Uint8* Out{Pixels.data() + static_cast<std::size_t>(Y) * Width * 4};
+
+            for (Uint32 X{}; X < Width; ++X) {
+                const Uint8* In{Row + X * 4};
+                Out[X * 4 + 0] = Bgra ? In[0] : In[2];
+                Out[X * 4 + 1] = In[1];
+                Out[X * 4 + 2] = Bgra ? In[2] : In[0];
+                Out[X * 4 + 3] = 255;
+            }
+        }
+
+        mContext->Unmap(Staging.Get(), 0);
+
+        Microsoft::WRL::ComPtr<IWICImagingFactory> Factory{};
+        Microsoft::WRL::ComPtr<IWICStream> Stream{};
+        Microsoft::WRL::ComPtr<IWICBitmapEncoder> Encoder{};
+        Microsoft::WRL::ComPtr<IWICBitmapFrameEncode> Frame{};
+        WICPixelFormatGUID Format{GUID_WICPixelFormat32bppBGRA};
+
+        const bool Ok{SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(Factory.GetAddressOf())))
+            && SUCCEEDED(Factory->CreateStream(Stream.GetAddressOf()))
+            && SUCCEEDED(Stream->InitializeFromFilename(Path.wstring().c_str(), GENERIC_WRITE))
+            && SUCCEEDED(Factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, Encoder.GetAddressOf()))
+            && SUCCEEDED(Encoder->Initialize(Stream.Get(), WICBitmapEncoderNoCache))
+            && SUCCEEDED(Encoder->CreateNewFrame(Frame.GetAddressOf(), nullptr))
+            && SUCCEEDED(Frame->Initialize(nullptr))
+            && SUCCEEDED(Frame->SetSize(Width, Height))
+            && SUCCEEDED(Frame->SetPixelFormat(&Format))
+            && IsEqualGUID(Format, GUID_WICPixelFormat32bppBGRA)
+            && SUCCEEDED(Frame->WritePixels(Height, Width * 4, static_cast<UINT>(Pixels.size()), Pixels.data()))
+            && SUCCEEDED(Frame->Commit())
+            && SUCCEEDED(Encoder->Commit())};
+
+        return Ok;
     }
 
     /**

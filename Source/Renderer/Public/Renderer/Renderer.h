@@ -16,6 +16,8 @@
 #include "Engine/EVertexFactoryType.h"
 #include "Engine/EEditorMesh.h"
 #include "RenderCore/FRenderStats.h"
+
+#include <filesystem>
 #include "RenderCore/TConstantBuffer.h"
 #include "RenderCore/TInstanceBuffer.h"
 #include "RenderCore/TVertexBuffer.h"
@@ -210,6 +212,14 @@ namespace Renderer {
          * @note 복사 전에 픽셀 셰이더 0번 리소스와 출력 렌더 타깃 바인딩을 해제합니다.
          */
         bool CopyToBackBuffer(Engine::FRenderTarget* Target);
+
+        /**
+         * @brief 렌더 타깃의 최종 색을 CPU로 읽어 PNG 파일로 저장합니다(오프스크린 캡처용).
+         * @param[in] Target 저장할 렌더러 타깃입니다.
+         * @param[in] Path 저장할 PNG 경로입니다.
+         * @return 저장했으면 true입니다. 8비트 RGBA/BGRA 출력만 지원합니다.
+         */
+        bool SaveRenderTargetPng(Engine::FRenderTarget* Target, const std::filesystem::path& Path);
 
         /**
          * @brief 비동기 프레젠테이션의 화면 찢김 허용 설정을 변경합니다.

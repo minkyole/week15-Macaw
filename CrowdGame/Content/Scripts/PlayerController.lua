@@ -892,13 +892,26 @@ local function DrawAbilities(Entry)
     end
 end
 
+-- 가까이(이용 거리 안)에 있는 빈 시설 자리의 이름입니다. 없으면 nil.
+local function NearbyFacilityLabel()
+    local Here = Actor:GetActorLocation()
+    local Best, BestDistance = nil, Config.FacilityRange
+    for _, Slot in ipairs(Game.FacilitySlots()) do
+        local D = Vector.new(Slot.Location.x - Here.x, Slot.Location.y - Here.y, 0):Length()
+        if Slot.Free and D < BestDistance then
+            Best, BestDistance = Slot, D
+        end
+    end
+    return Best and (Best.Label or "자리 이용")
+end
+
 local function DrawBottom(Entry)
     local Keys
     if Entry.Role == "Hunter" then
         Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Alt 둘러보기", "Tab 점수판"}
     elseif Entry.Role == "Hider" then
         Keys = State.mAction == "Facility" and {"E 자리에서 일어나기", "움직이면 동작이 끝나요"}
-            or {"E 자리 이용", "Shift 달리기", "Space 점프", "Alt 둘러보기", "Tab 점수판"}
+            or {"E " .. (NearbyFacilityLabel() or "자리 이용"), "Shift 달리기", "Space 점프", "Alt 둘러보기", "Tab 점수판"}
     end
     if Keys then
         PillText("Keys", Keys, {AnchorY = 1, Y = -40, Size = 19, H = 46, Color = Cream})

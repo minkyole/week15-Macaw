@@ -17,6 +17,9 @@ local Anim = {
     Taunt = "Animations/Capoeira/chapaeu de couro.masset",
 }
 
+-- 농사일 시설 자리: 시설 앞(+X 쪽 소품을 바라봄)에 1.4m 간격으로 두 자리. 첫 자리는 일꾼 NPC 자리입니다.
+local FarmSlots = {{Offset = {0, 0.7}, Yaw = 0}, {Offset = {0, -0.7}, Yaw = 0}}
+
 Shared.Config = {
     Anim = Anim,
 
@@ -78,6 +81,15 @@ Shared.Config = {
                  Slots = {{Offset = {0.75, 0}, Yaw = 180}, {Offset = {-0.75, 0}, Yaw = 0}}},
         Fire = {Animation = "Animations/FemaleLocomotion/idle.masset",
                 Slots = {{Offset = {0.9, 0}, Yaw = 180}, {Offset = {-0.45, 0.8}, Yaw = -60}, {Offset = {-0.45, -0.8}, Yaw = 60}}},
+
+        -- 마을 농사일. 맵에 일꾼 NPC가 첫 자리에서 일하고 있고, 옆자리는 비워 둬서 하이더가 E로 같은 동작을 할 수 있습니다.
+        Watering = {Label = "물 주기", Animation = "Animations/Farming/watering.masset", Slots = FarmSlots},
+        Weeding = {Label = "잡초 뽑기", Animation = "Animations/Farming/pull plant.masset", Slots = FarmSlots},
+        Planting = {Label = "씨 뿌리기", Animation = "Animations/Farming/dig and plant seeds.masset", Slots = FarmSlots},
+        Gardening = {Label = "모종 심기", Animation = "Animations/Farming/plant a plant.masset", Slots = FarmSlots},
+        Harvest = {Label = "열매 따기", Animation = "Animations/Farming/pick fruit.masset", Slots = FarmSlots},
+        Carrying = {Label = "상자 들기", Animation = "Animations/Farming/box idle.masset", Slots = FarmSlots},
+        Resting = {Label = "쉬기", Animation = "Animations/Farming/kneeling idle.masset", Slots = FarmSlots},
     },
 }
 
@@ -233,17 +245,17 @@ local function LoadFacilities()
             for Index, Slot in ipairs(Definition.Slots) do
                 local Offset = Pose.Rotation:RotateVector(Vector.new(Slot.Offset[1], Slot.Offset[2], 0))
                 Slots[Index] = {
-                    Location = Vector.new(Pose.Location.x + Offset.x, Pose.Location.y + Offset.y, 0),
+                    Location = Vector.new(Pose.Location.x + Offset.x, Pose.Location.y + Offset.y, Pose.Location.z),
                     Yaw = BaseYaw + math.rad(Slot.Yaw),
                     User = nil,
                 }
             end
-            table.insert(Facilities, {Actor = ActorRef, Kind = Kind, Animation = Definition.Animation, Slots = Slots})
+            table.insert(Facilities, {Actor = ActorRef, Kind = Kind, Label = Definition.Label, Animation = Definition.Animation, Slots = Slots})
         end
     end
 end
 
--- 가장 가까운 빈자리를 잡습니다. 성공하면 {Location, Yaw, Animation, Kind}를 돌려줍니다(Location.z는 바닥 0).
+-- 가장 가까운 빈자리를 잡습니다. 성공하면 {Location, Yaw, Animation, Kind}를 돌려줍니다(Location.z는 시설 액터가 놓인 땅 높이).
 -- NPC AI도 같은 함수를 써서 하이더와 자리·애니메이션을 공유합니다.
 function Game.TryUseFacility(Entry, Range)
     if IsDown(Entry) then
@@ -278,7 +290,7 @@ function Game.FacilitySlots()
     local Result = {}
     for _, Facility in ipairs(Facilities) do
         for _, Slot in ipairs(Facility.Slots) do
-            table.insert(Result, {Kind = Facility.Kind, Location = Slot.Location, Yaw = Slot.Yaw,
+            table.insert(Result, {Kind = Facility.Kind, Label = Facility.Label, Location = Slot.Location, Yaw = Slot.Yaw,
                                   Free = Slot.User == nil or Slot.User.Facility ~= Slot})
         end
     end
