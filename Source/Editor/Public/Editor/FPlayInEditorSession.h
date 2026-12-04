@@ -72,6 +72,7 @@ namespace Editor {
             bool mMultiplayer{};
             Uint32 mClientCount{2};
             bool mListenServer{};
+            bool mServerDebugDrawing{};
         };
 
         /** @brief 에디터에 복제한 월드의 실행 모드입니다. */
@@ -190,6 +191,8 @@ namespace Editor {
         void SelectServerActor(const Core::FGuid& ActorId);
         const Core::FEditorPlayChannel::FActorState* GetSelectedServerActor() const;
         const Core::FEditorPlayChannel::FWorldSnapshot& GetServerWorld() const;
+        const Core::FEditorPlayChannel::FWorldSnapshot* GetServerDebugSnapshot() const;
+        void SetServerDebugDrawing(bool Enabled);
 
         bool IsSimulating() const;
 
@@ -260,6 +263,8 @@ namespace Editor {
         std::unique_ptr<Game::FServerSession> mListenServer{};
         Core::FGuid mSelectedServerActor{Core::FGuid::Null()};
         bool mInspectServer{};
+        std::filesystem::path mDedicatedEditorScenePath{};
+        Core::FString mDedicatedScene{};
 
         /**
          * @brief 월드 조회와 실행을 제공하는 엔진의 비소유 주소입니다.

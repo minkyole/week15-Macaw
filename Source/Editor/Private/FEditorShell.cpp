@@ -799,6 +799,15 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
         mToolkit.mSettings->MarkDirty();
     }
 
+    if (Options.mMultiplayer) {
+        ImGui::TextUnformatted("Show Server Debug Drawing");
+        ImGui::SameLine();
+        if (ImGui::Checkbox("##ServerDebugDrawing", &Options.mServerDebugDrawing)) {
+            mToolkit.mPlaySession->SetServerDebugDrawing(Options.mServerDebugDrawing);
+            mToolkit.mSettings->MarkDirty();
+        }
+    }
+
     ImGui::Separator();
     ImGui::TextDisabled("Alt+P: Play | Esc: Stop | Shift+F1: Release input");
 }

@@ -8,6 +8,7 @@
 #include "Core/Stats.h"
 #include "Engine/Engine.h"
 #include "Engine/FProject.h"
+#include "Engine/FWorldContext.h"
 #include "Engine/UWorld.h"
 
 #include <Windows.h>
@@ -90,7 +91,7 @@ namespace {
 
             const auto Now{FClock::now()};
             if (EditorChannel.GetPort() != 0 && Now >= NextSnapshot) {
-                Game::PublishEditorWorld(EditorChannel, *World);
+                Game::PublishEditorWorld(EditorChannel, *World, Engine.GetWorldContext()->GetTransitionState().mCurrentScenePath);
                 NextSnapshot = Now + std::chrono::milliseconds{100};
             }
             NextTick = std::max(NextTick + TickInterval, Now);

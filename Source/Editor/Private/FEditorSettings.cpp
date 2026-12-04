@@ -821,6 +821,9 @@ void FEditorSettings::SerializeSettings(Serialization::FJsonArchive& Archive) {
         if (!Archive.IsLoading() || Archive.HasField("ListenServer")) {
             Archive.Serialize("ListenServer", Options.mListenServer);
         }
+        if (!Archive.IsLoading() || Archive.HasField("ServerDebugDrawing")) {
+            Archive.Serialize("ServerDebugDrawing", Options.mServerDebugDrawing);
+        }
         Archive.EndObject();
 
         if (Archive.IsLoading() && !Archive.HasError()) {

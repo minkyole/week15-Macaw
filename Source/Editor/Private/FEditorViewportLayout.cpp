@@ -117,11 +117,15 @@ FEditorViewport* FEditorViewportLayout::GetActiveViewport() const {
 
 void FEditorViewportLayout::UpdateViewportContexts() {
     FEditorContext* Context{mPlaySession->IsActive() ? mPlaySession->GetInspectionContext() : mContext};
+    const auto* Snapshot{mPlaySession->GetServerDebugSnapshot()};
     mViewport->GetClient()->SetEditorContext(mPlaySession->IsSimulating() ? Context : mContext);
+    mViewport->GetClient()->SetServerDebugSnapshot(Snapshot);
+    mPlaySession->GetViewportClient()->SetServerDebugSnapshot(Snapshot);
 
     for (const auto& Viewport : mOrthographicViewports) {
         if (Viewport != nullptr) {
             Viewport->GetClient()->SetEditorContext(Context);
+            Viewport->GetClient()->SetServerDebugSnapshot(Snapshot);
         }
     }
 }

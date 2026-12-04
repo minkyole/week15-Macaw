@@ -9,6 +9,7 @@ namespace Core {
 
     namespace {
         constexpr Index_t MaxActors{4096};
+        constexpr Index_t MaxLines{8192};
 
         std::wstring GetMappingName(const Core::FGuid& SessionId) {
             return L"Local\\Macaw.EditorPlay.v2." + Core::FilePath::FromUtf8(SessionId.ToString()).wstring();
@@ -33,11 +34,15 @@ namespace Core {
     struct FEditorPlayChannel::FState {
         LONG mPort{};
         LONG mStopRequested{};
+        LONG mDebugDrawing{};
         Uint64 mRevision{};
         Uint64 mWorldTick{};
         Index_t mActorCount{};
+        Index_t mLineCount{};
         bool mActorsTruncated{};
+        Core::TStaticArray<char, 1024> mScene{};
         Core::TStaticArray<Core::FEditorPlayChannel::FActorState, MaxActors> mActors{};
+        Core::TStaticArray<Core::FEditorPlayChannel::FDebugLine, MaxLines> mLines{};
     };
 
     FEditorPlayChannel::FEditorPlayChannel() = default;
@@ -119,6 +124,16 @@ namespace Core {
         return mState != nullptr && InterlockedCompareExchange(&mState->mStopRequested, 0, 0) != 0;
     }
 
+    void FEditorPlayChannel::SetDebugDrawingEnabled(bool Enabled) {
+        if (mState != nullptr) {
+            InterlockedExchange(&mState->mDebugDrawing, Enabled ? 1 : 0);
+        }
+    }
+
+    bool FEditorPlayChannel::IsDebugDrawingEnabled() const {
+        return mState != nullptr && InterlockedCompareExchange(&mState->mDebugDrawing, 0, 0) != 0;
+    }
+
     void FEditorPlayChannel::PublishWorld(const Core::FEditorPlayChannel::FWorldSnapshot& Snapshot) {
         if (mState == nullptr || !TryLockSnapshot(mSnapshotMutex)) {
             return;
@@ -127,8 +142,11 @@ namespace Core {
         const FSnapshotUnlock Unlock{mSnapshotMutex};
         mState->mWorldTick = Snapshot.mWorldTick;
         mState->mActorCount = std::min(Snapshot.mActors.size(), MaxActors);
+        mState->mLineCount = std::min(Snapshot.mLines.size(), MaxLines);
         mState->mActorsTruncated = Snapshot.mActorsTruncated || Snapshot.mActors.size() > MaxActors;
+        mState->mScene = Snapshot.mScene;
         std::copy_n(Snapshot.mActors.begin(), mState->mActorCount, mState->mActors.begin());
+        std::copy_n(Snapshot.mLines.begin(), mState->mLineCount, mState->mLines.begin());
         ++mState->mRevision;
     }
 
@@ -143,14 +161,20 @@ namespace Core {
         }
 
         Snapshot.mActors.assign(mState->mActors.begin(), mState->mActors.begin() + std::min(mState->mActorCount, MaxActors));
+        Snapshot.mLines.assign(mState->mLines.begin(), mState->mLines.begin() + std::min(mState->mLineCount, MaxLines));
         Snapshot.mRevision = mState->mRevision;
         Snapshot.mWorldTick = mState->mWorldTick;
         Snapshot.mActorsTruncated = mState->mActorsTruncated;
+        Snapshot.mScene = mState->mScene;
         return true;
     }
 
     Index_t FEditorPlayChannel::GetMaxActorCount() {
         return MaxActors;
+    }
+
+    Index_t FEditorPlayChannel::GetMaxLineCount() {
+        return MaxLines;
     }
 
     bool FEditorPlayChannel::Map(void* Mapping) {

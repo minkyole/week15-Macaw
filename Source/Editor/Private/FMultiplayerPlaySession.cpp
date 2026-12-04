@@ -29,7 +29,7 @@ namespace Editor {
         Stop(true);
     }
 
-    bool FMultiplayerPlaySession::Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, std::uint16_t ListenPort, Core::FString& Error) {
+    bool FMultiplayerPlaySession::Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, bool DebugDrawing, std::uint16_t ListenPort, Core::FString& Error) {
         if (IsActive() || (ListenPort == 0 && ClientCount == 0)) {
             return false;
         }
@@ -50,11 +50,11 @@ namespace Editor {
             return false;
         }
 
-        const Core::FGuid SessionId{};
+        mSessionId = Core::FGuid{};
         mJob = CreateJobObjectW(nullptr, nullptr);
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
         Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if (mJob == nullptr || !SetInformationJobObject(mJob, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)) || !mChannel.Create(SessionId)) {
+        if (mJob == nullptr || !SetInformationJobObject(mJob, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)) || !mChannel.Create(mSessionId)) {
             Error = "Cannot create an isolated multiplayer test session.";
             Reset();
             return false;
@@ -63,8 +63,9 @@ namespace Editor {
         mProject = Project;
         mGameExecutable = Game;
         mClientCount = ClientCount;
+        mChannel.SetDebugDrawingEnabled(DebugDrawing);
         if (ListenPort == 0) {
-            const auto Arguments{L" --map \"" + Core::FilePath::FromUtf8(Scene).wstring() + L"\" --editor-session " + Core::FilePath::FromUtf8(SessionId.ToString()).wstring()};
+            const auto Arguments{L" --map \"" + Core::FilePath::FromUtf8(Scene).wstring() + L"\" --editor-session " + Core::FilePath::FromUtf8(mSessionId.ToString()).wstring()};
             mServer = Launch(Server, Arguments, true, Error);
             if (mServer == nullptr) {
                 Reset();
@@ -151,7 +152,7 @@ namespace Editor {
             return;
         }
 
-        const std::wstring Arguments{std::format(L" --connect 127.0.0.1:{}", Port)};
+        const std::wstring Arguments{std::format(L" --connect 127.0.0.1:{} --editor-session {}", Port, Core::FilePath::FromUtf8(mSessionId.ToString()).wstring())};
         for (Uint32 Index{}; Index < mClientCount; ++Index) {
             Core::FString Error{};
             const HANDLE Client{Launch(mGameExecutable, Arguments, false, Error)};
@@ -189,12 +190,16 @@ namespace Editor {
         return mWorldSnapshot;
     }
 
-    void FMultiplayerPlaySession::PublishServerWorld(const Engine::UWorld& World) {
+    void FMultiplayerPlaySession::PublishServerWorld(const Engine::UWorld& World, std::string_view Scene) {
         const auto Now{std::chrono::steady_clock::now()};
         if (Now >= mNextSnapshot) {
-            Game::PublishEditorWorld(mChannel, World);
+            Game::PublishEditorWorld(mChannel, World, Scene);
             mNextSnapshot = Now + std::chrono::milliseconds{100};
         }
+    }
+
+    void FMultiplayerPlaySession::SetDebugDrawing(bool Enabled) {
+        mChannel.SetDebugDrawingEnabled(Enabled);
     }
 
     void* FMultiplayerPlaySession::Launch(const std::filesystem::path& Executable, const std::wstring& Arguments, bool Server, Core::FString& Error) {
@@ -235,6 +240,7 @@ namespace Editor {
         }
         mClients.clear();
         mChannel.Close();
+        mSessionId = Core::FGuid::Null();
         mWorldSnapshot = {};
         mNextSnapshot = {};
         mPhase = EPhase::Idle;
