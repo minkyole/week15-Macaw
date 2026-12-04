@@ -46,6 +46,7 @@ namespace Renderer {
     class FMaterialPipeline;
     class FShaderInstance;
     class FLightingResources;
+    class FGpuSkinCache;
     class FShadowResources;
     class FPostProcessResources;
     class FSkyResources;
@@ -281,6 +282,10 @@ namespace Renderer {
 
         void SetDepthPrepassEnabled(bool Enabled) override;
 
+        bool IsSkinCacheEnabled() const override;
+
+        void SetSkinCacheEnabled(bool Enabled) override;
+
         /**
          * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
          * @return 요청한 처리를 완료하면 true, 실패하면 false입니다.
@@ -487,6 +492,11 @@ namespace Renderer {
         std::unique_ptr<Renderer::FLightingResources> mLightingResources{};
 
         /**
+         * @brief 포즈가 바뀐 스켈레탈 메시를 프레임 시작에 한 번 스키닝하는 컴퓨트 자원입니다.
+         */
+        std::unique_ptr<Renderer::FGpuSkinCache> mGpuSkinCache{};
+
+        /**
          * @brief 장면 컬러·깊이를 읽는 후처리 셰이더와 GPU 상태의 소유 객체입니다.
          */
         std::unique_ptr<Renderer::FPostProcessResources> mPostProcessResources{};
@@ -515,6 +525,13 @@ namespace Renderer {
          * @brief 불투명 패스 앞에 깊이 프리패스를 그려 G-buffer 오버드로를 없앨지 여부이며, 콘솔 r.DepthPrepass로 바꿉니다.
          */
         bool mDepthPrepass{true};
+
+        /**
+         * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형할지 여부이며, 콘솔 r.SkinCache로 바꿉니다.
+         * @details 언리얼 r.SkinCache.CompileShaders(GPUSkinCache.cpp:93)처럼 기본은 끕니다. 캐시는 정점마다 72바이트를 읽고 40바이트를 써야 하므로
+         *          같은 정점을 여러 패스가 다시 그릴 때만 이득이며, 캐릭터 24개 장면에서는 디스패치(1.6ms)가 절감(0.2ms)보다 컸습니다.
+         */
+        bool mSkinCache{false};
 
         /**
          * @brief 그림자 아틀라스 타일마다 그림자 생성 메시의 깊이를 기록하는 메시 패스입니다.

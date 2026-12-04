@@ -256,6 +256,13 @@ namespace Asset {
     }
 
     /**
+     * @brief 스킨 가중치 버퍼(정점당 uint4 + float4)를 컴퓨트 셰이더가 읽는 raw 뷰를 반환합니다.
+     */
+    ID3D11ShaderResourceView* Asset::USkeletalMesh::GetSkinWeightShaderResourceView() const {
+        return mSkinWeightBuffer.GetShaderResourceView();
+    }
+
+    /**
      * @brief 메시 정점마다 붙어 있는 천 입자 삼각형 정보를 담은 버퍼를 정점 셰이더 슬롯에 연결합니다.
      */
     void Asset::USkeletalMesh::BindClothVertices(ID3D11DeviceContext* Context, Index_t Slot) const {

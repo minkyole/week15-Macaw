@@ -209,6 +209,18 @@ namespace RenderCore {
         virtual void SetDepthPrepassEnabled(bool Enabled);
 
         /**
+         * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형하는지 반환합니다.
+         * @return 스킨 캐시를 쓰면 true입니다.
+         */
+        virtual bool IsSkinCacheEnabled() const;
+
+        /**
+         * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형할지 정합니다.
+         * @param[in] Enabled 다음 뷰부터 적용할 사용 여부입니다.
+         */
+        virtual void SetSkinCacheEnabled(bool Enabled);
+
+        /**
          * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
          * @return 요청한 처리를 완료하면 true, 실패하면 false입니다.
          */

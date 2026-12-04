@@ -12,11 +12,16 @@
 #include "FClothConstants.h"
 #include "FObjectConstants.h"
 #include "RenderCore/TConstantBuffer.h"
+#include "RenderCore/TShaderVertexBuffer.h"
 #include "RenderCore/TStructuredBuffer.h"
 #include "Core/Types.h"
 
 #include <d3d11.h>
 #include <wrl/client.h>
+
+namespace Asset {
+    class UStaticMesh;
+}
 
 namespace Renderer {
 
@@ -60,6 +65,30 @@ namespace Renderer {
         /**
          * @brief 장면이 소유한 프리미티브 프록시입니다.
          */
+        /**
+         * @brief GPU 스킨 캐시가 프리미티브마다 보관하는 현재 포즈의 정점입니다.
+         * @details 언리얼 FGPUSkinCacheEntry처럼 포즈가 바뀐 프레임에 한 번만 스키닝하고, 표면·그림자 패스는 이 버퍼를 정적 정점처럼 읽습니다.
+         */
+        struct FSkinCacheEntry {
+            RenderCore::TRWVertexBuffer<Core::TStaticArray<float, 3>> mPositions{}; ///< 입력 슬롯 0에 연결하는 위치입니다.
+
+            RenderCore::TRWVertexBuffer<Core::TStaticArray<float, 7>> mTangents{}; ///< 입력 슬롯 1에 연결하는 법선과 접선입니다.
+
+            const Asset::UStaticMesh* mMesh{}; ///< 출력 버퍼를 만든 형상이며 바뀌면 다시 스키닝합니다.
+
+            Core::FRevision mPoseRevision{}; ///< 마지막으로 스키닝한 본 팔레트의 포즈 리비전입니다.
+
+            bool mValid{}; ///< 현재 프레임 패스가 이 출력을 읽어도 되는지 여부입니다.
+        };
+
+        /**
+         * @brief 패스가 사용할 정점 팩토리이며 스킨 캐시 출력이 유효하면 SkinCached를 고릅니다.
+         * @return 렌더러가 고른 정점 팩토리 종류입니다.
+         */
+        Engine::EVertexFactoryType GetVertexFactoryType() const {
+            return mSkinCache.mValid ? Engine::EVertexFactoryType::SkinCached : mProxy->GetVertexFactoryType();
+        }
+
         std::unique_ptr<Engine::FPrimitiveSceneProxy> mProxy{};
 
         /**
@@ -84,6 +113,8 @@ namespace Renderer {
          * @brief 마지막으로 GPU에 업로드한 포즈 개정입니다.
          */
         Core::FRevision mUploadedPoseRevision{};
+
+        mutable FSkinCacheEntry mSkinCache{}; ///< 렌더러가 프레임 시작에 갱신하는 스킨 캐시 출력입니다.
 
         /**
          * @brief 천 에셋 번호별 입자 버퍼와 천 상수입니다.

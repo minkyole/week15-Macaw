@@ -83,6 +83,12 @@ namespace Renderer {
          */
         virtual void UnbindResources(ID3D11DeviceContext* Context) const;
 
+        /**
+         * @brief BindResources가 메시의 위치·법선 입력 슬롯을 다른 버퍼로 덮어쓰는지 반환합니다.
+         * @return 덮어쓰면 true이며, 드로 루프는 다음 명령에서 메시를 다시 연결해야 합니다.
+         */
+        virtual bool ReplacesMeshStreams() const;
+
     private:
         const char* mSurfaceShader{}; ///< 표면 패스가 사용하는 정점 셰이더 경로입니다.
         const char* mDepthShader{}; ///< 깊이 패스가 사용하는 정점 셰이더 경로입니다.

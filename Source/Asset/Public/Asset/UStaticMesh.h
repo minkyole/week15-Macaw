@@ -10,6 +10,7 @@
 #include "CoreUObject/UObject.h"
 #include "Asset/FMeshData.h"
 #include "RenderCore/TIndexBuffer.h"
+#include "RenderCore/TShaderVertexBuffer.h"
 #include "RenderCore/TVertexBuffer.h"
 #include "PhysicsRuntime/FKAggregateGeom.h"
 #include "PhysicsRuntime/FKConvexElem.h"
@@ -180,12 +181,37 @@ namespace Asset {
          */
         std::size_t GetResourceBytes() const;
 
+        /**
+         * @brief 위치 버퍼(정점당 float3)를 컴퓨트 셰이더가 읽는 raw 뷰를 반환합니다.
+         * @return 버퍼가 없으면 nullptr입니다.
+         */
+        ID3D11ShaderResourceView* GetPositionShaderResourceView() const;
+
+        /**
+         * @brief 법선·탄젠트 버퍼(정점당 float3 + float4)를 컴퓨트 셰이더가 읽는 raw 뷰를 반환합니다.
+         * @return 버퍼가 없으면 nullptr입니다.
+         */
+        ID3D11ShaderResourceView* GetTangentShaderResourceView() const;
+
+        /**
+         * @brief UV·색상 버퍼를 입력 슬롯 2~3에, 인덱스 버퍼를 함께 연결합니다.
+         * @details 위치·법선 슬롯을 스킨 캐시 출력으로 채울 때 사용합니다.
+         * @param[in] Context 바인딩할 장치 컨텍스트입니다.
+         */
+        void BindAttributes(ID3D11DeviceContext* Context) const;
+
     private:
         /**
          * @brief 원소 타입 T를 담는 불변 정점 버퍼입니다.
          */
         template <typename T>
         using TMeshVertexBuffer = RenderCore::TVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
+
+        /**
+         * @brief 컴퓨트 셰이더도 읽을 수 있는 불변 정점 버퍼입니다.
+         */
+        template <typename T>
+        using TMeshShaderVertexBuffer = RenderCore::TShaderVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
 
     private:
         /**
@@ -218,12 +244,12 @@ namespace Asset {
         /**
          * @brief 정점 위치를 보관하는 소유 GPU 버퍼입니다.
          */
-        TMeshVertexBuffer<Core::TStaticArray<float, 3>> mPositionBuffer{};
+        TMeshShaderVertexBuffer<Core::TStaticArray<float, 3>> mPositionBuffer{};
 
         /**
          * @brief 정점 법선과 탄젠트를 보관하는 소유 GPU 버퍼입니다.
          */
-        TMeshVertexBuffer<Core::TStaticArray<float, 7>> mTangentBuffer{};
+        TMeshShaderVertexBuffer<Core::TStaticArray<float, 7>> mTangentBuffer{};
 
         /**
          * @brief 정점별 UV 채널을 보관하는 소유 GPU 버퍼이며 정점 하나가 채널 수만큼의 원소를 차지합니다.
