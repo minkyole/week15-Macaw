@@ -614,11 +614,7 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     };
     Component["SetRagdoll"] = [](const FLuaComponentRef& Ref, bool Enabled) {
         auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
-        if (Mesh == nullptr || (Enabled && Mesh->GetPhysicsAsset() == nullptr)) { return false; }
-        if (Enabled) { Mesh->SetCollisionEnabled(true); }
-        Mesh->SetSimulatePhysics(Enabled);
-        Mesh->SetAllBodiesSimulatePhysics(Enabled);
-        return true;
+        return Mesh != nullptr && Mesh->SetRagdoll(Enabled);
     };
     Component["GetCapsuleHalfHeight"] = [](const FLuaComponentRef& Ref) {
         const auto* Capsule{CoreUObject::Cast<Engine::UCapsuleComponent>(Ref.Get())};
