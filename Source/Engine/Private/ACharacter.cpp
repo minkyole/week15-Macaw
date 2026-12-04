@@ -6,11 +6,13 @@
 #include "CoreUObject/Reflection/Cast.h"
 #include "CoreUObject/Reflection/NewObject.h"
 #include "Engine/APlayerController.h"
+#include "Engine/Animation/UAnimGraphInstance.h"
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/UCharacterMovementComponent.h"
 #include "Engine/Component/USkeletalMeshComponent.h"
 #include "Engine/Component/USpringArmComponent.h"
+#include "Engine/FProject.h"
 #include "Engine/UWorld.h"
 #include "PhysicsRuntime/CollisionTypes.h"
 
@@ -115,6 +117,18 @@ namespace Engine {
 	void ACharacter::Input(const Core::FInput& Input, float DeltaTime) {
 		Engine::APawn::Input(Input, DeltaTime);
 
+		if (auto* Movement{GetCharacterMovement()}) {
+			Movement->SetSprinting(Input.IsDown(Core::EKey::Shift, Core::EInputRoute::Game));
+			if (mPlayerSpawnTransform && Input.WasPressed(Core::EKey::Backspace, Core::EInputRoute::Game)) {
+				Movement->ApplyMoveState({*mPlayerSpawnTransform, FVector{}, FVector{0.0f, 0.0f, 1.0f}, Engine::EMovementMode::Walking});
+				StopJumping();
+				if (auto* Controller{GetWorld()->GetFirstPlayerController()}; Controller != nullptr && Controller->GetPawn() == this) {
+					Controller->SetControlRotation(FRotator{-12.0f, mPlayerSpawnTransform->GetRotator().yaw, 0.0f});
+				}
+				return;
+			}
+		}
+
 		float Forward{};
 		float Right{};
 
@@ -202,6 +216,34 @@ namespace Engine {
 		}
 
 		return nullptr;
+	}
+
+	bool ACharacter::ApplyPlayerDefaults() {
+		const auto* World{GetWorld()};
+		const auto* Project{World != nullptr ? World->GetProject() : nullptr};
+		const auto* Defaults{Project != nullptr ? Project->GetDefaultPlayerCharacter() : nullptr};
+		if (Defaults == nullptr) {
+			return true;
+		}
+
+		auto* Mesh{GetMesh()};
+		auto* Movement{GetCharacterMovement()};
+		if (Mesh == nullptr || Movement == nullptr) {
+			return false;
+		}
+		Mesh->SetCollisionEnabled(false);
+		if (!Mesh->SetMeshPath(Defaults->mMesh) || !Mesh->SetSkeletonPath(Defaults->mSkeleton) || !Mesh->SetTransform(Defaults->mMeshTransform * GetActorTransform()) || !Mesh->SetAnimClass("UAnimGraphInstance")) {
+			return false;
+		}
+
+		auto* Graph{CoreUObject::Cast<Engine::UAnimGraphInstance>(Mesh->GetAnimInstance())};
+		if (Graph == nullptr || !Graph->SetAnimGraph(Defaults->mAnimGraph) || !Movement->SetMaxWalkSpeed(Defaults->mWalkSpeed) || !Movement->SetMaxSprintSpeed(Defaults->mSprintSpeed) || !Movement->SetMaxAcceleration(Defaults->mAcceleration) || !Movement->SetBrakingDecelerationWalking(Defaults->mAcceleration) || !Movement->SetJumpZVelocity(Defaults->mJumpSpeed) || !Movement->SetGravityScale(Defaults->mGravityScale)) {
+			return false;
+		}
+
+		Graph->InitializeAnimation(Mesh);
+		mPlayerSpawnTransform = GetActorTransform();
+		return Graph->GetRootNode() != nullptr;
 	}
 
 	void ACharacter::MoveForward(float Value) {

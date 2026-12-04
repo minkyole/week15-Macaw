@@ -16,7 +16,8 @@ namespace Game {
 
     namespace {
         constexpr std::size_t TransformSize{10 * sizeof(float)};
-        constexpr std::size_t PawnOpenSize{sizeof(Uint64) + 16 + TransformSize};
+        constexpr std::size_t PawnMovementSize{TransformSize + 3 * sizeof(float) + sizeof(Uint8)};
+        constexpr std::size_t PawnOpenSize{sizeof(Uint64) + 16 + PawnMovementSize};
         constexpr std::size_t BunchHeaderSize{sizeof(Uint32) + sizeof(Uint8) + sizeof(std::uint16_t)};
         constexpr std::size_t MaxPawnBunches{Game::MaxNetworkPlayers * 2};
         constexpr std::size_t MoveBatchHeaderSize{2 * sizeof(Uint32)};
@@ -82,8 +83,27 @@ namespace Game {
             return Transform;
         }
 
+        bool IsValidPawnMovement(const Game::FPawnMovementState& Movement) {
+            return Movement.mTransform.IsValid() && Movement.mVelocity.IsFinite() && Movement.mMode <= Engine::EMovementMode::Flying;
+        }
+
+        void WritePawnMovement(Core::FString& Payload, const Game::FPawnMovementState& Movement) {
+            WriteTransform(Payload, Movement.mTransform);
+            WriteFloat(Payload, Movement.mVelocity.x);
+            WriteFloat(Payload, Movement.mVelocity.y);
+            WriteFloat(Payload, Movement.mVelocity.z);
+            WriteInteger(Payload, static_cast<Uint8>(Movement.mMode), sizeof(Uint8));
+        }
+
+        Game::FPawnMovementState ReadPawnMovement(std::string_view& Payload) {
+            const FTransform Transform{ReadTransform(Payload)};
+            const FVector Velocity{ReadFloat(Payload), ReadFloat(Payload), ReadFloat(Payload)};
+            const auto Mode{static_cast<Engine::EMovementMode>(ReadInteger(Payload, sizeof(Uint8)))};
+            return {Transform, Velocity, Mode};
+        }
+
         bool IsValidPawnState(const Game::FPawnState& Pawn) {
-            return Pawn.mPlayerId != 0 && Pawn.mPawnId.IsValid() && IsValidClassName(Pawn.mClassName) && Pawn.mTransform.IsValid();
+            return Pawn.mPlayerId != 0 && Pawn.mPawnId.IsValid() && IsValidClassName(Pawn.mClassName) && IsValidPawnMovement(Pawn.mMovement);
         }
 
         void WriteBunchHeader(Core::FString& Payload, const Game::FPawnBunch& Bunch, std::size_t BodySize) {
@@ -100,15 +120,15 @@ namespace Game {
                 }
                 Bunch.mState.mPlayerId = ReadInteger(Body, sizeof(Uint64));
                 ReadGuid(Body, Bunch.mState.mPawnId);
-                Bunch.mState.mTransform = ReadTransform(Body);
+                Bunch.mState.mMovement = ReadPawnMovement(Body);
                 Bunch.mState.mClassName = Body;
                 return IsValidPawnState(Bunch.mState);
             case Game::EPawnBunchType::Update:
-                if (Body.size() != TransformSize) {
+                if (Body.size() != PawnMovementSize) {
                     return false;
                 }
-                Bunch.mState.mTransform = ReadTransform(Body);
-                return Bunch.mState.mTransform.IsValid();
+                Bunch.mState.mMovement = ReadPawnMovement(Body);
+                return IsValidPawnMovement(Bunch.mState.mMovement);
             case Game::EPawnBunchType::Close:
                 return Body.empty();
             }
@@ -135,17 +155,32 @@ namespace Game {
 
         std::array<char, 65536> Buffer{};
         Uint64 Fingerprint{14695981039346656037ull};
-        while (File) {
-            File.read(Buffer.data(), static_cast<std::streamsize>(Buffer.size()));
-            const std::streamsize Count{File.gcount()};
-            for (std::streamsize Index{}; Index < Count; ++Index) {
-                Fingerprint ^= static_cast<unsigned char>(Buffer[static_cast<std::size_t>(Index)]);
+        const auto HashBytes{[&Fingerprint](std::string_view Bytes) {
+            for (const unsigned char Byte : Bytes) {
+                Fingerprint ^= Byte;
                 Fingerprint *= 1099511628211ull;
             }
+        }};
+        while (File) {
+            File.read(Buffer.data(), static_cast<std::streamsize>(Buffer.size()));
+            HashBytes(std::string_view{Buffer.data(), static_cast<std::size_t>(File.gcount())});
         }
         if (File.bad() || !File.eof()) {
             Error = std::format("Cannot read map '{}'.", Scene);
             return {};
+        }
+
+        if (const auto* Character{Project.GetDefaultPlayerCharacter()}) {
+            Core::FString Defaults{};
+            for (const auto* AssetPath : {&Character->mMesh, &Character->mSkeleton, &Character->mAnimGraph}) {
+                Defaults.append(*AssetPath);
+                Defaults.push_back('\0');
+            }
+            WriteTransform(Defaults, Character->mMeshTransform);
+            for (const float Value : {Character->mWalkSpeed, Character->mSprintSpeed, Character->mAcceleration, Character->mJumpSpeed, Character->mGravityScale}) {
+                WriteFloat(Defaults, Value);
+            }
+            HashBytes(Defaults);
         }
 
         return std::format("{}\n{:016x}", Scene, Fingerprint);
@@ -170,14 +205,15 @@ namespace Game {
         for (std::size_t Index{}; Index < Moves.size();) {
             const auto& Start{Moves[Index]};
             auto End{Index + 1};
-            while (End < Moves.size() && !Moves[End].mJump && Moves[End].mDirection == Start.mDirection) {
+            while (End < Moves.size() && !Moves[End].mJump && Moves[End].mSprint == Start.mSprint && Moves[End].mDirection == Start.mDirection) {
                 ++End;
             }
 
             WriteInteger(Payload, End - Index, 1);
             WriteFloat(Payload, Start.mDirection.x);
             WriteFloat(Payload, Start.mDirection.y);
-            WriteInteger(Payload, Start.mJump ? 1 : 0, 1);
+            const Uint8 Flags{static_cast<Uint8>((Start.mJump ? 1 : 0) | (Start.mSprint ? 2 : 0))};
+            WriteInteger(Payload, Flags, 1);
             Index = End;
         }
         return Payload;
@@ -198,14 +234,14 @@ namespace Game {
         while (!Payload.empty()) {
             const auto Count{ReadInteger(Payload, 1)};
             const FVector Direction{ReadFloat(Payload), ReadFloat(Payload), 0.0f};
-            const auto Jump{ReadInteger(Payload, 1)};
-            if (Count == 0 || Count > Game::MaxPlayerMovesPerBatch - Decoded.size() || Sequence + Count - 1 > std::numeric_limits<Uint32>::max() || !Direction.IsFinite() || Direction.LengthSquared() > 1.001f || Jump > 1) {
+            const auto Flags{ReadInteger(Payload, 1)};
+            if (Count == 0 || Count > Game::MaxPlayerMovesPerBatch - Decoded.size() || Sequence + Count - 1 > std::numeric_limits<Uint32>::max() || !Direction.IsFinite() || Direction.LengthSquared() > 1.001f || Flags > 3) {
                 return false;
             }
 
             const FVector ClampedDirection{Direction.ClampedLength(1.0f)};
             for (Uint64 Step{}; Step < Count; ++Step) {
-                Decoded.push_back({PawnChannelId, static_cast<Uint32>(Sequence++), ClampedDirection, Step == 0 && Jump != 0});
+                Decoded.push_back({PawnChannelId, static_cast<Uint32>(Sequence++), ClampedDirection, Step == 0 && (Flags & 1) != 0, (Flags & 2) != 0});
             }
         }
 
@@ -301,15 +337,15 @@ namespace Game {
                 WriteBunchHeader(Payload, Bunch, PawnOpenSize + State.mClassName.size());
                 WriteInteger(Payload, State.mPlayerId, sizeof(Uint64));
                 WriteGuid(Payload, State.mPawnId);
-                WriteTransform(Payload, State.mTransform);
+                WritePawnMovement(Payload, State.mMovement);
                 Payload.append(State.mClassName);
                 break;
             case Game::EPawnBunchType::Update:
-                if (!State.mTransform.IsValid()) {
+                if (!IsValidPawnMovement(State.mMovement)) {
                     return {};
                 }
-                WriteBunchHeader(Payload, Bunch, TransformSize);
-                WriteTransform(Payload, State.mTransform);
+                WriteBunchHeader(Payload, Bunch, PawnMovementSize);
+                WritePawnMovement(Payload, State.mMovement);
                 break;
             case Game::EPawnBunchType::Close:
                 WriteBunchHeader(Payload, Bunch, 0);

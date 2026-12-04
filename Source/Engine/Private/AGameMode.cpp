@@ -2,6 +2,7 @@
 #include "CoreUObject/Reflection/Cast.h"
 #include "CoreUObject/Reflection/FReflectionRegistry.h"
 #include "CoreUObject/Reflection/NewObject.h"
+#include "Engine/ACharacter.h"
 #include "Engine/AHUD.h"
 #include "Engine/APawn.h"
 #include "Engine/APlayerCameraManager.h"
@@ -203,6 +204,10 @@ namespace Engine {
 		Actor->SetActorTransform(SpawnTransform);
 
 		if (!World->GetPersistentLevel()->AddActor(std::move(Actor))) {
+			return nullptr;
+		}
+		if (auto* Character{CoreUObject::Cast<Engine::ACharacter>(RawPawn)}; Character != nullptr && !Character->ApplyPlayerDefaults()) {
+			World->DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(RawPawn));
 			return nullptr;
 		}
 

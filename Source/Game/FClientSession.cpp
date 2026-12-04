@@ -4,6 +4,7 @@
 #include "CoreUObject/Reflection/FReflectionRegistry.h"
 #include "CoreUObject/Reflection/NewObject.h"
 #include "CoreUObject/Reflection/UClass.h"
+#include "Engine/ACharacter.h"
 #include "Engine/APawn.h"
 #include "Engine/APlayerController.h"
 #include "Engine/Component/UCharacterMovementComponent.h"
@@ -22,6 +23,7 @@ namespace Game {
         constexpr std::chrono::milliseconds MoveInterval{33};
         constexpr std::chrono::milliseconds MoveBatchWait{17};
         constexpr float MeshSmoothingTime{0.1f};
+        constexpr float OwnerCorrectionSnapDistanceSquared{1.0f};
 
         bool MoveStatesMatch(const Engine::FCharacterMoveState& A, const Engine::FCharacterMoveState& B) {
             return A.mMovementMode == B.mMovementMode && A.mTransform.Equals(B.mTransform, 0.002f) && A.mVelocity.Equals(B.mVelocity, 0.002f) && A.mFloorNormal.Equals(B.mFloorNormal, 0.002f);
@@ -62,9 +64,20 @@ namespace Game {
             }
 
             auto* Pawn{CoreUObject::Cast<Engine::APawn>(World.SpawnActor(Class))};
-            if (Pawn != nullptr && (!AddPawnMeshIfNeeded(*Pawn) || !Pawn->SetActorTransform(State.mTransform))) {
+            if (Pawn == nullptr) {
+                return nullptr;
+            }
+
+            auto* Character{CoreUObject::Cast<Engine::ACharacter>(Pawn)};
+            if (!Pawn->SetActorTransform(State.mMovement.mTransform) || (Character != nullptr && !Character->ApplyPlayerDefaults()) || !AddPawnMeshIfNeeded(*Pawn)) {
                 World.DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Pawn));
                 return nullptr;
+            }
+            if (auto* Movement{Game::FindNetworkCharacterMovement(Pawn)}) {
+                Movement->SetNetworkDriven(true);
+            }
+            if (auto* Mesh{Character != nullptr ? Character->GetMesh() : nullptr}) {
+                Mesh->SetApplyRootMotionToActor(false);
             }
             return Pawn;
         }
@@ -159,6 +172,7 @@ namespace Game {
             Error = "Cannot queue player movement input.";
             return false;
         }
+        TickPresentation(World, DeltaTime);
         return true;
     }
 
@@ -186,7 +200,7 @@ namespace Game {
             }
             mPawnChannels.erase(Channel);
         } else {
-            Channel->second.mServerTransform = Bunch.mState.mTransform;
+            Channel->second.mServerMovement = Bunch.mState.mMovement;
         }
         return true;
     }
@@ -202,7 +216,8 @@ namespace Game {
             return false;
         }
 
-        mPawnChannels.emplace(Bunch.mChannelId, FPawnChannel{CoreUObject::MakeObjectRef<Engine::APawn>(Pawn), State.mPlayerId, State.mPawnId, State.mTransform, State.mTransform.mLocation, State.mTransform.mRotation});
+        const auto& SpawnTransform{State.mMovement.mTransform};
+        mPawnChannels.emplace(Bunch.mChannelId, FPawnChannel{CoreUObject::MakeObjectRef<Engine::APawn>(Pawn), State.mPlayerId, State.mPawnId, State.mMovement, SpawnTransform.mLocation, SpawnTransform.mRotation});
         mLastPawnChannelId = Bunch.mChannelId;
         return true;
     }
@@ -238,7 +253,8 @@ namespace Game {
 
     bool FClientSession::ReconcileOwnerMove(const Game::FOwnerMoveState& State) {
         const auto* Controller{mLocalPlayerController.Get()};
-        auto* Movement{Game::FindNetworkCharacterMovement(Controller != nullptr ? Controller->GetPawn() : nullptr)};
+        const auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+        auto* Movement{Game::FindNetworkCharacterMovement(Pawn)};
         const Uint32 Acknowledged{State.mAcknowledgedMove};
         if (Movement == nullptr || Acknowledged > mLastSentMove || (mLastOwnerMoveState && Acknowledged < mLastOwnerMoveState->mAcknowledgedMove)) {
             return false;
@@ -255,6 +271,8 @@ namespace Game {
         if (Unchanged || (Predicted && MoveStatesMatch(*Predicted, State.mState))) {
             return true;
         }
+        const FVector PreviousLocation{Pawn->GetActorLocation()};
+        const bool WasGrounded{Movement->IsMovingOnGround()};
         if (!Movement->ApplyMoveState(State.mState)) {
             return false;
         }
@@ -264,6 +282,10 @@ namespace Game {
             AllowPrediction = AllowPrediction && !Pending.mMove.mJump;
             PredictMove(Pending, *Movement, AllowPrediction);
         }
+
+        const FVector Correction{PreviousLocation - Pawn->GetActorLocation()};
+        const FVector PresentationOffset{mOwnerPresentationOffset + Correction};
+        mOwnerPresentationOffset = WasGrounded && Movement->IsMovingOnGround() && Correction.LengthSquared() < OwnerCorrectionSnapDistanceSquared && PresentationOffset.LengthSquared() < OwnerCorrectionSnapDistanceSquared ? PresentationOffset : FVector{};
         return true;
     }
 
@@ -275,6 +297,8 @@ namespace Game {
         mLastSentMove = 0;
         mLastJumpMove = 0;
         mLastMoveDirection = {};
+        mOwnerPresentationOffset = {};
+        mLastMoveSprint = false;
         mMoveAccumulator = {};
         mNextMoveTime = {};
         mMoveBatchDeadline = {};
@@ -283,6 +307,7 @@ namespace Game {
     void FClientSession::PredictMove(FPendingMove& Move, Engine::UCharacterMovementComponent& Movement, bool AllowPrediction) {
         Move.mPredictedState.reset();
         if (AllowPrediction && Movement.IsMovingOnGround()) {
+            Movement.SetSprinting(Move.mMove.mSprint);
             Movement.SimulateNetworkMove(Game::PlayerMoveStep, Move.mMove.mDirection);
             Move.mPredictedState = Movement.GetMoveState();
         }
@@ -296,7 +321,7 @@ namespace Game {
             if (Pawn == nullptr) {
                 continue;
             }
-            const auto& Target{Channel.mServerTransform};
+            const auto& Target{Channel.mServerMovement.mTransform};
             const FTransform Current{Pawn->GetActorTransform()};
             if (ChannelId == mOwnedPawnChannelId) {
                 FTransform Transform{Current};
@@ -312,6 +337,9 @@ namespace Game {
             if (!Current.Equals(Target)) {
                 Pawn->SetActorTransform(Target);
             }
+            if (auto* Movement{Game::FindNetworkCharacterMovement(Pawn)}) {
+                Movement->ApplyReplicatedMovement(Channel.mServerMovement.mVelocity, Channel.mServerMovement.mMode);
+            }
 
             Channel.mVisualLocation = Channel.mVisualLocation.Lerp(Target.mLocation, MeshAlpha);
             Channel.mVisualRotation = Channel.mVisualRotation.Slerp(Target.mRotation, MeshAlpha);
@@ -325,6 +353,38 @@ namespace Game {
             const FQuat RotationOffset{(Channel.mVisualRotation * Target.mRotation.Inverse()).Normalized()};
             const FVector TranslationOffset{Channel.mVisualLocation - RotationOffset.RotateVector(Target.mLocation)};
             SetMeshRenderTransformOffset(*Pawn, {TranslationOffset, RotationOffset, FVector{1.0f, 1.0f, 1.0f}});
+        }
+    }
+
+    void FClientSession::TickPresentation(Engine::UWorld& World, float DeltaTime) {
+        Engine::UWorld::FDispatchScope Scope{&World};
+        const float Alpha{std::clamp(DeltaTime / MeshSmoothingTime, 0.0f, 1.0f)};
+        mOwnerPresentationOffset = mOwnerPresentationOffset.Lerp(FVector{}, Alpha);
+
+        for (const auto& [ChannelId, Channel] : mPawnChannels) {
+            auto* Pawn{Channel.mPawn.Get()};
+            if (Pawn == nullptr || Pawn->IsPendingDestroy()) {
+                continue;
+            }
+
+            for (const auto& Component : Pawn->GetComponents()) {
+                if (auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(Component.get())}) {
+                    Mesh->TickAnimation(DeltaTime);
+                }
+            }
+
+            if (ChannelId != mOwnedPawnChannelId) {
+                continue;
+            }
+
+            SetMeshRenderTransformOffset(*Pawn, {mOwnerPresentationOffset, FQuat{}, FVector{1.0f, 1.0f, 1.0f}});
+            auto* Character{CoreUObject::Cast<Engine::ACharacter>(Pawn)};
+            auto* Boom{Character != nullptr && Character->GetFollowCamera() == World.GetActiveCamera() ? Character->GetCameraBoom() : nullptr};
+            if (Boom != nullptr) {
+                Boom->UpdateDesiredArmLocation(DeltaTime, mOwnerPresentationOffset);
+            } else if (auto* Controller{mLocalPlayerController.Get()}) {
+                Controller->UpdateOwningClientCamera(mOwnerPresentationOffset);
+            }
         }
     }
 
@@ -349,9 +409,8 @@ namespace Game {
         }
 
         mMoveAccumulator = std::min(mMoveAccumulator + DeltaTime, Game::PlayerMoveStep * Game::MaxPlayerMoveStepsPerFrame);
-        const bool ChangedDirection{!mLastMoveDirection.Equals(Controller->GetClientMoveDirection())};
-        const bool StepImmediately{ChangedDirection && mMoveAccumulator > 0.0f};
-        bool CameraMoved{};
+        const bool ChangedMovement{!mLastMoveDirection.Equals(Controller->GetClientMoveDirection()) || mLastMoveSprint != Controller->IsClientSprinting()};
+        const bool StepImmediately{ChangedMovement && mMoveAccumulator > 0.0f};
         bool FlushImmediately{};
         for (std::size_t Index{}; Index < Game::MaxPlayerMoveStepsPerFrame && mPendingMoves.size() < Game::MaxPendingPlayerMoves; ++Index) {
             if (mMoveAccumulator < Game::PlayerMoveStep && (Index != 0 || !StepImmediately)) {
@@ -364,20 +423,17 @@ namespace Game {
             if (!RecordPlayerMove(*Controller, Move)) {
                 return false;
             }
-            FlushImmediately |= Move.mSequence == 1 || Move.mJump || !mLastMoveDirection.Equals(Move.mDirection);
+            FlushImmediately |= Move.mSequence == 1 || Move.mJump || !mLastMoveDirection.Equals(Move.mDirection) || mLastMoveSprint != Move.mSprint;
             if (Move.mJump) {
                 mLastJumpMove = Move.mSequence;
             }
             mLastMoveDirection = Move.mDirection;
+            mLastMoveSprint = Move.mSprint;
             mMoveAccumulator -= Game::PlayerMoveStep;
             auto& Pending{mPendingMoves.emplace_back(FPendingMove{Move})};
             PredictMove(Pending, *Movement, mHasPredictionPhysics && mLastJumpMove <= mLastOwnerMoveState->mAcknowledgedMove);
-            CameraMoved |= Pending.mPredictedState.has_value();
         }
 
-        if (CameraMoved) {
-            Controller->UpdateOwningClientCamera();
-        }
         const bool BatchReady{!mUnsentMoves.empty() && (FlushImmediately || mUnsentMoves.size() >= 2 || Now >= mMoveBatchDeadline)};
         return !BatchReady || FlushPlayerMoves(Connection);
     }
@@ -387,7 +443,7 @@ namespace Game {
             return false;
         }
 
-        Move = {mOwnedPawnChannelId, ++mLastRecordedMove, Controller.GetClientMoveDirection().ClampedLength(1.0f), Controller.ConsumeClientJumpInput()};
+        Move = {mOwnedPawnChannelId, ++mLastRecordedMove, Controller.GetClientMoveDirection().ClampedLength(1.0f), Controller.ConsumeClientJumpInput(), Controller.IsClientSprinting()};
         mUnsentMoves.push_back(Move);
         return true;
     }

@@ -15,7 +15,7 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/8"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/9"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
     inline constexpr int PawnSnapshotRate{60};
     inline constexpr std::chrono::duration<double> PawnSnapshotInterval{1.0 / PawnSnapshotRate};
@@ -29,6 +29,7 @@ namespace Game {
         Uint32 mSequence{};
         FVector mDirection{};
         bool mJump{};
+        bool mSprint{};
     };
 
     struct FOwnerMoveState {
@@ -43,11 +44,17 @@ namespace Game {
         Uint32 mPawnChannelId{};
     };
 
+    struct FPawnMovementState {
+        FTransform mTransform{};
+        FVector mVelocity{};
+        Engine::EMovementMode mMode{Engine::EMovementMode::None};
+    };
+
     struct FPawnState {
         Uint64 mPlayerId{};
         Core::FGuid mPawnId{Core::FGuid::Null()};
         Core::FString mClassName{};
-        FTransform mTransform{};
+        Game::FPawnMovementState mMovement{};
     };
 
     enum class EPawnBunchType : Uint8 {

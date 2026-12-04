@@ -24,7 +24,7 @@ namespace Engine {
 		void EndPlay() override;
 
 		// 현재 암 원점과 회전 및 충돌 길이를 계산해 자식 컴포넌트 변환을 갱신
-		void UpdateDesiredArmLocation(float DeltaTime);
+		void UpdateDesiredArmLocation(float DeltaTime, const FVector& PresentationOffset = {});
 
 		float GetTargetArmLength() const;
 		bool SetTargetArmLength(float Length);

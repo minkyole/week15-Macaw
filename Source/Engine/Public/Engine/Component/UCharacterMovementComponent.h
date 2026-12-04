@@ -27,6 +27,7 @@ namespace Engine {
 		void SimulateNetworkMove(float DeltaTime, const FVector& InputVector);
 		Engine::FCharacterMoveState GetMoveState() const;
 		bool ApplyMoveState(const Engine::FCharacterMoveState& State);
+		bool ApplyReplicatedMovement(const FVector& Velocity, Engine::EMovementMode Mode);
 
 		Engine::EMovementMode GetMovementMode() const;
 		bool SetMovementMode(Engine::EMovementMode Mode);
@@ -40,6 +41,8 @@ namespace Engine {
 
 		float GetMaxWalkSpeed() const;
 		bool SetMaxWalkSpeed(float Speed);
+		bool SetMaxSprintSpeed(float Speed);
+		void SetSprinting(bool Sprinting);
 
 		float GetMaxAcceleration() const;
 		bool SetMaxAcceleration(float Acceleration);
@@ -66,6 +69,7 @@ namespace Engine {
 		bool SetRotationRateYaw(float RateDegreesPerSecond);
 
 	private:
+		float GetMaxGroundSpeed() const;
 		void SimulateMove(float DeltaTime, const FVector& InputVector);
 		FQuat ComputeNextRotation(const FQuat& CurrentRotation, const FVector& HorizontalVelocity, float DeltaTime) const;
 		void SimulateWalking(float DeltaTime, const FVector& InputVector);
@@ -104,7 +108,9 @@ namespace Engine {
 		float mRotationRateYaw{540.0f};
 
 		FVector mWalkingFloorNormal{0.0f, 0.0f, 1.0f};
+		float mMaxSprintSpeed{};
 		bool mNetworkDriven{};
+		bool mSprinting{};
 	};
 
 }
