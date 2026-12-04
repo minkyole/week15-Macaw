@@ -363,6 +363,38 @@ function Game.TryUseFacility(Entry, Range)
     return {Location = Best.Location, Yaw = Best.Yaw, Animation = BestFacility.Animation, Kind = BestFacility.Kind}
 end
 
+-- 하이더용: 가까운 시설(빈자리 여부와 상관없이)을 찾아 그 동작을 "지금 선 자리에서" 따라 합니다.
+-- 자리를 잡거나 위치를 옮기지 않으므로 일하는 NPC와 겹치지 않고 옆에서 같은 동작으로 섞입니다.
+-- Location이 주어지면 찾기만 하고(안내 UI용) 동작은 바꾸지 않습니다. 돌려주는 값: {Kind, Label, Animation, Yaw}
+function Game.NearbyFacility(Entry, Location)
+    local Here = Location or Entry.Actor:GetActorLocation()
+    local Best, BestFacility, BestDistance = nil, nil, Config.FacilityRange
+    for _, Facility in ipairs(Facilities) do
+        for _, Slot in ipairs(Facility.Slots) do
+            local D = Vector.new(Slot.Location.x - Here.x, Slot.Location.y - Here.y, 0):Length()
+            if D < BestDistance then
+                Best, BestFacility, BestDistance = Slot, Facility, D
+            end
+        end
+    end
+    if Best == nil then
+        return nil
+    end
+    return {Kind = BestFacility.Kind, Label = BestFacility.Label, Animation = BestFacility.Animation, Yaw = Best.Yaw}
+end
+
+function Game.CopyFacilityAction(Entry)
+    if IsDown(Entry) then
+        return nil
+    end
+    local Found = Game.NearbyFacility(Entry)
+    if Found then
+        Game.LeaveFacility(Entry)
+        Game.SetAction(Entry, Found.Kind)
+    end
+    return Found
+end
+
 -- 시설 이용 위치 목록입니다(NPC AI가 목적지로 고를 때 사용). 각 항목: {Kind, Location, Yaw, Free}
 function Game.FacilitySlots()
     local Result = {}
@@ -406,14 +438,14 @@ function Game.RequestShoot(Shooter, Origin, Direction)
         Shooter.Score = Shooter.Score + Config.CatchScore
         Shooter.Ammo = Shooter.Ammo + Config.AmmoPerCatch
         Target.PendingRole = "Hunter"
-        KnockDown(Target, Config.DownTime, "Caught")
+        KnockDown(Target, Config.RagdollTime, "Caught", true, Shooter)
     elseif Target.Role == "None" then
         -- 오인 사격당한 NPC. 일어난 뒤 따라갈지는 여기서 정하고, 실제로 따라가는 것은 NPC AI가 합니다.
         if math.random() < Config.NpcFollowChance then
             Target.FollowTarget = Shooter
             Target.FollowLeft = Config.NpcFollowTime
         end
-        KnockDown(Target, Config.DownTime, "Shot")
+        KnockDown(Target, Config.RagdollTime, "Shot", true, Shooter)
     end
     -- 헌터끼리는 맞아도 아무 일도 없습니다.
 
@@ -872,6 +904,16 @@ function BeginPlay()
 end
 
 function Tick(DeltaTime)
+    DbgT = (DbgT or 0) + DeltaTime
+    if DbgT > 1 and Round.State == "Playing" then
+        for P in Game.Each(function(E) return E.Kind == "Player" end) do
+            if not P.Targeted then
+                local Decal = World.SpawnDecal("Target_" .. P.Id, Config.TargetTexture, TargetPose(P), Vector.new(0.11, 0.25, 0.25))
+                P.TargetDecal, P.Targeted, P.TargetArmLeft = Decal, true, Config.TargetArmTime
+            end
+            P.Actor:AddActorWorldOffset(Vector.new(1.5 * DeltaTime, 1.5 * DeltaTime, 0))
+        end
+    end
     -- 모든 캐릭터가 BeginPlay에서 등록을 마친 뒤 첫 라운드를 시작합니다.
     if Round.State == "Waiting" then
         Game.StartRound()

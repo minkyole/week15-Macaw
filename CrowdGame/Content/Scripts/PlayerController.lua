@@ -14,6 +14,10 @@ local Settings = {
     Acceleration = 12.0,
     JumpSpeed = 5.0,
     Gravity = 15.0,
+    JumpAnticipation = 0.10, -- 짧게 무릎을 굽힌 뒤 실제 상승을 시작합니다.
+    JumpRisePoseTime = 0.17,
+    JumpLandingTime = 0.24,
+    JumpMinLandingAirTime = 0.09,
     TurnSpeed = 10.0,
     StepHeight = 0.35,
     WalkableFloorZ = 0.7,
@@ -71,6 +75,10 @@ end
 
 local function Dot(A, B)
     return A.x * B.x + A.y * B.y + A.z * B.z
+end
+
+local function Cross(A, B)
+    return Vector.new(A.y * B.z - A.z * B.y, A.z * B.x - A.x * B.z, A.x * B.y - A.y * B.x)
 end
 
 local function IsDownAny(...)
@@ -258,12 +266,61 @@ local function PlayAction(Path, Looping)
     State.mAnimMode = Looping and "Loop" or "Once"
 end
 
+-- BEGIN JUMP MOTION
+-- JumpPhase: 0 지상, 1 이륙, 2 공중/낙하, 3 착지. 이동 판정과 동일한 접지 결과를 사용합니다.
+local function UpdateJumpIntent(Step, CanMove, Pressed)
+    if CanMove and Pressed and State.mGrounded and State.mJumpPending == nil then
+        State.mJumpPending = Settings.JumpAnticipation
+        State.mLandLeft = 0
+    end
+    if State.mJumpPending ~= nil then
+        if not CanMove or not State.mGrounded then
+            State.mJumpPending = nil
+        else
+            State.mJumpPending = State.mJumpPending - Step
+            if State.mJumpPending <= 0.000001 then
+                State.mJumpPending = nil
+                State.mGrounded = false
+                State.mVerticalSpeed = Settings.JumpSpeed
+                State.mJumpStarted = true
+                State.mAirTime = 0
+            end
+        end
+    end
+end
+
+local function UpdateJumpMotion(Step)
+    State.mLandLeft = math.max(0, (State.mLandLeft or 0) - Step)
+    if State.mGrounded then
+        if State.mWasGrounded == false and (State.mAirTime or 0) >= Settings.JumpMinLandingAirTime then
+            State.mLandLeft = Settings.JumpLandingTime
+        end
+        State.mAirTime = 0
+        State.mJumpStarted = false
+        -- 달리며 착지할 때는 이동을 멈추거나 긴 착지 자세에 묶이지 않습니다.
+        if (State.mSpeed or 0) > 0.5 then State.mLandLeft = math.min(State.mLandLeft, 0.12) end
+        State.mJumpPhase = State.mJumpPending ~= nil and 1 or (State.mLandLeft > 0 and 3 or 0)
+    else
+        State.mAirTime = (State.mAirTime or 0) + Step
+        State.mLandLeft = 0
+        State.mJumpPhase = State.mJumpStarted and State.mVerticalSpeed > 0
+            and State.mAirTime < Settings.JumpRisePoseTime and 1 or 2
+    end
+    State.mWasGrounded = State.mGrounded
+    local WantGun = State.mGunOut and 1 or 0
+    State.mJumpGunBlend = WantGun + ((State.mJumpGunBlend or WantGun) - WantGun) * math.exp(-14 * Step)
+end
+-- END JUMP MOTION
+
 local function UpdateAnimation()
     if State.mAnimMode ~= "Graph" then
         return
     end
     State.mMesh:SetAnimGraphFloat("Speed", State.mSpeed)
     State.mMesh:SetAnimGraphBool("IsInAir", not State.mGrounded)
+    State.mMesh:SetAnimGraphFloat("JumpPhase", State.mJumpPhase or 0)
+    State.mMesh:SetAnimGraphFloat("VerticalSpeed", State.mVerticalSpeed or 0)
+    State.mMesh:SetAnimGraphFloat("GunBlend", State.mJumpGunBlend or 0)
     -- HasGun이면 애님 그래프가 Pistol Locomotion 상태(총 든 자세)로 바뀝니다.
     State.mMesh:SetAnimGraphBool("HasGun", State.mGunOut)
 end
@@ -337,6 +394,10 @@ local function ResetPlayer()
     State.mCameraArm = 0
     State.mSpeed = 0
     State.mGrounded = true
+    State.mWasGrounded = true
+    State.mJumpPending, State.mJumpStarted = nil, false
+    State.mAirTime, State.mLandLeft, State.mJumpPhase = 0, 0, 0
+    State.mJumpGunBlend = State.mGunOut and 1 or 0
     StopAction()
     UpdateAnimation()
 end
@@ -631,8 +692,135 @@ local function PlaceBullet(Bullet, Location, Rotation)
     Bullet.Actor:SetActorTransform(Placed)
 end
 
+------------------------------------------------------------------ 발사 파티클 이펙트
+-- 엔진 파티클 시스템으로 그립니다.
+--   GunBeam   : 총구→명중 지점 빔(백열 광선 + 휘감는 전기 줄기) + 총구 불꽃. 끝점은 SetBeamTarget으로 정합니다.
+--   GunTrail  : 리본 꼬리. 액터를 총구에서 명중 지점까지 나선으로 움직이면 지나간 자리에 띠가 남습니다.
+--   GunImpact : 맞은 곳 번쩍임과 불티.
+
+local ShotFx = {
+    Beam = "Particles/GunBeam.masset",
+    Trail = "Particles/GunTrail.masset",
+    Impact = "Particles/GunImpact.masset",
+    TrailSpeed = 45,          -- m/s, 리본 머리가 날아가는 속도
+    TrailRadius = 0.3,        -- m, 나선 반지름
+    TrailTurns = 0.35,        -- 1m마다 도는 바퀴 수
+    Life = 1.0,               -- 초, 이 시간이 지나면 다음 발사에 다시 씁니다
+}
+local Shots = {}              -- {Beam, Impact, Trails, From, To, Direction, Length, Age}
+
+local function SpawnFx(Name, Path)
+    local Actor = World.FindActor(Name) or World.SpawnParticleSystem(Name, Path, Transform.new(), false)
+    if Actor == nil then
+        return nil
+    end
+    Actor:SetActorLocation(Parked)
+    return {Actor = Actor, Particles = Actor:GetComponentByClass("UParticleSystemComponent")}
+end
+
+local function TakeShot()
+    for _, Shot in ipairs(Shots) do
+        if Shot.Age == nil then
+            return Shot
+        end
+    end
+    local Prefix = "Player Shot " .. (#Shots + 1) .. " "
+    local Shot = {
+        Beam = SpawnFx(Prefix .. "Beam", ShotFx.Beam),
+        Impact = SpawnFx(Prefix .. "Impact", ShotFx.Impact),
+        Trails = {SpawnFx(Prefix .. "TrailA", ShotFx.Trail), SpawnFx(Prefix .. "TrailB", ShotFx.Trail)},
+    }
+    if Shot.Beam == nil or Shot.Beam.Particles == nil then
+        return nil
+    end
+    table.insert(Shots, Shot)
+    return Shot
+end
+
+-- 빔 축에 수직인 두 방향을 구합니다(나선 오프셋용).
+local function Perpendiculars(Direction)
+    local Up = math.abs(Direction.z) < 0.95 and UnitZ or UnitX
+    local Right = Cross(Direction, Up):Normalized()
+    return Right, Cross(Right, Direction):Normalized()
+end
+
+local function TrailPoint(Shot, Index, Distance)
+    local Angle = Distance * ShotFx.TrailTurns * 2 * math.pi + (Index - 1) * math.pi
+    -- 총구에서는 좁게 시작해 0.6m 안에 다 벌어집니다.
+    local Radius = ShotFx.TrailRadius * math.min(1, 0.25 + Distance / 0.6)
+    return Shot.From + Shot.Direction * Distance + Shot.Right * (math.cos(Angle) * Radius) + Shot.Up * (math.sin(Angle) * Radius)
+end
+
+local function FireShotFx(From, Target, Hit)
+    local Shot = TakeShot()
+    if Shot == nil then
+        return
+    end
+    local Path = Target - From
+    local Length = math.sqrt(Dot(Path, Path))
+    if Length < 0.05 then
+        return
+    end
+    Shot.From, Shot.To, Shot.Length, Shot.Age = From, Target, Length, 0
+    Shot.Direction = Path * (1 / Length)
+    Shot.Right, Shot.Up = Perpendiculars(Shot.Direction)
+
+    Shot.Beam.Actor:SetActorLocation(From)
+    Shot.Beam.Particles:SetBeamTarget(Target)
+    Shot.Beam.Particles:ActivateSystem(true)
+
+    if Hit and Shot.Impact and Shot.Impact.Particles then
+        Shot.Impact.Actor:SetActorLocation(Target)
+        Shot.Impact.Particles:ActivateSystem(true)
+    end
+
+    -- 리본은 먼저 총구로 옮긴 뒤 켜야 이전 자리에서 끌려오는 띠가 생기지 않습니다.
+    for Index, Trail in ipairs(Shot.Trails) do
+        if Trail and Trail.Particles then
+            Trail.Actor:SetActorLocation(TrailPoint(Shot, Index, 0))
+            Trail.Particles:ActivateSystem(true)
+        end
+    end
+end
+
+local function UpdateShotFx(Step)
+    for _, Shot in ipairs(Shots) do
+        if Shot.Age then
+            Shot.Age = Shot.Age + Step
+            local Distance = math.min(Shot.Length, Shot.Age * ShotFx.TrailSpeed)
+            for Index, Trail in ipairs(Shot.Trails) do
+                if Trail and Trail.Particles then
+                    if Distance < Shot.Length then
+                        Trail.Actor:SetActorLocation(TrailPoint(Shot, Index, Distance))
+                    elseif not Trail.Stopped then
+                        Trail.Actor:SetActorLocation(Shot.To)
+                        Trail.Particles:DeactivateSystem()
+                        Trail.Stopped = true
+                    end
+                end
+            end
+            -- 꼬리가 다 닿고 남은 띠가 사라질 시간이 지나면 치웁니다.
+            if Shot.Age >= math.max(ShotFx.Life, Shot.Length / ShotFx.TrailSpeed + 0.5) then
+                Shot.Age = nil
+                for _, Fx in ipairs({Shot.Beam, Shot.Impact, Shot.Trails[1], Shot.Trails[2]}) do
+                    if Fx and Fx.Particles then
+                        Fx.Particles:DeactivateSystem()
+                        Fx.Particles:ResetParticles()
+                        Fx.Actor:SetActorLocation(Parked)
+                        Fx.Stopped = nil
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- 총구에서 조준선이 닿는 곳까지 날립니다. 맞은 곳은 발사 전에 따로 재서, 날아가는 총알이 판정을 가리지 않게 합니다.
 local function FireBullet(Origin, Direction, HitDistance)
+    do
+        local From = State.mGun and State.mGun:GetActorLocation() or Origin
+        FireShotFx(From + Direction * 0.2, Origin + Direction * (HitDistance or Settings.Bullet.MaxDistance), HitDistance ~= nil)
+    end
     local Bullet = TakeBullet()
     if Bullet == nil then
         return
@@ -653,6 +841,7 @@ local function FireBullet(Origin, Direction, HitDistance)
 end
 
 local function UpdateBullets(Step)
+    UpdateShotFx(Step)
     for _, Bullet in ipairs(Bullets) do
         if Bullet.To then
             Bullet.Travel = Bullet.Travel + Settings.Bullet.Speed * Step
@@ -674,6 +863,8 @@ end
 ------------------------------------------------------------------ 역할 콜백(GameMode가 부름)
 
 local function OnRoleChanged(_, Role)
+    State.mJumpPending, State.mJumpStarted = nil, false
+    State.mLandLeft = 0
     State.mGunOut = false
     State.mEmoteMenu = nil
     State.mShakeLeft = 0
@@ -682,6 +873,8 @@ local function OnRoleChanged(_, Role)
 end
 
 local function OnDown(Entry, Duration, Reason)
+    State.mJumpPending, State.mJumpStarted = nil, false
+    State.mAirTime, State.mLandLeft, State.mJumpPhase = 0, 0, 0
     State.mGunOut = false
     State.mEmoteMenu = nil
     State.mAction = nil
@@ -691,7 +884,7 @@ local function OnDown(Entry, Duration, Reason)
     if not Entry.Ragdoll then PlayAction(Config.Anim.Down, false) end
     State.mAnimMode = "Down"
     Flash(Reason == "Caught" and "잡혔어요! 곧 헌터로 일어나요" or Reason == "NpcAttack" and "NPC에게 공격당했어요! 5초 뒤 일어나요"
-        or Reason == "Slapped" and "공격당했어요! 5초 뒤 일어나요" or "쓰러졌어요", Duration)
+        or Reason == "Slapped" and "공격당했어요! 5초 뒤 일어나요" or Reason == "Shot" and "총에 맞았어요! 5초 뒤 일어나요" or "쓰러졌어요", Duration)
 end
 
 local function OnGetUp()
@@ -713,18 +906,18 @@ local function FacilityToggle()
         return
     end
 
-    local Slot = Game.TryUseFacility(State.mEntry)
-    if Slot == nil then
-        Flash("가까이에 이용할 자리가 없어요")
+    -- 자리로 옮기지 않고 지금 선 자리에서 같은 동작을 합니다(일하는 NPC 옆에서 섞여 숨기).
+    -- 바라보는 방향만 시설 자리 방향에 맞춰 옆 NPC와 같은 쪽을 보게 합니다.
+    local Found = Game.CopyFacilityAction(State.mEntry)
+    if Found == nil then
+        Flash("가까이에 따라 할 동작이 없어요")
         return
     end
 
-    local Here = Actor:GetActorLocation()
-    Actor:SetActorLocation(Vector.new(Slot.Location.x, Slot.Location.y, Here.z))
-    State.mFacing = Slot.Yaw
+    State.mFacing = Found.Yaw
     State.mVelocity = Vector.new(0, 0, 0)
     State.mAction = "Facility"
-    PlayAction(Slot.Animation, true)
+    PlayAction(Found.Animation, true)
 end
 
 local function EmoteIndex(X, Y)
@@ -953,17 +1146,10 @@ local function DrawAbilities(Entry)
     end
 end
 
--- 가까이(이용 거리 안)에 있는 빈 시설 자리의 이름입니다. 없으면 nil.
+-- 가까이(이용 거리 안)에 있는 시설 동작의 이름입니다. E를 눌렀을 때와 같은 Game.NearbyFacility로 찾습니다. 없으면 nil.
 local function NearbyFacilityLabel()
-    local Here = Actor:GetActorLocation()
-    local Best, BestDistance = nil, Config.FacilityRange
-    for _, Slot in ipairs(Game.FacilitySlots()) do
-        local D = Vector.new(Slot.Location.x - Here.x, Slot.Location.y - Here.y, 0):Length()
-        if Slot.Free and D < BestDistance then
-            Best, BestDistance = Slot, D
-        end
-    end
-    return Best and (Best.Label or "자리 이용")
+    local Found = Game.NearbyFacility(State.mEntry)
+    return Found and (Found.Label or "같은 동작 하기")
 end
 
 local function DrawBottom(Entry)
@@ -971,12 +1157,29 @@ local function DrawBottom(Entry)
     if Entry.Role == "Hunter" then
         Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Alt 둘러보기", "Tab 점수판"}
     elseif Entry.Role == "Hider" then
-        Keys = State.mAction == "Facility" and {"E 자리에서 일어나기", "움직이면 동작이 끝나요"}
-            or {"우클릭 타깃설정", "E " .. (NearbyFacilityLabel() or "자리 이용"), "Shift 달리기", "Space 점프", "Alt 둘러보기", "Tab 점수판"}
+        Keys = State.mAction == "Facility" and {"E 동작 멈추기", "움직이면 동작이 끝나요"}
+            or {"우클릭 타깃설정", "Shift 달리기", "Space 점프", "Alt 둘러보기", "Tab 점수판"}
     end
     if Keys then
         PillText("Keys", Keys, {AnchorY = 1, Y = -40, Size = 19, H = 46, Color = Cream})
     end
+end
+
+-- 하이더가 시설 가까이(Config.FacilityRange) 오면 화면 가운데 아래에 "[E] 물 주기" 안내를 띄웁니다.
+-- 판정은 E를 눌렀을 때와 같은 거리·빈자리 조건이라, 안내가 보이면 E가 반드시 통합니다.
+local function DrawFacilityPrompt(Entry)
+    if Entry.Role ~= "Hider" or State.mAction == "Facility" or Game.IsDown(Entry) or State.mEmoteMenu then
+        return
+    end
+    local Label = NearbyFacilityLabel()
+    if Label == nil then
+        return
+    end
+    local Size, Y = 24, 150
+    local Width = TextWidth(Label, Size) + 90
+    PillText("UsePrompt", Label, {AnchorY = 0.5, X = 22, Y = Y, Size = Size, H = 52, Color = Cream, Z = 6})
+    Img("UsePromptKey", "KeyBadge", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Height = 46, Z = 9})
+    Txt("UsePromptKeyText", "E", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Size = 22, Color = Gold, Z = 10})
 end
 
 local function DrawWarnings(Entry, Step)
@@ -1090,6 +1293,7 @@ local function UpdateHUD(Step)
     DrawStatus(Entry)
     DrawAbilities(Entry)
     DrawBottom(Entry)
+    DrawFacilityPrompt(Entry)
     if State.mGunOut then
         Img("Crosshair", "Crosshair", {Width = 48, Height = 48, Z = 5})
     end
@@ -1213,13 +1417,11 @@ function Tick(DeltaTime)
     end
 
     local CanMove = not Down and State.mAction == nil and State.mAnimMode ~= "Once" and not MenuOpen
-    if CanMove and Input.WasPressed(Key.Space) and State.mGrounded then
-        State.mGrounded = false
-        State.mVerticalSpeed = Settings.JumpSpeed
-    end
+    UpdateJumpIntent(Step, CanMove, Input.WasPressed(Key.Space))
 
     if not Entry.Ragdoll then
         MovePlayer(Step, CanMove)
+        UpdateJumpMotion(Step)
         UpdateAnimation()
     end
     UpdateCamera(Step)

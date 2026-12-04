@@ -149,6 +149,24 @@ namespace Engine {
         UpdateRenderData();
     }
 
+    void Engine::UParticleSystemComponent::SetBeamTarget(const FVector& WorldPoint) {
+        mBeamTarget = WorldPoint;
+        mHasBeamTarget = true;
+    }
+
+    void Engine::UParticleSystemComponent::ClearBeamTarget() {
+        mHasBeamTarget = false;
+    }
+
+    bool Engine::UParticleSystemComponent::GetBeamTarget(FVector& OutWorldPoint) const {
+        if (!mHasBeamTarget) {
+            return false;
+        }
+
+        OutWorldPoint = mBeamTarget;
+        return true;
+    }
+
     bool Engine::UParticleSystemComponent::HasCompleted() const {
         return mWasCompleted;
     }

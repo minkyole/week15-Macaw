@@ -124,6 +124,21 @@ namespace Engine {
          */
         Int32 GetActiveParticleCount() const;
 
+        /**
+         * @brief 빔 에미터의 끝점을 월드 위치로 정합니다. 정하면 에셋의 TargetPoint·Distance 대신 이 점까지 빔을 그립니다.
+         */
+        void SetBeamTarget(const FVector& WorldPoint);
+
+        /**
+         * @brief SetBeamTarget으로 정한 끝점을 지우고 에셋 설정을 다시 씁니다.
+         */
+        void ClearBeamTarget();
+
+        /**
+         * @brief 끝점이 정해져 있으면 OutWorldPoint에 담고 true를 돌려줍니다.
+         */
+        bool GetBeamTarget(FVector& OutWorldPoint) const;
+
         void Tick(float DeltaTime) override;
 
         void UnregisterComponent() override;
@@ -229,6 +244,10 @@ namespace Engine {
 
         UPROPERTY(Edit, Serialize, Category = "Activation", Getter = IsAutoActivate, Setter = SetAutoActivate)
         bool mAutoActivate{true};
+
+        bool mHasBeamTarget{false};
+
+        FVector mBeamTarget{};
 
         CoreUObject::TObjectRef<Engine::UParticleSystem> mTemplate{};
 
