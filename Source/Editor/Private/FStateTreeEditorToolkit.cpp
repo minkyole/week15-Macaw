@@ -16,12 +16,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <iterator>
 #include <imgui_internal.h>
 
 using namespace Editor;
 
 namespace {
+    constexpr std::size_t MaxHistoryEntries{65};
     constexpr const char* Tasks[]{"Select patrol point", "Move to destination", "Wait", "Set Boolean"};
     constexpr const char* Triggers[]{"On success", "On failure", "On tick"};
     constexpr const char* Conditions[]{"Always", "Vector is set", "Boolean is true", "Boolean is false"};
@@ -165,6 +167,7 @@ FStateTreeEditorToolkit::FStateTreeEditorToolkit(FEditorContext& Context, const 
     const Engine::UStateTreeAsset& StateTree, FMessageBox& Messages)
     : FAssetEditorToolkit{Path, Asset::EAssetType::StateTree, "###StateTreeEditor:" + Core::FilePath::ToGenericUtf8(Path)},
       mContext{Context}, mMessages{Messages}, mAssetId{StateTree.GetGuid()}, mSaved{StateTree.GetDefinition()}, mDefinition{*mSaved} {
+    mHistory.push_back({mSaved, {}});
     Core::FString Error{};
     mResolvedPath = mContext.GetProject()->GetAssets()->ResolvePath(Path, Error);
     for (const auto& Key : mDefinition.mKeys) {
@@ -208,8 +211,36 @@ void FStateTreeEditorToolkit::UpdateEditor(float) {
 }
 
 void FStateTreeEditorToolkit::HandleCommands() {
-    if (mDirty && mContext.CanEditWorld() && GetTab().IsFocused() && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) {
+    if (mHistoryEditControl != ImGui::GetActiveID()) {
+        mHistoryEditControl = 0;
+    }
+    if (!mContext.CanEditWorld() || !GetTab().IsFocused()) {
+        return;
+    }
+    if (mDirty && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) {
         Save();
+        return;
+    }
+    if (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+        return;
+    }
+
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
+        if (mHistoryIndex > 0) {
+            RestoreHistory(mHistoryIndex - 1);
+        }
+    } else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)
+        || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) {
+        if (mHistoryIndex + 1 < mHistory.size()) {
+            RestoreHistory(mHistoryIndex + 1);
+        }
+    } else if (ImGui::IsKeyChordPressed(ImGuiKey_Delete)) {
+        const auto Selection{mCanvas.GetSelection()};
+        if (!Selection.empty()) {
+            mCanvas.SubmitEdit(*this, TGL::FDeleteSelection{{Selection.begin(), Selection.end()}});
+            mCanvas.SetSelection({});
+            mRevealState = 0;
+        }
     }
 }
 
@@ -226,6 +257,11 @@ std::optional<FMessageBox::FSavePrompt> FStateTreeEditorToolkit::GetClosePrompt(
     return FMessageBox::FSavePrompt{Core::FilePath::ToUtf8(GetAssetPath().stem()), "Save the StateTree changes?",
         [this]() { return Save(); }, [this]() {
             mDefinition = *mSaved;
+            mHistory.assign(1, FHistoryEntry{mSaved, {}});
+            mHistoryIndex = 0;
+            mHistoryEditControl = 0;
+            mCanvas.SetSelection({});
+            mRevealState = 0;
             mDirty = false;
             mMessage.clear();
             RefreshGraph();
@@ -249,14 +285,15 @@ bool FStateTreeEditorToolkit::Save() {
     }
 
     const auto Previous{Tree->GetDefinition()};
-    auto Definition{std::make_shared<const Engine::FStateTreeDefinition>(mDefinition)};
+    const auto& Definition{mHistory[mHistoryIndex].mDefinition};
     Tree->SetDefinition(Definition);
     if (!Assets.SaveRegisteredAsset(GetAssetPath(), Asset::EAssetType::StateTree, *Tree, mMessage)) {
         Tree->SetDefinition(Previous);
         return false;
     }
 
-    mSaved = std::move(Definition);
+    mSaved = Definition;
+    mHistoryEditControl = 0;
     mMessage = "Saved. Changes take effect on the next Play.";
     mDirty = false;
     NotifyChanged();
@@ -264,9 +301,55 @@ bool FStateTreeEditorToolkit::Save() {
 }
 
 void FStateTreeEditorToolkit::MarkChanged() {
+    const Uint32 ActiveControl{ImGui::GetActiveID()};
+    auto Definition{std::make_shared<const Engine::FStateTreeDefinition>(mDefinition)};
+    auto& Current{mHistory[mHistoryIndex]};
+    const bool SameGesture{ActiveControl != 0 && ActiveControl == mHistoryEditControl
+        && !ImGui::GetCurrentContext()->ActiveIdIsJustActivated && mHistoryIndex + 1 == mHistory.size()};
+    if (SameGesture) {
+        Current.mDefinition = std::move(Definition);
+    } else {
+        const auto Selection{mCanvas.GetSelection()};
+        Current.mSelection.assign(Selection.begin(), Selection.end());
+        mHistory.erase(mHistory.begin() + static_cast<std::ptrdiff_t>(mHistoryIndex + 1), mHistory.end());
+        mHistory.push_back({std::move(Definition), {}});
+        if (mHistory.size() > MaxHistoryEntries) {
+            mHistory.erase(mHistory.begin());
+        }
+        mHistoryIndex = mHistory.size() - 1;
+    }
+    mHistoryEditControl = ActiveControl;
     mDirty = true;
     mMessage.clear();
     RefreshGraph();
+}
+
+void FStateTreeEditorToolkit::RestoreHistory(std::size_t Index) {
+    const auto Selection{mCanvas.GetSelection()};
+    mHistory[mHistoryIndex].mSelection.assign(Selection.begin(), Selection.end());
+
+    mHistoryIndex = Index;
+    auto& Entry{mHistory[Index]};
+    mDefinition = *Entry.mDefinition;
+    mDirty = Entry.mDefinition != mSaved;
+    mHistoryEditControl = 0;
+    mMessage.clear();
+    RefreshGraph();
+
+    const auto Graph{mGraph.ReadView()};
+    std::erase_if(Entry.mSelection, [&Graph](const auto& Item) {
+        if (const auto* Node{std::get_if<TGL::FNodeId>(&Item)}) {
+            return std::ranges::find(Graph.mNodes, *Node, &TGL::FNodeView::mId) == Graph.mNodes.end();
+        }
+        return std::ranges::find(Graph.mLinks, std::get<TGL::FLinkId>(Item), &TGL::FLinkView::mId) == Graph.mLinks.end();
+    });
+    mCanvas.SetSelection(Entry.mSelection);
+    mRevealState = 0;
+    if (Entry.mSelection.size() == 1) {
+        if (const auto* Node{std::get_if<TGL::FNodeId>(&Entry.mSelection.front())}) {
+            mRevealState = static_cast<Uint32>(Node->Get());
+        }
+    }
 }
 
 void FStateTreeEditorToolkit::RefreshGraph() {
@@ -547,21 +630,23 @@ void FStateTreeEditorToolkit::DrawGraph() {
     mCanvas.Draw("##StateTreeGraph", mGraph, *this, Edit ? this : nullptr, {}, Overlay);
 }
 
-void FStateTreeEditorToolkit::DrawKeyPicker(const char* Label, Uint32& Id, Engine::EStateTreeKeyType Type) {
+bool FStateTreeEditorToolkit::DrawKeyPicker(const char* Label, Uint32& Id, Engine::EStateTreeKeyType Type) {
     const auto* Key{mDefinition.FindKey(Id)};
     const char* Preview{Key != nullptr && Key->mType == Type ? Key->mName.c_str() : "Choose a compatible key"};
     if (!ImGui::BeginCombo(Label, Preview)) {
-        return;
+        return false;
     }
+    bool Changed{};
     for (const auto& Option : mDefinition.mKeys) {
         ImGui::PushID(static_cast<int>(Option.mId));
-        if (Option.mType == Type && ImGui::Selectable(Option.mName.c_str(), Option.mId == Id)) {
+        if (Option.mType == Type && ImGui::Selectable(Option.mName.c_str(), Option.mId == Id) && Option.mId != Id) {
             Id = Option.mId;
-            MarkChanged();
+            Changed = true;
         }
         ImGui::PopID();
     }
     ImGui::EndCombo();
+    return Changed;
 }
 
 void FStateTreeEditorToolkit::DrawDetails() {
@@ -642,7 +727,8 @@ void FStateTreeEditorToolkit::DrawStateDetails(Engine::FStateTreeState& State) {
             Changed = ImGui::DragFloat("Seconds", &State.mSeconds, 0.05f, 0.0f, 0.0f, "%.2f") || Changed;
         } else {
             const bool Boolean{State.mTask == Engine::EStateTreeTask::SetBoolean};
-            DrawKeyPicker("Blackboard key", State.mKey, Boolean ? Engine::EStateTreeKeyType::Boolean : Engine::EStateTreeKeyType::Vector);
+            const auto KeyType{Boolean ? Engine::EStateTreeKeyType::Boolean : Engine::EStateTreeKeyType::Vector};
+            Changed = DrawKeyPicker("Blackboard key", State.mKey, KeyType) || Changed;
             if (Boolean) {
                 Changed = ImGui::Checkbox("Value", &State.mBoolean) || Changed;
             }
@@ -658,18 +744,29 @@ void FStateTreeEditorToolkit::DrawStateDetails(Engine::FStateTreeState& State) {
 }
 
 void FStateTreeEditorToolkit::DrawStateTransitions(Engine::FStateTreeState& State) {
-    constexpr ImGuiTreeNodeFlags SectionFlags{ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_CollapsingHeader
-        | ImGuiTreeNodeFlags_SpanLabelWidth};
+    constexpr ImGuiTreeNodeFlags SectionFlags{ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_CollapsingHeader};
     const ImGuiID HeaderId{ImGui::GetID("##Transitions")};
-    const bool ShowTransitions{ImGui::TreeNodeEx("##Transitions", SectionFlags, "Transitions (%zu)", State.mTransitions.size())};
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!mContext.CanEditWorld());
-    if (ImGui::Button("+##AddTransition")) {
-        ImGui::OpenPopup("Transition target");
+    const float ButtonWidth{ImGui::GetFrameHeight()};
+    if (!ImGui::BeginTable("##TransitionsHeader", 2, ImGuiTableFlags_NoSavedSettings | ImGuiTableFlags_NoPadOuterX)) {
+        return;
     }
+    ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Add", ImGuiTableColumnFlags_WidthFixed, ButtonWidth);
+
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemStorageID(HeaderId);
+    const bool ShowTransitions{ImGui::TreeNodeEx("##Transitions", SectionFlags, "Transitions (%zu)", State.mTransitions.size())};
+
+    ImGui::TableNextColumn();
+    ImGui::BeginDisabled(!mContext.CanEditWorld());
+    const bool AddTransition{ImGui::Button("+##AddTransition", {ButtonWidth, 0.0f})};
     ImGui::SetItemTooltip("Add transition");
     ImGui::EndDisabled();
+    ImGui::EndTable();
 
+    if (AddTransition) {
+        ImGui::OpenPopup("Transition target");
+    }
     Uint32 AddedTransition{};
     if (ImGui::BeginPopup("Transition target")) {
         ImGui::SeparatorText("Choose target state");
@@ -718,14 +815,15 @@ bool FStateTreeEditorToolkit::DrawTransitionDetails(Engine::FStateTreeTransition
     bool Changed{EditEnum("Trigger", Transition.mTrigger, Triggers)};
     Changed = EditEnum("Condition", Transition.mCondition, Conditions) || Changed;
     if (Transition.mCondition != Engine::EStateTreeCondition::Always) {
-        DrawKeyPicker("Blackboard key", Transition.mKey, Transition.mCondition == Engine::EStateTreeCondition::VectorSet
-            ? Engine::EStateTreeKeyType::Vector : Engine::EStateTreeKeyType::Boolean);
+        const auto KeyType{Transition.mCondition == Engine::EStateTreeCondition::VectorSet
+            ? Engine::EStateTreeKeyType::Vector : Engine::EStateTreeKeyType::Boolean};
+        Changed = DrawKeyPicker("Blackboard key", Transition.mKey, KeyType) || Changed;
     }
     const auto* Target{mDefinition.FindState(Transition.mTarget)};
     if (ImGui::BeginCombo("Target", Target != nullptr ? Target->mName.c_str() : "Missing state")) {
         for (const auto& Candidate : mDefinition.mStates) {
             ImGui::PushID(static_cast<int>(Candidate.mId));
-            if (ImGui::Selectable(Candidate.mName.c_str(), Candidate.mId == Transition.mTarget)) {
+            if (ImGui::Selectable(Candidate.mName.c_str(), Candidate.mId == Transition.mTarget) && Candidate.mId != Transition.mTarget) {
                 Transition.mTarget = Candidate.mId;
                 Changed = true;
             }
@@ -817,6 +915,17 @@ TGL::FConnectionResult FStateTreeEditorToolkit::QueryConnection(const TGL::FGrap
     return {TGL::EConnection::Allow, "Add transition"};
 }
 
+bool FStateTreeEditorToolkit::AddTransition(const TGL::FConnect& Connection) {
+    if (QueryConnection(mGraph.ReadView(), Connection).mDecision == TGL::EConnection::Reject) {
+        return false;
+    }
+    const auto From{std::get<TGL::FNodeId>(Connection.mFrom).Get()};
+    const auto To{std::get<TGL::FNodeId>(Connection.mTo).Get()};
+    auto& State{*std::ranges::find(mDefinition.mStates, From, &Engine::FStateTreeState::mId)};
+    State.mTransitions.push_back({AllocateId(), static_cast<Uint32>(To)});
+    return true;
+}
+
 TGL::FEditResult FStateTreeEditorToolkit::Apply(const TGL::FEdit& Edit) {
     if (!mContext.CanEditWorld()) {
         return {TGL::EEditStatus::Rejected, "Stop Play to edit the StateTree."};
@@ -826,25 +935,25 @@ TGL::FEditResult FStateTreeEditorToolkit::Apply(const TGL::FEdit& Edit) {
         if (Create->mConnectFrom) {
             const TGL::FEndpoint NewState{TGL::FNodeId{Id}};
             const bool FromOutput{Create->mConnectDirection == TGL::EPinDirection::Output};
-            Apply(TGL::FConnect{FromOutput ? *Create->mConnectFrom : NewState, FromOutput ? NewState : *Create->mConnectFrom});
+            AddTransition(TGL::FConnect{FromOutput ? *Create->mConnectFrom : NewState, FromOutput ? NewState : *Create->mConnectFrom});
         }
         MarkChanged();
         return {TGL::EEditStatus::Applied, {}, TGL::FNodeId{Id}};
     }
+    bool Changed{};
     if (const auto* Connection{std::get_if<TGL::FConnect>(&Edit)}) {
-        if (QueryConnection(mGraph.ReadView(), *Connection).mDecision == TGL::EConnection::Reject) {
+        if (!AddTransition(*Connection)) {
             return {TGL::EEditStatus::Rejected, "Connect two existing states."};
         }
-        const auto From{std::get<TGL::FNodeId>(Connection->mFrom).Get()};
-        const auto To{std::get<TGL::FNodeId>(Connection->mTo).Get()};
-        auto& State{*std::ranges::find(mDefinition.mStates, From, &Engine::FStateTreeState::mId)};
-        State.mTransitions.push_back({AllocateId(), static_cast<Uint32>(To)});
+        Changed = true;
     } else if (const auto* Move{std::get_if<TGL::FMoveNodes>(&Edit)}) {
         for (const auto& Change : Move->mMoves) {
             const auto Found{std::ranges::find(mDefinition.mStates, Change.mNode.Get(), &Engine::FStateTreeState::mId)};
-            if (Found != mDefinition.mStates.end()) {
+            if (Found != mDefinition.mStates.end()
+                && (Found->mGraphX != Change.mPosition.mX || Found->mGraphY != Change.mPosition.mY)) {
                 Found->mGraphX = Change.mPosition.mX;
                 Found->mGraphY = Change.mPosition.mY;
+                Changed = true;
             }
         }
     } else if (const auto* Delete{std::get_if<TGL::FDeleteSelection>(&Edit)}) {
@@ -856,6 +965,7 @@ TGL::FEditResult FStateTreeEditorToolkit::Apply(const TGL::FEdit& Edit) {
                 }
                 const Uint32 Parent{Removed->mParent};
                 mDefinition.mStates.erase(Removed);
+                Changed = true;
                 for (auto& State : mDefinition.mStates) {
                     if (State.mParent == Node->Get()) {
                         State.mParent = Parent;
@@ -868,11 +978,13 @@ TGL::FEditResult FStateTreeEditorToolkit::Apply(const TGL::FEdit& Edit) {
             } else {
                 const auto Id{std::get<TGL::FLinkId>(Item).Get()};
                 for (auto& State : mDefinition.mStates) {
-                    std::erase_if(State.mTransitions, [Id](const auto& Transition) { return Transition.mId == Id; });
+                    const auto Removed{std::erase_if(State.mTransitions, [Id](const auto& Transition) { return Transition.mId == Id; })};
+                    Changed = Changed || Removed != 0;
                 }
             }
         }
-    } else {
+    }
+    if (!Changed) {
         return {};
     }
     MarkChanged();
