@@ -246,6 +246,21 @@ namespace Engine {
 		return true;
 	}
 
+	void ACharacter::OnMeshRagdollChanged(const Engine::USkeletalMeshComponent& Mesh, bool Enabled) {
+		auto* Movement{GetCharacterMovement()};
+		if (&Mesh != GetMesh() || Movement == nullptr) {
+			return;
+		}
+
+		if (Enabled) {
+			mPreRagdollMovementMode = Movement->GetMovementMode();
+			Movement->SetMovementMode(Engine::EMovementMode::None);
+		} else if (mPreRagdollMovementMode.has_value()) {
+			Movement->SetMovementMode(*mPreRagdollMovementMode);
+			mPreRagdollMovementMode.reset();
+		}
+	}
+
 	void ACharacter::MoveForward(float Value) {
 		if (!std::isfinite(Value) || std::fabs(Value) <= 0.0001f) {
 			return;
