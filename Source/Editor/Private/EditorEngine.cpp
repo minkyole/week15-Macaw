@@ -164,7 +164,9 @@ namespace Editor {
         const bool HasUI{mUI->BeginFrame(DeltaTime.GetBase())};
 
         mPlaySession.Update();
+        mPlaySession.TickListenServer(false);
         Engine::UEngine::Tick(DeltaTime, !mPlaySession.IsActive());
+        mPlaySession.TickListenServer(true);
         mPlaySession.Update();
         SynchronizeWorld();
 

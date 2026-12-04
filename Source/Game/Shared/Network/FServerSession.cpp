@@ -22,6 +22,7 @@ namespace Game {
         DEFINE_LOG_CATEGORY_STATIC(LogServerSession, Log, All);
         constexpr std::chrono::seconds HandshakeTimeout{60};
         constexpr std::chrono::milliseconds MoveTimeout{350};
+        constexpr Uint64 HostPlayerId{1};
     }
 
     FServerSession::FServerSession(Engine::UEngine& Engine, const Engine::FProject& Project)
@@ -45,6 +46,8 @@ namespace Game {
             Error = "Cannot determine the listening port.";
             return false;
         }
+        mHasLocalPlayer = mEngine.GetWorld()->GetNetMode() == Engine::ENetMode::ListenServer;
+        mLastPlayerId = mHasLocalPlayer ? HostPlayerId : 0;
         MACAW_LOG(LogServerSession, Log, "Listening on {}:{} (TCP).", Options.mHost, Port);
         return true;
     }
@@ -75,7 +78,7 @@ namespace Game {
             if (Connection == nullptr) {
                 break;
             }
-            if (mPeers.size() < Game::MaxNetworkPlayers) {
+            if (mPeers.size() < Game::MaxNetworkPlayers - static_cast<std::size_t>(mHasLocalPlayer)) {
                 FPeer& Peer{mPeers.emplace_back()};
                 Peer.mConnection = std::move(Connection);
                 Peer.mDeadline = std::chrono::steady_clock::now() + HandshakeTimeout;
@@ -102,7 +105,15 @@ namespace Game {
         }
 
         Core::TArray<Game::FPawnState> Pawns{};
-        Pawns.reserve(mPeers.size());
+        Pawns.reserve(mPeers.size() + static_cast<std::size_t>(mHasLocalPlayer));
+        if (mHasLocalPlayer) {
+            const auto* World{mEngine.GetWorld()};
+            const auto* Controller{World != nullptr ? World->GetFirstPlayerController() : nullptr};
+            const auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+            if (Pawn != nullptr) {
+                Pawns.push_back({HostPlayerId, Pawn->GetGuid(), Pawn->GetClass()->GetName(), Pawn->GetActorTransform()});
+            }
+        }
         for (const auto& Peer : mPeers) {
             const auto* Controller{Peer.mController.Get()};
             const auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};

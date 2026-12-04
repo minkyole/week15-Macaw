@@ -2,11 +2,14 @@
 
 #include "Core/Guid.h"
 #include "Engine/ENetMode.h"
+#include "Engine/EWorldType.h"
 
 #include <filesystem>
+#include <memory>
 
 namespace Engine {
     class FProject;
+    class FWorldContext;
     class UEngine;
 }
 
@@ -24,6 +27,7 @@ namespace Game {
 
     bool ParseLaunchOptions(int ArgumentCount, wchar_t* const* Arguments, bool DedicatedServer, Game::FLaunchOptions& Options);
     void RegisterRuntimeTypes();
+    std::unique_ptr<Engine::FWorldContext> LoadRuntimeWorldContext(const Engine::FProject& Project, const Core::FString& Scene, Engine::EWorldType WorldType, Engine::ENetMode NetMode, Core::FString& Error);
     bool LoadRuntimeWorld(Engine::UEngine& Engine, const Engine::FProject& Project, const Core::FString& Scene, Engine::ENetMode NetMode, Core::FString& Error);
 
 }

@@ -1,5 +1,5 @@
 #include "GameRuntime.h"
-#include "FServerSession.h"
+#include "Network/FServerSession.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Core/FEditorPlayChannel.h"
 #include "Core/FilePath.h"

@@ -654,6 +654,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayControls() {
 
     // 언리얼과 같이 재생 중에는 첫 버튼이 일시 정지로 바뀌고, 정지 버튼은 항상 같은 자리에 둡니다.
     if (Active && !Paused) {
+        mPauseButton.SetEnabled(!MultiplayerActive);
         mPauseButton.Draw(0.0f);
     } else {
         const char* PlayTooltip{Paused ? (Simulating ? "시뮬레이션 재개" : "PIE 재개") : CanStart ? (MultiplayerSelected ? "저장된 현재 레벨로 멀티플레이 실행 (Alt+P)" : "PIE 실행 (Alt+P)") : "현재 상태에서는 플레이 세션을 시작할 수 없습니다"};
@@ -720,18 +721,27 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
         Changed = true;
     }
 
-    if (ImGui::MenuItem("Multiplayer (Dedicated Server)", nullptr, Options.mMultiplayer)) {
+    if (ImGui::MenuItem("Multiplayer (Dedicated Server)", nullptr, Options.mMultiplayer && !Options.mListenServer)) {
         Options.mMultiplayer = true;
+        Options.mListenServer = false;
+        Options.mClientCount = std::max(Options.mClientCount, 1u);
+        Changed = true;
+    }
+
+    if (ImGui::MenuItem("Multiplayer (Listen Server)", nullptr, Options.mMultiplayer && Options.mListenServer)) {
+        Options.mMultiplayer = true;
+        Options.mListenServer = true;
         Changed = true;
     }
 
     if (Options.mMultiplayer) {
         int ClientCount{static_cast<int>(Options.mClientCount)};
+        const int MinClients{Options.mListenServer ? 0 : 1};
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Clients");
+        ImGui::TextUnformatted(Options.mListenServer ? "Remote Clients" : "Clients");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(128.0f * mToolkit.mUIScale.GetScale());
-        if (ImGui::SliderInt("##MultiplayerClients", &ClientCount, 1, static_cast<int>(Editor::MaxMultiplayerPlayClients), "%d", ImGuiSliderFlags_AlwaysClamp)) {
+        if (ImGui::SliderInt("##MultiplayerClients", &ClientCount, MinClients, static_cast<int>(Editor::MaxMultiplayerPlayClients), "%d", ImGuiSliderFlags_AlwaysClamp)) {
             Options.mClientCount = static_cast<Uint32>(ClientCount);
             Changed = true;
         }

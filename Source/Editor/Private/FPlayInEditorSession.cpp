@@ -10,7 +10,10 @@
 #include "Editor/FEditorViewport.h"
 #include "FPlayInEditorWindow.h"
 #include "FMultiplayerPlaySession.h"
+#include "GameRuntime.h"
+#include "Network/FServerSession.h"
 #include "Engine/Engine.h"
+#include "Engine/APlayerController.h"
 #include "Engine/FProject.h"
 #include "Engine/UWorld.h"
 #include "Engine/APlayerCameraManager.h"
@@ -56,7 +59,8 @@ namespace Editor {
     }
 
     bool FPlayInEditorSession::SetOptions(const FOptions& Options) {
-        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || Options.mClientCount == 0 || Options.mClientCount > Editor::MaxMultiplayerPlayClients) {
+        const bool MissingDedicatedClient{Options.mMultiplayer && !Options.mListenServer && Options.mClientCount == 0};
+        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || MissingDedicatedClient || Options.mClientCount > Editor::MaxMultiplayerPlayClients) {
             return false;
         }
 
@@ -114,7 +118,7 @@ namespace Editor {
      * @brief 편집 월드를 복제하여 PIE를 시작하고 뷰포트 입력과 조회 대상을 연결합니다.
      */
     bool Editor::FPlayInEditorSession::Start(Core::FInput* Input, EMode Mode) {
-        if (Mode == EMode::Play && mOptions.mMultiplayer) {
+        if (Mode == EMode::Play && mOptions.mMultiplayer && !mOptions.mListenServer) {
             return CanStart(Mode) && StartMultiplayer();
         }
 
@@ -125,6 +129,14 @@ namespace Editor {
                 mContext->AddLog("PIE requires an active world camera");
             }
 
+            return false;
+        }
+
+        const bool Listening{Playing && mOptions.mMultiplayer && mOptions.mListenServer};
+        Core::FString Error{};
+        const Core::FString Scene{Listening ? GetSavedMultiplayerScene(Error) : Core::FString{}};
+        if (Listening && Scene.empty()) {
+            mContext->AddLog(Error);
             return false;
         }
 
@@ -143,13 +155,18 @@ namespace Editor {
 		mGameClient.SetWorldPartitionCellsView(ViewportClient->GetViewMode() == Engine::EViewMode::WorldPartitionCells);
 
         Engine::UWorld* Source{mContext->GetWorld()};
-        Core::FString Error{};
         CoreUObject::FObjectDuplicationContext Duplication{};
         Core::TArray<std::pair<const CoreUObject::UObject*, CoreUObject::TObjectRef<CoreUObject::UObject>>> Originals{};
 
 		const bool PartitionEnabled{Source->GetWorldSettings() != nullptr && Source->GetWorldSettings()->IsWorldPartitionEnabled()};
 
-		if (PartitionEnabled) {
+		if (Listening) {
+            Game::RegisterRuntimeTypes();
+            auto Context{Game::LoadRuntimeWorldContext(*mContext->GetProject(), Scene, Engine::EWorldType::PIE, Engine::ENetMode::ListenServer, Error)};
+            if (Context != nullptr) {
+                mPlayWorld = mEngine->RegisterWorld(std::move(Context));
+            }
+		} else if (PartitionEnabled) {
 			// 파티션 활성 씬은 전체 에디터 월드를 복제하지 않고 빌드된 영속 씬과 Manifest로 시작
 			const Engine::EWorldPartitionBuildStatus BuildStatus{Editor::FWorldPartitionBuilder::EvaluateBuildStatus(*mContext)};
 
@@ -215,14 +232,14 @@ namespace Editor {
 
             mInspectionContext.SetSelectedActors(Selection);
 
-            if (Playing && mOptions.mStartAtEditorCamera) {
+            if (Playing && !Listening && mOptions.mStartAtEditorCamera) {
                 Engine::UCameraComponent* Camera{World->GetActiveCamera()};
                 const Engine::FEditorCameraState EditorCamera{ViewportClient->GetPerspectiveCamera()};
 
                 Ready = Camera != nullptr && Camera->SetTransform(FTransform{EditorCamera.GetLocation(), FQuat{EditorCamera.GetRotation()}, {1.0f, 1.0f, 1.0f}}) && Camera->SetFieldOfView(EditorCamera.GetFieldOfView());
             }
 
-            if (Ready && Playing && mOptions.mNewWindow) {
+            if (Ready && Playing && !Listening && mOptions.mNewWindow) {
                 mPlayWindow = std::make_unique<Editor::FPlayInEditorWindow>();
                 Ready = mPlayWindow->Initialize(mEngine->GetRenderer(), &mGameClient, mOptions.mWindowWidth, mOptions.mWindowHeight, mOptions.mCaptureInput && !mOptions.mStartPaused);
 
@@ -241,7 +258,9 @@ namespace Editor {
 
             Ready = Ready && mEngine->SetCurrentWorld(mPlayWorld) && World->BeginPlay() && World->GetPlayState() == Engine::EWorldPlayState::Playing && (!Playing || World->GetActiveCamera() != nullptr) && !mStopRequested;
 
-            if (Ready && mOptions.mStartPaused) {
+            if (Ready && Listening) {
+                Ready = StartListenServer(Scene, Error);
+            } else if (Ready && mOptions.mStartPaused) {
                 Ready = World->SetPaused(true);
             }
         }
@@ -256,7 +275,7 @@ namespace Editor {
             if (Playing && mPlayWindow == nullptr) {
                 mViewport->SetPlayClient(&mGameClient);
 
-                if (mOptions.mCaptureInput && !mOptions.mStartPaused) {
+                if (mOptions.mCaptureInput && (Listening || !mOptions.mStartPaused)) {
                     mViewport->CapturePlayInput();
                 }
             }
@@ -265,7 +284,7 @@ namespace Editor {
         mTransitioning = false;
 
         if (Ready) {
-            mContext->AddLog(Playing ? "PIE started" : "Simulation started");
+            mContext->AddLog(Listening ? "Listen Server PIE started" : Playing ? "PIE started" : "Simulation started");
         } else {
             mContext->AddLog(Error.empty() ? (Playing ? "PIE could not start" : "Simulation could not start") : Error);
 
@@ -286,7 +305,7 @@ namespace Editor {
      * @brief PIE 실행을 종료하고 복제 월드와 객체 대응표를 정리한 뒤 편집 상태를 복원합니다.
      */
     bool Editor::FPlayInEditorSession::Stop(bool WaitForMultiplayer) {
-        if (IsMultiplayerActive()) {
+        if (!IsActive() && IsMultiplayerActive()) {
             mMultiplayerSession->Stop(WaitForMultiplayer);
             return true;
         }
@@ -302,6 +321,11 @@ namespace Editor {
         }
 
         mTransitioning = true;
+
+        if (mListenServer != nullptr) {
+            mMultiplayerSession->Stop(true);
+            mListenServer.reset();
+        }
 
         if (mInput != nullptr) {
             mInput->SetGameInputEnabled(false);
@@ -347,7 +371,7 @@ namespace Editor {
     bool Editor::FPlayInEditorSession::SetPaused(bool Paused) {
         Engine::UWorld* World{mEngine->GetWorld(mPlayWorld)};
 
-        return !mTransitioning && !mEngine->IsDispatching() && World != nullptr && World->SetPaused(Paused);
+        return !IsListenServerActive() && !mTransitioning && !mEngine->IsDispatching() && World != nullptr && World->SetPaused(Paused);
     }
 
     /**
@@ -356,7 +380,7 @@ namespace Editor {
     bool Editor::FPlayInEditorSession::Step(Core::FTime DeltaTime) {
         Engine::UWorld* World{mEngine->GetWorld(mPlayWorld)};
 
-        return !mTransitioning && !mEngine->IsDispatching() && World != nullptr && DeltaTime.IsFinite() && DeltaTime > Core::FTime{} && World->Step(DeltaTime);
+        return !IsListenServerActive() && !mTransitioning && !mEngine->IsDispatching() && World != nullptr && DeltaTime.IsFinite() && DeltaTime > Core::FTime{} && World->Step(DeltaTime);
     }
 
     /**
@@ -365,7 +389,6 @@ namespace Editor {
     void Editor::FPlayInEditorSession::Update() {
         if (IsMultiplayerActive()) {
             UpdateMultiplayer();
-            return;
         }
 
         if (!IsActive() || mTransitioning || mEngine->IsDispatching()) {
@@ -403,7 +426,7 @@ namespace Editor {
 
         mTransitioning = true;
 
-        const bool Changed{mEngine->ProcessSceneTransition(mPlayWorld, Replacement, Error, Playing)};
+        const bool Changed{mEngine->ProcessSceneTransition(mPlayWorld, Replacement, Error, Playing || IsListenServerActive())};
 
         if (Changed) {
             mPlayWorld = Replacement;
@@ -436,6 +459,26 @@ namespace Editor {
     void Editor::FPlayInEditorSession::UpdateMultiplayer() {
         if (IsMultiplayerActive()) {
             mMultiplayerSession->Update(*mContext);
+            if (!IsMultiplayerActive() && IsListenServerActive()) {
+                Stop();
+            }
+        }
+    }
+
+    void Editor::FPlayInEditorSession::TickListenServer(bool AfterWorldTick) {
+        if (!IsListenServerActive()) {
+            return;
+        }
+
+        const auto* Context{mEngine->GetWorldContext(mPlayWorld)};
+        if (Context == nullptr || Context->GetWorld() == nullptr || Context->IsLoadingScene()) {
+            return;
+        }
+
+        Core::FString Error{};
+        if (AfterWorldTick ? !mListenServer->ReplicatePawns(Error) : !mListenServer->Tick(Error)) {
+            mContext->AddLog(Error);
+            Stop();
         }
     }
 
@@ -478,29 +521,56 @@ namespace Editor {
         return mMultiplayerSession->IsActive();
     }
 
+    bool Editor::FPlayInEditorSession::IsListenServerActive() const {
+        return mListenServer != nullptr;
+    }
+
     Core::FString Editor::FPlayInEditorSession::GetMultiplayerStatus() const {
         return mMultiplayerSession->GetStatus();
     }
 
     bool Editor::FPlayInEditorSession::StartMultiplayer() {
-        const auto& ScenePath{mContext->GetScenePath()};
-        std::error_code Code{};
-        if (ScenePath.empty() || !std::filesystem::is_regular_file(ScenePath, Code)) {
-            mContext->AddLog("Save the current level before starting multiplayer play.");
-            return false;
-        }
-
-        const Engine::FProject& Project{*mContext->GetProject()};
         Core::FString Error{};
-        const auto Scene{Project.GetAssets()->GetRelativePath(ScenePath, Error)};
-        if (Scene.empty() || !mMultiplayerSession->Start(Project.GetFilePath(), Scene, mOptions.mClientCount, Error)) {
+        const auto Scene{GetSavedMultiplayerScene(Error)};
+        if (Scene.empty() || !mMultiplayerSession->Start(mContext->GetProject()->GetFilePath(), Scene, mOptions.mClientCount, 0, Error)) {
             mContext->AddLog(Error);
             return false;
         }
+        return true;
+    }
 
+    Core::FString Editor::FPlayInEditorSession::GetSavedMultiplayerScene(Core::FString& Error) const {
+        const auto& ScenePath{mContext->GetScenePath()};
+        std::error_code Code{};
+        if (ScenePath.empty() || !std::filesystem::is_regular_file(ScenePath, Code)) {
+            Error = "Save the current level before starting multiplayer play.";
+            return {};
+        }
+
+        const Engine::FProject& Project{*mContext->GetProject()};
         if (mContext->HasUnsavedSceneEdits()) {
             mContext->AddLog("Multiplayer play is using the last saved version of this level.");
         }
+        return Project.GetAssets()->GetRelativePath(ScenePath, Error);
+    }
+
+    bool Editor::FPlayInEditorSession::StartListenServer(const Core::FString& Scene, Core::FString& Error) {
+        const auto* Controller{mEngine->GetWorld(mPlayWorld)->GetFirstPlayerController()};
+        if (Controller == nullptr || Controller->GetPawn() == nullptr) {
+            Error = "Listen Server PIE requires a host player controller and Pawn.";
+            return false;
+        }
+
+        const auto& Project{*mContext->GetProject()};
+        auto Session{std::make_unique<Game::FServerSession>(*mEngine, Project)};
+        Game::FLaunchOptions Options{};
+        Options.mHost = "127.0.0.1";
+        Options.mPort = 0;
+        if (!Session->Listen(Options, Error) || !mMultiplayerSession->Start(Project.GetFilePath(), Scene, mOptions.mClientCount, Session->GetListenPort(), Error)) {
+            return false;
+        }
+
+        mListenServer = std::move(Session);
         return true;
     }
 
