@@ -1,5 +1,5 @@
 {
     "Version": 4,
     "Name": "CrowdGame",
-    "StartupScene": "Maps/Main.masset"
+    "StartupScene": "Maps/Lobby.masset"
 }
