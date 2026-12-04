@@ -25,6 +25,7 @@
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/UPathFollowingComponent.h"
+#include "Engine/Component/UPatrolStateTreeComponent.h"
 #include "Engine/Component/UPrimitiveComponent.h"
 #include "Engine/Component/UProjectileMovementComponent.h"
 #include "Engine/Component/USimpleVehicleMovementComponent.h"
@@ -357,6 +358,15 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         if (Engine::UPathFollowingComponent* PathFollowing{CoreUObject::Cast<Engine::UPathFollowingComponent>(&Ref.Resolve())}) {
             PathFollowing->CancelMove();
         }
+    };
+    Component["SetPatrolPaused"] = [](const FLuaComponentRef& Ref, bool Paused) {
+        if (auto* Patrol{CoreUObject::Cast<UPatrolStateTreeComponent>(&Ref.Resolve())}) {
+            Patrol->SetPatrolPaused(Paused);
+        }
+    };
+    Component["IsPatrolMoving"] = [](const FLuaComponentRef& Ref) {
+        const auto* Patrol{CoreUObject::Cast<UPatrolStateTreeComponent>(&Ref.Resolve())};
+        return Patrol != nullptr && Patrol->IsPatrolMoving();
     };
     Component["SetAnimGraphFloat"] =[](const FLuaComponentRef& Ref, const Core::FString& Name, float Value) {
         auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
@@ -797,6 +807,11 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
         return std::make_tuple(Moved, Hit);
     };
+    Actor["StartPatrolStateTree"] = [](const FActorRef& Ref,
+        const FVector& FirstOffset, const FVector& SecondOffset, const FVector& ThirdOffset) -> sol::optional<FLuaComponentRef> {
+        auto* Patrol{UPatrolStateTreeComponent::AddRuntimePatrol(Ref.Resolve(), {FirstOffset, SecondOffset, ThirdOffset})};
+        return Patrol != nullptr ? sol::optional<FLuaComponentRef>{FLuaComponentRef{Patrol}} : sol::nullopt;
+    };
     Actor["GetComponentByClass"] = [](const FActorRef& Ref, const Core::FString& ClassName) -> sol::optional<FLuaComponentRef> {
         const auto* Class{CoreUObject::FReflectionRegistry::FindClass(ClassName)};
         if (Class == nullptr || !Class->IsChildOf(Engine::UActorComponent::StaticClass())) {
@@ -854,6 +869,7 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     };
 
     auto World{Lua.create_named_table("World")};
+    World["GetName"] = [this]() { return mWorld.GetName(); };
     World["FindActor"] = [this](const Core::FString& Name) -> sol::optional<FActorRef> {
         if (auto* Found{mWorld.FindActor(Name)}) {
             return FActorRef{CoreUObject::MakeObjectRef(Found)};

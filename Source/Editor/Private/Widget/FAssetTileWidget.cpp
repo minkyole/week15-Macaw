@@ -43,6 +43,7 @@ namespace {
         {Asset::EAssetType::AnimSequence, {"Animation Sequence", "애니메이션 시퀀스", MacawContentAnimationSequenceIconResource, EEditorIcon::Sequence, IM_COL32(239, 158, 113, 255)}},
         {Asset::EAssetType::BlendSpace, {"Blend Space", "블렌드 스페이스", MacawContentAnimationSequenceIconResource, EEditorIcon::Sequence, IM_COL32(106, 218, 189, 255), IM_COL32(120, 214, 236, 255)}},
         {Asset::EAssetType::AnimGraph, {"Anim Graph", "애니메이션 그래프", MacawContentAnimationSequenceIconResource, EEditorIcon::Sequence, IM_COL32(150, 165, 255, 255), IM_COL32(150, 165, 255, 255)}},
+        {Asset::EAssetType::StateTree, {"StateTree", "스테이트 트리", MacawContentFileIconResource, EEditorIcon::Component, IM_COL32(100, 195, 163, 255)}},
         {Asset::EAssetType::ParticleSystem, {"Particle System", "파티클 시스템", MacawContentParticleSystemIconResource, EEditorIcon::Sprite, IM_COL32(238, 187, 106, 255)}},
 		{Asset::EAssetType::Widget, {"Widget", "위젯 UI", MacawContentFileIconResource, EEditorIcon::Component, IM_COL32(82, 206, 224, 255)}},
         {Asset::EAssetType::Shader, {"Shader", "셰이더", MacawContentLuaIconResource, EEditorIcon::Component, IM_COL32(120, 214, 236, 255)}}

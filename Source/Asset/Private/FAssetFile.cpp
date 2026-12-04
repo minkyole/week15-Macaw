@@ -45,6 +45,10 @@ namespace Asset {
         constexpr Uint64 GuidHeaderSize{HeaderSize + 16};
         constexpr Uint64 ThumbnailHeaderSize{GuidHeaderSize + sizeof(Uint32)};
 
+        bool IsValidAssetType(Asset::EAssetType Type) {
+            return Type >= Asset::EAssetType::Scene && Type <= Asset::EAssetType::StateTree;
+        }
+
         /**
          * @brief 에셋 파일을 열고 매직·버전·종류·데이터 크기를 검증합니다.
          * @param[in] Path 열 에셋 파일의 경로입니다.
@@ -91,7 +95,8 @@ namespace Asset {
             const Uint64 ActualHeaderSize{Version == ThumbnailAssetVersion ? ThumbnailHeaderSize : Version == GuidAssetVersion ? GuidHeaderSize : HeaderSize};
             const bool InvalidRedirector{TypeValue == static_cast<Uint32>(Asset::EAssetType::Redirector) && (Size > MaximumRedirectorPayload || Guid.IsValid() || ThumbnailSize != 0)};
 
-            const bool InvalidType{TypeValue < static_cast<Uint32>(Asset::EAssetType::Scene) || TypeValue > static_cast<Uint32>(Asset::EAssetType::MaterialInstance)};
+            const auto StoredType{static_cast<Asset::EAssetType>(TypeValue)};
+            const bool InvalidType{!IsValidAssetType(StoredType)};
             if (!Input || Magic != AssetMagic || !ValidVersion || InvalidType || InvalidRedirector || (Version == GuidAssetVersion && !Guid.IsValid()) || Size == 0 || Size > MaximumPayload || ThumbnailSize > MaximumThumbnail || FileSize != ActualHeaderSize + Size + ThumbnailSize) {
                 Error = "Invalid asset header, version or type";
                 Guid = Core::FGuid::Null();
@@ -99,7 +104,7 @@ namespace Asset {
                 return false;
             }
 
-            Type = static_cast<Asset::EAssetType>(TypeValue);
+            Type = StoredType;
             if (FileVersion != nullptr) {
                 *FileVersion = Version;
             }
@@ -177,7 +182,7 @@ namespace Asset {
         Error.clear();
 
         const bool InvalidRedirector{Type == Asset::EAssetType::Redirector && (Payload.size() > MaximumRedirectorPayload || Guid.IsValid())};
-        const bool InvalidType{Type < Asset::EAssetType::Scene || Type > Asset::EAssetType::MaterialInstance};
+        const bool InvalidType{!IsValidAssetType(Type)};
         if (Path.extension() != L".masset" || Payload.empty() || Payload.size() > MaximumPayload || InvalidType || InvalidRedirector) {
             Error = "Invalid asset path, type or payload";
 

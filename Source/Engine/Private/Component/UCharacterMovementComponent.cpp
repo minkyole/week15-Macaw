@@ -2,13 +2,17 @@
 #include "Core/Literals/QuantityTypes.h"
 #include "Core/Math/FQuat.h"
 #include "Core/Math/FRotator.h"
+#include "CoreUObject/Reflection/Cast.h"
+#include "Engine/AActor.h"
 #include "Engine/Collision/FHitResult.h"
+#include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/USceneComponent.h"
 #include "Engine/UWorld.h"
 #include "Engine/UWorldSettings.h"
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace Engine {
 
@@ -56,8 +60,9 @@ namespace Engine {
 			return;
 		}
 
+		const FVector InputVector{ConsumeInputVector() + std::exchange(mActorWalkingInput, FVector{})};
 		Engine::UWorld::FDispatchScope Scope{World};
-		SimulateMove(DeltaTime, ConsumeInputVector());
+		SimulateMove(DeltaTime, InputVector);
 	}
 
 	void UCharacterMovementComponent::SetNetworkDriven(bool Enabled) {
@@ -132,6 +137,33 @@ namespace Engine {
 
 	void UCharacterMovementComponent::StopMovementImmediately() {
 		Engine::UPawnMovementComponent::StopMovementImmediately();
+		mActorWalkingInput = {};
+	}
+
+	void UCharacterMovementComponent::EnableActorRootMovement() {
+		if (GetOwner() == nullptr) {
+			mAllowActorRootMovement = true;
+		}
+	}
+
+	bool UCharacterMovementComponent::CanUseUpdatedComponent(const Engine::USceneComponent& Component) const {
+		const auto* Owner{GetOwner()};
+		return Super::CanUseUpdatedComponent(Component)
+			|| (mAllowActorRootMovement && Owner != nullptr && Owner->GetRootComponent() == &Component
+				&& Component.IsA<Engine::UCapsuleComponent>());
+	}
+
+	void UCharacterMovementComponent::AddWalkingInput(const FVector& Input) {
+		if (mAllowActorRootMovement && GetPawnOwner() == nullptr) {
+			mActorWalkingInput += Input;
+		} else {
+			AddInputVector(Input);
+		}
+	}
+
+	void UCharacterMovementComponent::ClearWalkingInput() {
+		ConsumeInputVector();
+		mActorWalkingInput = {};
 	}
 
 	Engine::EMovementMode UCharacterMovementComponent::GetMovementMode() const {

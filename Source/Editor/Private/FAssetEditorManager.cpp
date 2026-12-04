@@ -23,6 +23,7 @@
 #include "Editor/FMeshViewer.h"
 #include "FBlendSpaceEditor.h"
 #include "FAnimGraphEditor.h"
+#include "FStateTreeEditorToolkit.h"
 #include "FAnimSequenceEditor.h"
 #include "Engine/FProject.h"
 #include "Engine/AActor.h"
@@ -714,6 +715,11 @@ void FAssetEditorManager::OpenContentAsset(const std::filesystem::path& Path, As
             if (auto* Mesh{Assets->LoadSkeletalMesh(Path, Error)}) {
                 Toolkit = std::make_unique<FPhysicsAssetEditorToolkit>(mContext, Path, Path, Mesh, nullptr, Core::FString{});
             }
+        }
+    } else if (Type == Asset::EAssetType::StateTree) {
+        const auto* Tree{CoreUObject::Cast<Engine::UStateTreeAsset>(Assets->LoadRegisteredAsset(Path, Type, Error))};
+        if (Tree != nullptr && Tree->GetDefinition() != nullptr) {
+            Toolkit = std::make_unique<FStateTreeEditorToolkit>(*mContext, Path, *Tree, mMessages);
         }
     } else if (Type == Asset::EAssetType::AnimGraph) {
         auto Content{std::make_unique<FAnimGraphEditor>(Assets, &mCatalog, &mThumbnails)};
