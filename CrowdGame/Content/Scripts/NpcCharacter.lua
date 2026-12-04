@@ -1,4 +1,4 @@
--- 임시 NPC: 제자리에서 반복 애니메이션을 재생하고 판정 결과(쓰러짐, 따귀)에만 반응합니다.
+-- Village120의 NPC_01은 State Tree로 순찰합니다. 다른 NPC는 기존 제자리 동작을 사용합니다.
 -- AI 팀원이 State Tree로 바꿀 때도 아래 "계약"은 그대로 지켜 주세요(팀 공유 페이지 "CrowdGame 구현 정리"의 팀 계약).
 --   1. BeginPlay에서 Shared.Game.Register(Actor, "NPC")로 등록한다.
 --   2. Entry.OnDown / OnGetUp / OnSlapped 콜백을 채운다. 쓰러진 동안(Shared.Game.IsDown(Entry))은 움직이지 않는다.
@@ -24,6 +24,9 @@ local Loop
 local Rate
 local OneShot = false  -- 한 번 재생하는 동작(따귀 반응, 일어나기)이 끝나면 반복 애니메이션으로 돌아갑니다.
 local WorkRange = 0.5  -- 맵에서 시설 자리 위에 놓인 NPC는 그 자리를 잡고 시설 동작(농사일 등)을 반복합니다.
+local Patrol
+local PatrolWalking = false
+local WalkAnimation = "Animations/ActionAdventure/walking.masset"
 
 -- 지금 서 있는 시설 자리를 잡으면 그 시설 동작을 반복 애니메이션으로 씁니다.
 local function TakeWorkSlot()
@@ -36,10 +39,12 @@ end
 
 local function PlayLoop()
     OneShot = false
+    PatrolWalking = false
     Mesh:PlayAnimation(Loop, true, Rate)
 end
 
 local function PlayOnce(Path)
+    if Patrol then Patrol:SetPatrolPaused(true) end
     OneShot = true
     Mesh:PlayAnimation(Path, false, 1)
 end
@@ -61,6 +66,7 @@ function BeginPlay()
     Entry = Shared.Game.Register(Actor, "NPC")
 
     Entry.OnDown = function(DownEntry)
+        if Patrol then Patrol:SetPatrolPaused(true) end
         OneShot = false
         if not DownEntry.Ragdoll then Mesh:PlayAnimation(Config.Anim.Down, false, 1) end
     end
@@ -72,7 +78,7 @@ function BeginPlay()
         PlayOnce(Config.Anim.Slap)
     end
     Entry.OnGetUp = function()
-        TakeWorkSlot()  -- 쓰러지면 자리를 놓으므로 일어나며 다시 잡습니다.
+        if not Patrol then TakeWorkSlot() end
         PlayOnce(Config.Anim.GetUp)
     end
     Entry.OnSlapped = function()
@@ -81,7 +87,13 @@ function BeginPlay()
         end
     end
 
-    TakeWorkSlot()
+    if Actor:GetName() == "NPC_01" and World.GetName() == "Village120" then
+        Patrol = Actor:StartPatrolStateTree(
+            Vector.new(-2, 0, 0),
+            Vector.new(-2, -2, 0),
+            Vector.new(0, 0, 0))
+    end
+    if not Patrol then TakeWorkSlot() end
     PlayLoop()
 end
 
@@ -93,5 +105,15 @@ function Tick(DeltaTime)
     if not OneShot and Shared.Game.TryNpcAttack(Entry) then return end
     if OneShot and not Mesh:IsAnimationPlaying() then
         PlayLoop()
+        if Patrol then Patrol:SetPatrolPaused(false) end
+    end
+    if Patrol and not OneShot then
+        local Moving = Patrol:IsPatrolMoving()
+        if Moving and not PatrolWalking then
+            PatrolWalking = true
+            Mesh:PlayAnimation(WalkAnimation, true, 1)
+        elseif not Moving and PatrolWalking then
+            PlayLoop()
+        end
     end
 end
