@@ -5,11 +5,13 @@
 #include "Core/Math/FTransform.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "CoreUObject/Reflection/NewObject.h"
+#include "Engine/APlayerController.h"
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/UCharacterMovementComponent.h"
 #include "Engine/Component/USkeletalMeshComponent.h"
 #include "Engine/Component/USpringArmComponent.h"
+#include "Engine/UWorld.h"
 #include "PhysicsRuntime/CollisionTypes.h"
 
 #include <cmath>
@@ -17,6 +19,23 @@
 using namespace Core::Literals;
 
 namespace Engine {
+
+	namespace {
+		float GetMovementInputYaw(const Engine::ACharacter& Character) {
+			const auto* World{Character.GetWorld()};
+			const auto* Controller{World != nullptr ? World->GetFirstPlayerController() : nullptr};
+			const bool LocallyPossessed{Controller != nullptr && Controller->GetPawn() == &Character};
+			if (LocallyPossessed && Controller->ShouldUseMouseLook()) {
+				return Controller->GetControlRotation().yaw;
+			}
+
+			if (const auto* Boom{Character.GetCameraBoom()}; Boom != nullptr && Boom->ShouldUsePawnControlRotation()) {
+				return Boom->GetControlRotation().yaw;
+			}
+
+			return LocallyPossessed ? Controller->GetControlRotation().yaw : FRotator{Character.GetActorTransform().mRotation}.yaw;
+		}
+	}
 
 	ACharacter::ACharacter() = default;
 
@@ -115,12 +134,10 @@ namespace Engine {
 			Right -= 1.0f;
 		}
 
-		if (std::fabs(Forward) > 0.0001f) {
-			MoveForward(Forward);
-		}
-
-		if (std::fabs(Right) > 0.0001f) {
-			MoveRight(Right);
+		const FVector MoveInput{Forward, Right, 0.0f};
+		if (MoveInput.LengthSquared() > 0.0f) {
+			const FQuat ViewYaw{FRotator{0.0f, GetMovementInputYaw(*this), 0.0f}};
+			AddMovementInput(ViewYaw.RotateVector(MoveInput));
 		}
 
 		if (Input.WasPressed(Core::EKey::Space, Core::EInputRoute::Game)) {
