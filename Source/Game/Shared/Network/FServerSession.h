@@ -78,6 +78,7 @@ namespace Game {
         Core::FString mMapOffer{};
         Uint64 mGeneration{};
         Uint64 mLastPlayerId{};
+        bool mHasLocalPlayer{};
     };
 
 }

@@ -22,7 +22,7 @@ namespace Engine {
 		Engine::AActor::BeginPlay();
 
 		if (Engine::UWorld* World{GetWorld()}) {
-			if (mPlayerCameraManager.Get() == nullptr) {
+			if (mPlayerCameraManager.Get() == nullptr && (World->GetNetMode() != Engine::ENetMode::ListenServer || World->GetFirstPlayerController() == this)) {
 				mPlayerCameraManager = World->GetPlayerCameraManager();
 			}
 		}
@@ -75,11 +75,11 @@ namespace Engine {
 		mPawn = InPawn;
 		mControlRotation = FRotator{InPawn->GetActorTransform().mRotation};
 
-		if (World != nullptr && World->GetNetMode() == Engine::ENetMode::DedicatedServer) {
-			return true;
-		}
-
 		if (World != nullptr) {
+			const bool StartingLocalPlayer{World->GetPlayState() == Engine::EWorldPlayState::Starting && mPlayerCameraManager.Get() != nullptr};
+			if (World->GetNetMode() == Engine::ENetMode::DedicatedServer || (World->GetNetMode() == Engine::ENetMode::ListenServer && World->GetFirstPlayerController() != this && !StartingLocalPlayer)) {
+				return true;
+			}
 			World->SetInputTarget(InPawn);
 		}
 

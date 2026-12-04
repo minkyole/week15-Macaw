@@ -84,31 +84,43 @@ namespace Game {
         Game::ReflectionModules::RegisterGameTypes();
     }
 
-    bool LoadRuntimeWorld(Engine::UEngine& Engine, const Engine::FProject& Project, const Core::FString& Scene, Engine::ENetMode NetMode, Core::FString& Error) {
+    std::unique_ptr<Engine::FWorldContext> LoadRuntimeWorldContext(const Engine::FProject& Project, const Core::FString& Scene, Engine::EWorldType WorldType, Engine::ENetMode NetMode, Core::FString& Error) {
         MACAW_LOG(LogGameRuntime, Log, "Loading game scene '{}'.", Scene);
 
         Asset::FAssetManager* Assets{Project.GetAssets()};
         const std::filesystem::path ScenePath{Assets->ResolvePath(Core::FilePath::FromUtf8(Scene), Error)};
         if (ScenePath.empty()) {
-            return false;
+            return nullptr;
         }
 
         std::unique_ptr<Engine::FWorldContext> Context{};
         bool HandledPartition{};
-        if (!Engine::FCellSerializer::TryLoadPartitionedScene(ScenePath, Assets, Engine::EWorldType::Game, false, Context, HandledPartition, Error) && !HandledPartition) {
-            Context = Engine::FSceneSerializer::Load(ScenePath, Error, Assets, Engine::EWorldType::Game);
+        if (!Engine::FCellSerializer::TryLoadPartitionedScene(ScenePath, Assets, WorldType, false, Context, HandledPartition, Error) && !HandledPartition) {
+            Context = Engine::FSceneSerializer::Load(ScenePath, Error, Assets, WorldType);
         }
         if (Context == nullptr) {
-            return false;
+            return nullptr;
         }
 
         if (NetMode == Engine::ENetMode::Standalone && Context->GetWorld()->GetActiveCamera() == nullptr) {
             Error = "The startup scene requires an active world camera. Set one in the editor and save the scene.";
-            return false;
+            return nullptr;
         }
 
         Context->GetTransitionState().mCurrentScenePath = Scene;
-        if (!Context->SetNetMode(NetMode) || !Engine.ReplaceWorld(std::move(Context))) {
+        if (!Context->SetNetMode(NetMode)) {
+            Error = "Cannot initialize the startup world network mode";
+            return nullptr;
+        }
+        return Context;
+    }
+
+    bool LoadRuntimeWorld(Engine::UEngine& Engine, const Engine::FProject& Project, const Core::FString& Scene, Engine::ENetMode NetMode, Core::FString& Error) {
+        auto Context{LoadRuntimeWorldContext(Project, Scene, Engine::EWorldType::Game, NetMode, Error)};
+        if (Context == nullptr) {
+            return false;
+        }
+        if (!Engine.ReplaceWorld(std::move(Context))) {
             Error = "Cannot load the startup world";
             return false;
         }

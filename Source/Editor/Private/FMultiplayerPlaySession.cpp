@@ -28,8 +28,8 @@ namespace Editor {
         Stop(true);
     }
 
-    bool FMultiplayerPlaySession::Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, Core::FString& Error) {
-        if (IsActive() || ClientCount == 0) {
+    bool FMultiplayerPlaySession::Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, std::uint16_t ListenPort, Core::FString& Error) {
+        if (IsActive() || (ListenPort == 0 && ClientCount == 0)) {
             return false;
         }
 
@@ -44,8 +44,8 @@ namespace Editor {
         const auto Server{Runtime / "ServerRuntime" / "MacawServer.exe"};
         const auto Game{Runtime / "GameRuntime" / "MacawGame.exe"};
         std::error_code Code{};
-        if (!std::filesystem::is_regular_file(Server, Code) || !std::filesystem::is_regular_file(Game, Code)) {
-            Error = "Both MacawServer and MacawGame must be built in the editor's configuration.";
+        if ((ClientCount != 0 && !std::filesystem::is_regular_file(Game, Code)) || (ListenPort == 0 && !std::filesystem::is_regular_file(Server, Code))) {
+            Error = ListenPort == 0 ? "Both MacawServer and MacawGame must be built in the editor's configuration." : "MacawGame must be built in the editor's configuration.";
             return false;
         }
 
@@ -62,11 +62,15 @@ namespace Editor {
         mProject = Project;
         mGameExecutable = Game;
         mClientCount = ClientCount;
-        const auto Arguments{L" --map \"" + Core::FilePath::FromUtf8(Scene).wstring() + L"\" --editor-session " + Core::FilePath::FromUtf8(SessionId.ToString()).wstring()};
-        mServer = Launch(Server, Arguments, true, Error);
-        if (mServer == nullptr) {
-            Reset();
-            return false;
+        if (ListenPort == 0) {
+            const auto Arguments{L" --map \"" + Core::FilePath::FromUtf8(Scene).wstring() + L"\" --editor-session " + Core::FilePath::FromUtf8(SessionId.ToString()).wstring()};
+            mServer = Launch(Server, Arguments, true, Error);
+            if (mServer == nullptr) {
+                Reset();
+                return false;
+            }
+        } else {
+            mChannel.PublishPort(ListenPort);
         }
 
         mPhase = EPhase::Starting;
@@ -76,6 +80,11 @@ namespace Editor {
 
     void FMultiplayerPlaySession::Stop(bool Wait) {
         if (mPhase == EPhase::Idle) {
+            return;
+        }
+
+        if (mServer == nullptr) {
+            Reset();
             return;
         }
 
@@ -95,7 +104,7 @@ namespace Editor {
             return;
         }
 
-        const bool ServerRunning{IsRunning(mServer)};
+        const bool ServerRunning{mServer == nullptr || IsRunning(mServer)};
         const auto Now{std::chrono::steady_clock::now()};
         for (auto Position{mClients.begin()}; Position != mClients.end();) {
             const HANDLE Client{*Position};
@@ -124,7 +133,7 @@ namespace Editor {
             return;
         }
         if (mPhase == EPhase::Running) {
-            if (mClients.empty()) {
+            if (mClients.empty() && mServer != nullptr) {
                 Stop();
             }
             return;
@@ -162,9 +171,9 @@ namespace Editor {
     Core::FString FMultiplayerPlaySession::GetStatus() const {
         switch (mPhase) {
         case EPhase::Starting:
-            return "Starting multiplayer server";
+            return mServer != nullptr ? "Starting dedicated server" : "Starting listen server clients";
         case EPhase::Running:
-            return std::format("Multiplayer ({})", mClients.size());
+            return std::format("{} ({} clients)", mServer != nullptr ? "Dedicated Server" : "Listen Server", mClients.size());
         case EPhase::Stopping:
             return "Stopping multiplayer";
         case EPhase::Idle:

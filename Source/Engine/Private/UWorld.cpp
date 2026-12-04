@@ -1150,7 +1150,7 @@ namespace Engine {
 					ModeClassName = mWorldSettings->GetGameModeOverride();
 				} else if (mProject != nullptr && !mProject->GetDefaultGameMode().empty()) {
 					ModeClassName = mProject->GetDefaultGameMode();
-				} else if (mNetMode == Engine::ENetMode::DedicatedServer) {
+				} else if (mNetMode == Engine::ENetMode::DedicatedServer || mNetMode == Engine::ENetMode::ListenServer) {
 					ModeClassName = "AGameMode";
 				}
 
@@ -1476,7 +1476,7 @@ namespace Engine {
             return true;
         }
 
-        if (mNetMode != Engine::ENetMode::Standalone || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE) || mPlayState != Engine::EWorldPlayState::Playing || IsDispatching() || !CanBeginActor() || !std::isfinite(DeltaTime) || DeltaTime < 0.0f) {
+        if ((mNetMode != Engine::ENetMode::Standalone && mNetMode != Engine::ENetMode::ListenServer) || (mWorldType != Engine::EWorldType::Game && mWorldType != Engine::EWorldType::PIE) || mPlayState != Engine::EWorldPlayState::Playing || IsDispatching() || !CanBeginActor() || !std::isfinite(DeltaTime) || DeltaTime < 0.0f) {
             return false;
         }
 

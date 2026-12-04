@@ -148,6 +148,8 @@ for _, Name in ipairs(ModuleNames) do
     end
 
     if Name == "Editor" then
+        includedirs { "Source/Game/Shared" }
+        links { "GameRuntime" }
         local ImageEditor = "Source/Editor/ThirdParty/ImGuiImageEditor"
         local TextureInspector = "Source/Editor/ThirdParty/ImGuiTexInspect"
         files { ImageEditor .. "/**.h", ImageEditor .. "/addons/imguiyesaddons/imguiimageeditor.cpp", TextureInspector .. "/**.h", TextureInspector .. "/**.cpp" }
@@ -230,7 +232,7 @@ end
 Configure("GameRuntime", "StaticLib")
     files { "Source/Game/Shared/**.h", "Source/Game/Shared/**.cpp" }
     files { GetGeneratedDirectory("Game") .. "/GameReflection.cpp" }
-    includedirs { GetGeneratedDirectory("Game") }
+    includedirs { "Source/Game/Shared", GetGeneratedDirectory("Game") }
     AddIncludes("Engine", {})
     UseHeaderTool("Game")
     links { "Engine" }
@@ -264,7 +266,7 @@ ConfigureRuntimeExecutable("Macaw", "WindowedApp", "Source/App")
     files { GetGeneratedDirectory("App") .. "/AppReflection.cpp" }
     includedirs { GetGeneratedDirectory("App") }
     UseHeaderTool("App")
-    links { "Editor", "oleaut32" }
+    links { "Editor", "GameRuntime", "oleaut32", "ws2_32" }
     dependson { "MacawGame", "MacawServer" }
     files { "Source/App/**.rc", "Resources/Editor.rc", "Macaw.ico" }
     resincludedirs { "." }

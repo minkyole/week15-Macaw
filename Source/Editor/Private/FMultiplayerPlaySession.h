@@ -25,7 +25,7 @@ namespace Editor {
         FMultiplayerPlaySession& operator=(const FMultiplayerPlaySession&) = delete;
 
     public:
-        bool Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, Core::FString& Error);
+        bool Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, std::uint16_t ListenPort, Core::FString& Error);
         void Stop(bool Wait = false);
         void Update(Editor::FEditorContext& Context);
         bool IsActive() const;

@@ -17,6 +17,10 @@ namespace Engine {
     class UEngine;
 }
 
+namespace Game {
+    class FServerSession;
+}
+
 namespace Editor {
 
     class FEditorViewport;
@@ -66,6 +70,7 @@ namespace Editor {
 
             bool mMultiplayer{};
             Uint32 mClientCount{2};
+            bool mListenServer{};
         };
 
         /** @brief 에디터에 복제한 월드의 실행 모드입니다. */
@@ -161,6 +166,7 @@ namespace Editor {
          */
         void Update();
         void UpdateMultiplayer();
+        void TickListenServer(bool AfterWorldTick);
 
         /**
          * @brief PIE 게임 뷰포트에 프레임 입력과 경과 시간을 전달합니다.
@@ -175,6 +181,7 @@ namespace Editor {
          */
         bool IsActive() const;
         bool IsMultiplayerActive() const;
+        bool IsListenServerActive() const;
         Core::FString GetMultiplayerStatus() const;
 
         bool IsSimulating() const;
@@ -225,6 +232,8 @@ namespace Editor {
 
     private:
         bool StartMultiplayer();
+        Core::FString GetSavedMultiplayerScene(Core::FString& Error) const;
+        bool StartListenServer(const Core::FString& Scene, Core::FString& Error);
 
     private:
         static const Core::FTime mDefaultStep;
@@ -241,6 +250,7 @@ namespace Editor {
          */
         std::unique_ptr<Editor::FPlayInEditorWindow> mPlayWindow{};
         std::unique_ptr<Editor::FMultiplayerPlaySession> mMultiplayerSession{};
+        std::unique_ptr<Game::FServerSession> mListenServer{};
 
         /**
          * @brief 월드 조회와 실행을 제공하는 엔진의 비소유 주소입니다.

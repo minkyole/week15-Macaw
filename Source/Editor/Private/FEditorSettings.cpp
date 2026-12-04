@@ -818,6 +818,9 @@ void FEditorSettings::SerializeSettings(Serialization::FJsonArchive& Archive) {
         if (!Archive.IsLoading() || Archive.HasField("ClientCount")) {
             Archive.Serialize("ClientCount", Options.mClientCount);
         }
+        if (!Archive.IsLoading() || Archive.HasField("ListenServer")) {
+            Archive.Serialize("ListenServer", Options.mListenServer);
+        }
         Archive.EndObject();
 
         if (Archive.IsLoading() && !Archive.HasError()) {

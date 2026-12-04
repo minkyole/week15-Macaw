@@ -223,7 +223,7 @@ namespace Engine {
 		}
 
 		Engine::APlayerStart* StartSpot{ChoosePlayerStart(IncomingPlayerStartTag)};
-		if (World->GetNetMode() == Engine::ENetMode::DedicatedServer) {
+		if (World->GetNetMode() == Engine::ENetMode::DedicatedServer || World->GetNetMode() == Engine::ENetMode::ListenServer) {
 			const auto ServerSpawn{FindServerSpawn(*World->GetPersistentLevel(), StartSpot)};
 			if (!ServerSpawn.has_value()) {
 				return false;
@@ -366,7 +366,7 @@ namespace Engine {
 
 	bool AGameMode::CanAcceptNetworkPlayer() const {
 		const Engine::UWorld* World{GetWorld()};
-		return World != nullptr && World->GetPersistentLevel() != nullptr && World->GetNetMode() == Engine::ENetMode::DedicatedServer && World->GetPlayState() == Engine::EWorldPlayState::Playing;
+		return World != nullptr && World->GetPersistentLevel() != nullptr && (World->GetNetMode() == Engine::ENetMode::DedicatedServer || World->GetNetMode() == Engine::ENetMode::ListenServer) && World->GetPlayState() == Engine::EWorldPlayState::Playing;
 	}
 
 	Engine::APlayerController* AGameMode::SpawnPlayerController() {
