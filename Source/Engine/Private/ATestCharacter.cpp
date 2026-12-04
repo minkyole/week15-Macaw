@@ -75,7 +75,7 @@ namespace Engine {
 			Boom->UpdateDesiredArmLocation(0.0f);
 		}
 
-		if (Engine::UWorld* World{GetWorld()}) {
+		if (Engine::UWorld* World{GetWorld()}; World != nullptr && World->GetNetMode() != Engine::ENetMode::DedicatedServer) {
 			// 플레이어 컨트롤러가 있으면 실제로 빙의된 폰만 입력과 카메라를 소유
 			const Engine::APlayerController* Controller{World->GetFirstPlayerController()};
 			bool ShouldActivateCamera{};

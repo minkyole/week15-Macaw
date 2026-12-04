@@ -87,8 +87,7 @@ namespace Asset {
             return false;
         }
 
-        mSkinWeightBuffer.Reset();
-        mClothVertexBuffer.Reset();
+        InvalidateGpuVertices();
         mSkinWeights = std::move(SkinWeights);
         mSkinMatrixCount = static_cast<Uint32>(InfluenceBounds.size());
         mSkinInfluenceBounds = std::move(InfluenceBounds);
@@ -134,7 +133,14 @@ namespace Asset {
      * @brief 장치에 바인드 형상과 불변 가중치 버퍼를 준비합니다.
      */
     bool Asset::USkeletalMesh::CreateResources(ID3D11Device* Device) {
-        if (Device == nullptr || !IsValid() || !mGeometry.CreateResources(Device)) {
+        if (Device == nullptr || !IsValid()) {
+            return false;
+        }
+
+        // 형상이 정점을 합치기 전에 가중치·천 매핑까지 같아야 합칠 수 있도록 비교 속성을 넘깁니다.
+        UpdateGeometryWeldAttributes();
+
+        if (!mGeometry.CreateResources(Device)) {
             return false;
         }
 
@@ -148,28 +154,94 @@ namespace Asset {
             return true;
         }
 
-        // 임포트 클래스의 메모리 배치와 무관하게 uint4, float4 순으로 입력을 만듭니다.
-        static_assert(sizeof(FSkinWeightVertex) == sizeof(Uint32) * 4 + sizeof(float) * 4);
+        // 형상의 GPU 정점은 같은 정점을 합친 순서이므로, 가중치도 각 GPU 정점을 만든 CPU 정점에서 모읍니다.
+        const Core::TArray<FSkinWeightVertex> SourceVertices{BuildSkinWeightVertices()};
+        const std::span<const Uint32> Sources{mGeometry.GetGpuVertexSources()};
+        Core::TArray<FSkinWeightVertex> Vertices(Sources.size());
 
-        Core::TArray<FSkinWeightVertex> Vertices{};
-        Vertices.resize(mSkinWeights.size());
-
-        for (Index_t Index{}; Index < mSkinWeights.size(); ++Index) {
-            std::memcpy(Vertices[Index].mBoneIndices.data(), mSkinWeights[Index].GetBoneIndices().data(), sizeof(Uint32) * 4);
-            std::memcpy(Vertices[Index].mWeights.data(), mSkinWeights[Index].GetWeights().data(), sizeof(float) * 4);
+        for (Index_t Index{}; Index < Sources.size(); ++Index) {
+            Vertices[Index] = SourceVertices[Sources[Index]];
         }
 
         // 객체마다 달라지는 포즈는 본 팔레트(FScene::UploadSkinning)에 있고, 이 버퍼는 같은 에셋을 쓰는 객체가 공유하므로 불변으로 만듭니다.
         FSkinWeightBuffer Buffer{};
         Core::FString Error{};
 
-        if (!Buffer.Create(Device, Vertices, Error)) {
+        if (Vertices.empty() || !Buffer.Create(Device, Vertices, Error)) {
             return false;
         }
 
         mSkinWeightBuffer = std::move(Buffer);
 
         return true;
+    }
+
+    /**
+     * @brief CPU 정점 순서의 본 인덱스·가중치 GPU 배치를 만듭니다.
+     */
+    Core::TArray<Asset::USkeletalMesh::FSkinWeightVertex> Asset::USkeletalMesh::BuildSkinWeightVertices() const {
+        // 임포트 클래스의 메모리 배치와 무관하게 uint4, float4 순으로 입력을 만듭니다.
+        static_assert(sizeof(FSkinWeightVertex) == sizeof(Uint32) * 4 + sizeof(float) * 4);
+
+        Core::TArray<FSkinWeightVertex> Vertices(mSkinWeights.size());
+
+        for (Index_t Index{}; Index < mSkinWeights.size(); ++Index) {
+            std::memcpy(Vertices[Index].mBoneIndices.data(), mSkinWeights[Index].GetBoneIndices().data(), sizeof(Uint32) * 4);
+            std::memcpy(Vertices[Index].mWeights.data(), mSkinWeights[Index].GetWeights().data(), sizeof(float) * 4);
+        }
+
+        return Vertices;
+    }
+
+    /**
+     * @brief 형상에 가중치와 천 정보를 정점 합치기 비교 속성으로 넘깁니다.
+     */
+    void Asset::USkeletalMesh::UpdateGeometryWeldAttributes() {
+        // 형상이 SetMeshData로 바뀌면 비교 속성도 지워지므로 그 경우에도 다시 만듭니다.
+        if (mGeometryWeldAttributesCurrent && mGeometry.HasVertexWeldAttributes()) {
+            return;
+        }
+
+        const Core::TArray<FSkinWeightVertex> Weights{BuildSkinWeightVertices()};
+        const Core::TArray<FClothVertexGpu> Cloth{BuildClothVertices()};
+        const Uint32 Stride{static_cast<Uint32>(sizeof(FSkinWeightVertex) + (Cloth.empty() ? 0 : sizeof(FClothVertexGpu)))};
+        Core::TArray<std::byte> Attributes(Weights.size() * Stride);
+
+        for (Index_t Index{}; Index < Weights.size(); ++Index) {
+            std::byte* Attribute{Attributes.data() + Index * Stride};
+            std::memcpy(Attribute, &Weights[Index], sizeof(FSkinWeightVertex));
+
+            if (!Cloth.empty()) {
+                std::memcpy(Attribute + sizeof(FSkinWeightVertex), &Cloth[Index], sizeof(FClothVertexGpu));
+            }
+        }
+
+        // 합치는 결과가 바뀌면 GPU 정점 순서도 바뀌므로 정점별 버퍼를 다시 만듭니다.
+        if (mGeometry.SetVertexWeldAttributes(std::move(Attributes), Stride)) {
+            mSkinWeightBuffer.Reset();
+            mClothVertexBuffer.Reset();
+        }
+
+        // LOD 단순화가 관절 주변에서 본 영향이 다른 정점끼리 합치지 않도록 가중치를 넘깁니다.
+        Core::TArray<Asset::FVertexInfluence> Influences(Weights.size());
+
+        for (Index_t Index{}; Index < Weights.size(); ++Index) {
+            Influences[Index].mBones = Weights[Index].mBoneIndices;
+            Influences[Index].mWeights = Weights[Index].mWeights;
+        }
+
+        mGeometry.SetLodInfluences(std::move(Influences));
+
+        mGeometryWeldAttributesCurrent = true;
+    }
+
+    /**
+     * @brief 가중치나 천 연결이 바뀌었을 때 정점별 GPU 버퍼를 비우고 정점 합치기 속성을 다시 만들게 합니다.
+     */
+    void Asset::USkeletalMesh::InvalidateGpuVertices() {
+        mSkinWeightBuffer.Reset();
+        mClothVertexBuffer.Reset();
+        mGeometryWeldAttributesCurrent = false;
     }
 
     /**
@@ -182,19 +254,15 @@ namespace Asset {
     }
 
     /**
-     * @brief 천 섹션의 연결 데이터로 메시 정점 순서의 천 정점 정보를 만들어 올립니다.
+     * @brief CPU 정점 순서의 천 입자 삼각형 정보를 만듭니다.
      */
-    bool Asset::USkeletalMesh::CreateClothVertexBuffer(ID3D11Device* Device) {
-        if (mClothVertexBuffer.IsCreatedOn(Device)) {
-            return true;
-        }
-
+    Core::TArray<Asset::USkeletalMesh::FClothVertexGpu> Asset::USkeletalMesh::BuildClothVertices() const {
         const bool HasClothSection{std::any_of(mSectionClothingData.begin(), mSectionClothingData.end(), [](const Asset::FClothingSectionData& SectionData) {
             return SectionData.IsValid();
         })};
 
         if (!HasClothSection) {
-            return true;
+            return {};
         }
 
         // 셰이더는 정점 번호로 바로 읽으므로 메시 정점 수만큼 만들고, 천이 아닌 정점은 스키닝만 쓰도록 표시해 둡니다.
@@ -226,6 +294,31 @@ namespace Asset {
             }
         }
 
+        return Vertices;
+    }
+
+    /**
+     * @brief 천 섹션의 연결 데이터로 메시 정점 순서의 천 정점 정보를 만들어 올립니다.
+     */
+    bool Asset::USkeletalMesh::CreateClothVertexBuffer(ID3D11Device* Device) {
+        if (mClothVertexBuffer.IsCreatedOn(Device)) {
+            return true;
+        }
+
+        const Core::TArray<FClothVertexGpu> SourceVertices{BuildClothVertices()};
+
+        if (SourceVertices.empty()) {
+            return true;
+        }
+
+        // 셰이더는 GPU 정점 번호(SV_VertexID)로 읽으므로 형상이 합친 정점 순서대로 모읍니다.
+        const std::span<const Uint32> Sources{mGeometry.GetGpuVertexSources()};
+        Core::TArray<FClothVertexGpu> Vertices(Sources.size());
+
+        for (Index_t Index{}; Index < Sources.size(); ++Index) {
+            Vertices[Index] = SourceVertices[Sources[Index]];
+        }
+
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> Context{};
         Device->GetImmediateContext(Context.GetAddressOf());
 
@@ -253,6 +346,13 @@ namespace Asset {
      */
     void Asset::USkeletalMesh::UnbindSkinWeights(ID3D11DeviceContext* Context, Index_t Slot) {
         FSkinWeightBuffer::Unbind(Context, Slot);
+    }
+
+    /**
+     * @brief 스킨 가중치 버퍼(정점당 uint4 + float4)를 컴퓨트 셰이더가 읽는 raw 뷰를 반환합니다.
+     */
+    ID3D11ShaderResourceView* Asset::USkeletalMesh::GetSkinWeightShaderResourceView() const {
+        return mSkinWeightBuffer.GetShaderResourceView();
     }
 
     /**
@@ -439,7 +539,7 @@ namespace Asset {
         mSectionClothingData[SubMeshIndex] = std::move(ClothingData);
 
         // 정점이 붙는 입자 삼각형이 바뀌었으므로 다음 리소스 준비 때 천 정점 버퍼를 다시 만듭니다.
-        mClothVertexBuffer.Reset();
+        InvalidateGpuVertices();
 
         return true;
     }
@@ -468,7 +568,7 @@ namespace Asset {
         }
 
         // 정점이 따르던 입자 삼각형이 바뀌었으므로 다음 리소스 준비 때 천 정점 버퍼를 다시 만듭니다.
-        mClothVertexBuffer.Reset();
+        InvalidateGpuVertices();
 
         return true;
     }
@@ -527,7 +627,7 @@ namespace Asset {
         Archive.EndArray();
 
         if (Archive.IsLoading()) {
-            mClothVertexBuffer.Reset();
+            InvalidateGpuVertices();
         }
     }
 

@@ -147,6 +147,7 @@ namespace Engine {
          * @return 에셋과 포즈를 준비했으면 true입니다.
          */
         bool ResolveMesh() override;
+        bool IsCollisionAssetPending() const override;
 
         /**
          * @brief 뼈별 바디와 관절을 만들 물리 에셋을 반환합니다.
@@ -346,6 +347,13 @@ namespace Engine {
          * @return GPU 스키닝에 필요한 프록시입니다.
          */
         std::unique_ptr<Engine::FPrimitiveSceneProxy> CreateSceneProxy() const override;
+
+        /**
+         * @brief 등록된 프록시에 현재 스키닝 행렬과 경계만 보냅니다.
+         * @param[in] Scene 프록시가 등록된 장면입니다.
+         * @return 장면이 포즈를 반영했으면 true입니다.
+         */
+        bool SendRenderDynamicData(Engine::FSceneInterface& Scene) const override;
 
         /**
          * @brief 에셋과 포즈가 준비되었는지 검사합니다.
@@ -641,14 +649,14 @@ namespace Engine {
          * @param Path Content 상대 경로입니다.
          * @return 로드 실패 시 nullptr입니다.
          */
-        Asset::USkeletalMesh* LoadMesh(const Core::FString& Path) const;
+        Asset::USkeletalMesh* LoadMesh(const Core::FString& Path);
 
         /**
          * @brief 스켈레톤을 캐시에서 찾거나 파일에서 읽어 캐시에 보관합니다.
          * @param Path 처리할 에셋 또는 파일 경로입니다.
          * @return 관리자가 소유하는 스켈레톤이며 실패하면 nullptr입니다.
          */
-        Asset::USkeleton* LoadSkeleton(const Core::FString& Path) const;
+        Asset::USkeleton* LoadSkeleton(const Core::FString& Path);
 
         /**
          * @brief 월드의 에셋 관리자를 통해 물리 에셋을 로드합니다.
@@ -662,7 +670,7 @@ namespace Engine {
          * @param Path 처리할 에셋 또는 파일 경로입니다.
          * @return 관리자가 소유하는 시퀀스이며 실패하면 nullptr입니다.
          */
-        Asset::UAnimSequence* LoadAnimation(const Core::FString& Path) const;
+        void RequestAnimation();
 
         /**
          * @brief AnimClass의 인스턴스를 새로 만들고 Outer를 이 컴포넌트로 지정합니다.
@@ -759,6 +767,11 @@ namespace Engine {
          * @brief 에셋 관리자가 소유하는 메시입니다.
          */
         CoreUObject::TObjectRef<Asset::USkeletalMesh> mSkeletalMesh{};
+        Asset::FDeferredAssetLoad mMeshLoad{};
+        Asset::FDeferredAssetLoad mSkeletonLoad{};
+        mutable Asset::FDeferredAssetLoad mPhysicsAssetLoad{};
+        Core::TMap<Core::FString, Asset::FDeferredAssetLoad> mClothPhysicsLoads{};
+        Asset::FDeferredAssetLoad mAnimationLoad{};
 
         /**
          * @brief 에셋 관리자가 소유하거나 미리보기 호출자가 수명을 보장하는 스켈레톤입니다.

@@ -127,7 +127,9 @@ namespace Asset {
         /**
          * @brief 매 갱신마다 소유 컴포넌트의 수평 속력으로 채웁니다.
          */
-        OwnerSpeed
+        OwnerSpeed,
+        CharacterSpeed,
+        CharacterIsFalling
     };
 
     /**

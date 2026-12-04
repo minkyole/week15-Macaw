@@ -268,16 +268,19 @@ namespace Renderer {
     }
 
     void Renderer::FTranslucencyMeshPass::AddCommands(const Renderer::FScenePrimitive& Primitive, Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family, Core::TArray<Renderer::FMeshDrawCommand>& Commands, const Engine::FParticleMeshBatch* ParticleBatch) {
-        const Engine::EVertexFactoryType FactoryType{ParticleBatch != nullptr ? Engine::EVertexFactoryType::Particle : Primitive.mProxy->GetVertexFactoryType()};
+        const Engine::EVertexFactoryType FactoryType{ParticleBatch != nullptr ? Engine::EVertexFactoryType::Particle : Primitive.GetVertexFactoryType()};
         const bool ReceiveShadows{Family.mShowFlags.mShadows && (ParticleBatch != nullptr || Primitive.mProxy->mReceiveShadow)};
+        const float TexturePixels{GetTextureScreenSize(Family, Primitive.mProxy->mBounds)};
 
         const auto& SubMeshes{Mesh.GetMeshData().GetSubMeshes()};
+        // 파티클 메시는 인스턴스마다 거리가 달라 원본으로 그립니다.
+        const Index_t Lod{ParticleBatch != nullptr ? 0 : SelectLod(Primitive, Mesh, Family)};
 
         for (Index_t SubMeshIndex{}; SubMeshIndex < SubMeshes.size(); ++SubMeshIndex) {
             const Asset::FSubMesh& SubMesh{SubMeshes[SubMeshIndex]};
             Asset::UMaterial* Material{ResolveMaterial(Primitive, SubMesh.GetMaterialIndex(), mRenderer->GetDefaultMaterial(), ParticleBatch)};
 
-            if (Material == nullptr || Material->GetBlendMode() == Asset::EBlendMode::Opaque || !Material->CreateResources(mDevice, mContext)) {
+            if (Material == nullptr || Material->GetBlendMode() == Asset::EBlendMode::Opaque || !Material->CreateResources(mDevice, mContext, TexturePixels)) {
                 continue;
             }
 
@@ -286,7 +289,8 @@ namespace Renderer {
             Renderer::FMaterialPipeline* Pipeline{mRenderer->GetMaterialPipeline(*Material, Family.mViewMode, FactoryType, ReceiveShadows, ClothAssetIndex != InvalidIndex, Primitive.mLandscapeHoleMask != nullptr)};
 
             if (Pipeline != nullptr) {
-                Commands.emplace_back(Pipeline, Material, &Mesh, &Primitive, SubMesh.GetFirstIndex(), SubMesh.GetIndexCount(), ClothAssetIndex);
+                const Core::TStaticArray<Uint32, 2> Range{Mesh.GetLodSubMeshRange(ClothAssetIndex != InvalidIndex ? 0 : Lod, SubMeshIndex)};
+                Commands.emplace_back(Pipeline, Material, &Mesh, &Primitive, Range[0], Range[1], ClothAssetIndex);
             }
         }
     }

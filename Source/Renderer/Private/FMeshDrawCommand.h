@@ -99,6 +99,11 @@ namespace Renderer {
          * @brief 천 섹션이면 입자 버퍼를 찾을 천 에셋 번호이고, 아니면 InvalidIndex입니다.
          */
         Index_t mClothAssetIndex{InvalidIndex};
+
+        /**
+         * @brief 경계 중심의 뷰 깊이(클립 w)입니다. 같은 상태로 묶이는 드로 안에서 앞에서 뒤로 그리는 정렬 키입니다.
+         */
+        float mViewDepth{};
     };
 
 }

@@ -88,6 +88,7 @@ namespace Asset {
          * @brief 블렌드 스페이스 좌표계에서 샘플의 위치입니다.
          */
         FVector mSampleValue{};
+        Core::FString mAnimationPath{};
     };
 
     /**
@@ -232,7 +233,8 @@ namespace Asset {
          * @param[in,out] Archive 저장하거나 읽을 아카이브입니다.
          * @param Assets 샘플 시퀀스 참조를 해석할 에셋 관리자입니다.
          */
-        void Serialize(Core::FArchive& Archive, Asset::FAssetManager& Assets);
+        void SerializeBlendSpace(Core::FArchive& Archive);
+        void ResolveSampleAnimations(Asset::FAssetManager& Assets, bool Async);
 
     protected:
 

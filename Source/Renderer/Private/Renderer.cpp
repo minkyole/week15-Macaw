@@ -34,6 +34,9 @@
 #include "RenderTarget.h"
 #include "FScene.h"
 #include "FLandscapeRenderSystem.h"
+#include "FGpuSkinCache.h"
+#include "FHzbOcclusion.h"
+#include "FViewVisibility.h"
 #include "Engine/Landscape/FLandscapeComponentSceneProxy.h"
 #include "FMeshPassParameters.h"
 #include "FMeshDrawCommand.h"
@@ -52,6 +55,7 @@
 #include "FPostProcessResources.h"
 #include "FSkyResources.h"
 #include "FGridResources.h"
+#include "FGpuProfiler.h"
 #include "FEditorMeshConstants.h"
 #include "FTextRenderer.h"
 #include "FSpriteRenderer.h"
@@ -66,6 +70,7 @@
 #include <span>
 #include <cmath>
 #include <cctype>
+#include <utility>
 
 namespace Renderer {
 
@@ -113,6 +118,7 @@ namespace Renderer {
      */
     void Renderer::FRenderer::SetProjectPaths(const Asset::FAssetManager& Assets, const std::filesystem::path& CacheDirectory, bool ForwardShading) {
         mMaterialPipelines.clear();
+        mPipelineLookup.clear();
         mShaderInstances.clear();
         mAssets = &Assets;
         mShaderDirectory = Assets.GetEngineShaderRoot();
@@ -213,6 +219,14 @@ namespace Renderer {
             Factory->MakeWindowAssociation(Description.OutputWindow, DXGI_MWA_NO_ALT_ENTER);
         }
 
+        // GPU 시간 측정은 보조 기능이므로 쿼리를 만들지 못해도 렌더링은 계속합니다.
+        mGpuProfiler = std::make_unique<Renderer::FGpuProfiler>();
+
+        if (!mGpuProfiler->Initialize(mDevice.Get())) {
+            MACAW_LOG(LogRenderer, Warning, "Cannot create GPU timestamp queries; 'stat gpu' will stay empty.");
+            mGpuProfiler.reset();
+        }
+
         return CreateBackBuffer(Width, Height);
     }
 
@@ -225,6 +239,8 @@ namespace Renderer {
             mContext->Flush();
         }
 
+        mGpuProfiler.reset();
+        mUiGpuScope = InvalidIndex;
         mMeshes = {};
         mEditorMeshes = {};
         mLineVertices = Core::TArray<Renderer::FLineVertex>{};
@@ -256,8 +272,13 @@ namespace Renderer {
         mDecalPass.reset();
         mDeferredLightingPass.reset();
         mMaterialPipelines.clear();
+        mPipelineLookup.clear();
         mShaderInstances.clear();
         mLightingResources.reset();
+        mGpuSkinCache.reset();
+        mHzbOcclusion.reset();
+        mViewVisibility.reset();
+        mActiveVisibility = nullptr;
         mShadowResources.reset();
         mDefaultMaterial.reset();
         mDefaultMaterialTexture.reset();
@@ -274,6 +295,8 @@ namespace Renderer {
         mGizmoVertexShader.Reset();
         mGizmoPixelShader.Reset();
         mDepthClearVertexShader.Reset();
+        mDepthCopyVertexShader.Reset();
+        mDepthCopyPixelShader.Reset();
         mShaderManager.Clear();
         mShadersDirty = false;
 
@@ -422,9 +445,15 @@ namespace Renderer {
     void Renderer::FRenderer::BeginFrame(Uint32 Width, Uint32 Height) {
         mStats = {};
 
+        if (mGpuProfiler != nullptr) {
+            mGpuProfiler->BeginFrame(mContext.Get());
+        }
+
         if (mShadowResources != nullptr) {
             mShadowResources->BeginFrame();
         }
+
+        mPipelineLookup.clear();
 
         if (Width > 0 && Height > 0 && (mWidth != Width || mHeight != Height)) {
             CreateBackBuffer(Width, Height);
@@ -472,6 +501,17 @@ namespace Renderer {
             Core::ErrorHandler::Fatal("Renderer", "Invalid scene view family");
         }
 
+        static Core::FStat GpuView{"gpu", "Scene view total", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuShadows{"gpu", "Shadow depths", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuDecals{"gpu", "Decals", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuDeferredLighting{"gpu", "Deferred lighting", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuSky{"gpu", "Sky", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuGrid{"gpu", "Grid", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuTranslucency{"gpu", "Translucency and particles", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuPostProcess{"gpu", "Post process", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuEditor{"gpu", "Editor overlay", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        const Renderer::FGpuScope ViewScope{mGpuProfiler.get(), mContext.Get(), GpuView};
+
         // 카메라 뷰로 한 번 결정한 LOD를 표면과 그림자 패스가 함께 사용합니다.
         const auto LandscapeLods{mLandscapeRenderSystem->PrepareView(*Scene, Family.mView, mDevice.Get())};
 
@@ -479,12 +519,44 @@ namespace Renderer {
 
         mContext->PSSetShaderResources(0, 1, &Empty);
 
+        if (mGpuSkinCache != nullptr) {
+            // 언리얼 GPUSkinCache.cpp처럼 그림자·표면 패스 전에 포즈가 바뀐 메시만 한 번 스키닝합니다.
+            static Core::FStat GpuSkinCache{"gpu", "Skin cache", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+            static Core::FStat SkinCacheVertices{"render", "Skin cache vertices"};
+            const Renderer::FGpuScope SkinCacheScope{mGpuProfiler.get(), mContext.Get(), GpuSkinCache};
+
+            SkinCacheVertices.Add(mGpuSkinCache->Update(mDevice.Get(), mContext.Get(), *Scene, mSkinCache));
+        }
+
         mContext->GSSetShader(nullptr, nullptr, 0);
         mContext->HSSetShader(nullptr, nullptr, 0);
         mContext->DSSetShader(nullptr, nullptr, 0);
 
+        // 앞 프레임 불투명 깊이의 HZB로 불투명·반투명 패스에서 가려진 프리미티브를 뺍니다. 가림 컬링을 쓰지 않는 뷰는 기록을 끊습니다.
+        const bool HzbOcclusion{mHzbOcclusionCulling && mHzbOcclusion != nullptr && mHzbOcclusion->IsReady() && !PhysicsBodies && Family.mViewMode != Engine::EViewMode::Wireframe && Target->GetSceneDepth() != nullptr};
+        Renderer::FHzbHistory& HzbHistory{Target->GetHzbHistory()};
+        const Renderer::FHzbOcclusionView* Occlusion{};
+
+        if (HzbOcclusion) {
+            static Core::FStat HzbFetchTime{"render", "HZB readback CPU", Core::EStatUnit::Milliseconds};
+            const Core::FScopedStatTimer HzbFetchTimer{HzbFetchTime};
+            Occlusion = HzbHistory.Fetch(mContext.Get(), Target->GetWidth(), Target->GetHeight());
+        } else {
+            HzbHistory.Reset();
+        }
+
+        // 카메라 절두체·가림 판정을 뷰마다 한 번 해 두고 그림자 수신자 수집과 불투명·반투명 패스가 같이 씁니다.
+        mActiveVisibility = nullptr;
+
+        if (!PhysicsBodies && mViewVisibility != nullptr) {
+            mViewVisibility->Build(*Scene, Family.mView.mViewProjection, Occlusion);
+            mActiveVisibility = mViewVisibility.get();
+        }
+
         if (!PhysicsBodies && mShadowResources != nullptr) {
-            if (!mShadowResources->Prepare(mDevice.Get(), mContext.Get(), *Scene, Family, mShadowSettings, mStats)) {
+            const Renderer::FGpuScope ShadowScope{mGpuProfiler.get(), mContext.Get(), GpuShadows};
+
+            if (!mShadowResources->Prepare(mDevice.Get(), mContext.Get(), *Scene, Family, mActiveVisibility, mShadowSettings, mStats)) {
                 Core::ErrorHandler::Report("Shadow", "Shadow atlas preparation failed", Core::ErrorHandler::EErrorLevel::Error);
             }
 
@@ -531,10 +603,12 @@ namespace Renderer {
             mViewBuffer.Update(mContext.Get(), Family.mView.mViewProjection);
         } else if ((!NeedsLighting || PrepareLighting(Family)) && DrawMeshPass(*mOpaqueMeshPass, *Scene, Family, OpaqueParameters, MarkDecalReceivers)) {
             if (DrawDecals) {
+                const Renderer::FGpuScope DecalScope{mGpuProfiler.get(), mContext.Get(), GpuDecals};
                 mStats.mDrawCalls += mDecalPass->Render(mDevice.Get(), mContext.Get(), *Target, Family, Scene->GetDecals());
             }
 
             if (mDeferredLightingPass != nullptr && !DepthVisualization) {
+                const Renderer::FGpuScope LightingScope{mGpuProfiler.get(), mContext.Get(), GpuDeferredLighting};
                 mStats.mDrawCalls += mDeferredLightingPass->Render(mContext.Get(), *Target, SceneTarget, Family, mRasterizer.Get(), mShadowResources.get());
             }
 
@@ -549,11 +623,24 @@ namespace Renderer {
             if (!LandscapeCommands.empty() && Flags.mLandscapeWireframeOnTop) {
                 mStats.mDrawCalls += DrawLandscapeDebugPass(SceneTarget, LandscapeCommands, ELandscapeDebugMode::WireframeOnTop);
             }
+
+            // 완성된 불투명 깊이로 HZB를 만들어 다음 프레임의 가림 판정에 씁니다. 언리얼도 베이스 패스 뒤 장면 깊이로 HZB를 만듭니다.
+            // 컴퓨트 셰이더가 깊이·스텐실을 읽으면 GPU가 압축을 풀어 스텐실로 픽셀을 걸러 내는 조명 패스가 느려지므로, 조명까지 끝난 뒤에 읽습니다.
+            if (HzbOcclusion) {
+                static Core::FStat GpuHzb{"gpu", "HZB build", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+                static Core::FStat HzbBuildTime{"render", "HZB build CPU", Core::EStatUnit::Milliseconds};
+                const Core::FScopedStatTimer HzbBuildTimer{HzbBuildTime};
+                const Renderer::FGpuScope HzbScope{mGpuProfiler.get(), mContext.Get(), GpuHzb};
+
+                mContext->OMSetRenderTargets(0, nullptr, nullptr);
+                mHzbOcclusion->Build(mDevice.Get(), mContext.Get(), HzbHistory, Target->GetSceneDepth()->GetShaderResourceView(), Target->GetWidth(), Target->GetHeight(), Family.mView.mViewProjection);
+            }
         }
 
         mContext->OMSetRenderTargets(1, &SceneTarget.mColor, SceneTarget.mDepth);
 
         if (Family.mShowFlags.mSky && !Family.mView.mOrthographic && Family.mViewMode != Engine::EViewMode::Wireframe && !Visualization) {
+            const Renderer::FGpuScope SkyScope{mGpuProfiler.get(), mContext.Get(), GpuSky};
             mStats.mDrawCalls += mSkyResources->Render(mDevice.Get(), mContext.Get(), SceneTarget, Family.mView, *Scene, Family.mPreviewSky);
         }
 
@@ -561,6 +648,7 @@ namespace Renderer {
         const bool DrawGrid{Family.mGridSpacing > 0.0f};
 
         if (DrawGrid && !DepthVisualization) {
+            const Renderer::FGpuScope GridScope{mGpuProfiler.get(), mContext.Get(), GpuGrid};
             mStats.mDrawCalls += mGridResources->Render(mContext.Get(), SceneTarget, Family.mView, Family.mGridSpacing);
         }
 
@@ -573,13 +661,22 @@ namespace Renderer {
         const Renderer::FTranslucencyMeshPass::FRenderParameters TranslucencyParameters{mSpriteRenderer.get(), mTextRenderer.get(), mParticleRenderer.get(), mOverlayBlend.Get(), mDepthReadOnly.Get(), mDepthDisabled.Get(), mRasterizer.Get(), mWireframeRasterizer.Get(), &LandscapeLods};
 
         if (!Visualization) {
+            const Renderer::FGpuScope TranslucencyScope{mGpuProfiler.get(), mContext.Get(), GpuTranslucency};
             const auto Translucency{mTranslucencyMeshPass->Render(Family, false, TranslucencyParameters)};
             mStats.mDrawCalls += Translucency.mDrawCalls;
             mStats.mVisiblePrimitives += Translucency.mVisiblePrimitives;
         }
 
+        // 에디터 요소와 다른 뷰는 이 뷰의 판정을 쓰지 않습니다.
+        mActiveVisibility = nullptr;
+
         FinishLighting();
-        mStats.mDrawCalls += mPostProcessResources->Render(mContext.Get(), *Target, Family, Scene->GetHeightFogs());
+
+        {
+            const Renderer::FGpuScope PostProcessScope{mGpuProfiler.get(), mContext.Get(), GpuPostProcess};
+            mStats.mDrawCalls += mPostProcessResources->Render(mContext.Get(), *Target, Family, Scene->GetHeightFogs());
+        }
+
         RenderTarget = Target->GetRenderTargetView();
 
         if (DrawGrid && DepthVisualization) {
@@ -590,6 +687,7 @@ namespace Renderer {
 
         mContext->OMSetRenderTargets(1, &RenderTarget, Target->GetDepthView());
 
+        Renderer::FGpuScope EditorScope{mGpuProfiler.get(), mContext.Get(), GpuEditor};
         const auto Editor{mTranslucencyMeshPass->Render(Family, true, TranslucencyParameters)};
         mStats.mDrawCalls += Editor.mDrawCalls;
         mStats.mVisiblePrimitives += Editor.mVisiblePrimitives;
@@ -704,6 +802,8 @@ namespace Renderer {
 		mContext->PSSetShaderResources(0u, 8u, NullSRVs);
 		mContext->OMSetRenderTargets(1u, &RenderTarget, nullptr);
 
+		static Core::FStat GpuGameUi{"gpu", "Game UI", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+		const Renderer::FGpuScope GameUiScope{mGpuProfiler.get(), mContext.Get(), GpuGameUi};
 		const Uint32 UIDrawCalls{mGameUIRenderer->Render(mDevice.Get(), mContext.Get(), DrawList, ViewportSize, mTextRenderer.get(), mOverlayBlend.Get(), mDepthDisabled.Get())};
 		mStats.mDrawCalls += UIDrawCalls;
 
@@ -721,6 +821,13 @@ namespace Renderer {
      * @brief UI 렌더링에 사용할 백 버퍼와 뷰포트를 설정합니다.
      */
     void Renderer::FRenderer::BeginUiRender() {
+        static Core::FStat GpuUi{"gpu", "Editor UI (ImGui)", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+
+        // ImGui 드로는 이 함수가 끝난 뒤 호출자가 제출하므로 구간을 PresentFrame에서 닫습니다.
+        if (mGpuProfiler != nullptr && mUiGpuScope == InvalidIndex) {
+            mUiGpuScope = mGpuProfiler->BeginScope(mContext.Get(), GpuUi);
+        }
+
         if (mShadowResources != nullptr) {
             mShadowResources->UpdatePreview(mContext.Get());
         }
@@ -749,6 +856,11 @@ namespace Renderer {
 
         if (mSwapChain == nullptr) {
             return false;
+        }
+
+        if (mGpuProfiler != nullptr) {
+            mGpuProfiler->EndScope(mContext.Get(), std::exchange(mUiGpuScope, InvalidIndex));
+            mGpuProfiler->EndFrame(mContext.Get());
         }
 
         BOOL Fullscreen{FALSE};
@@ -941,6 +1053,69 @@ namespace Renderer {
     }
 
     /**
+     * @brief 불투명 패스 앞에 깊이 프리패스를 그리는지 반환합니다.
+     */
+    bool Renderer::FRenderer::IsDepthPrepassEnabled() const {
+        return mDepthPrepass;
+    }
+
+    /**
+     * @brief 불투명 패스 앞에 깊이 프리패스를 그릴지 정합니다.
+     */
+    void Renderer::FRenderer::SetDepthPrepassEnabled(bool Enabled) {
+        mDepthPrepass = Enabled;
+    }
+
+    /**
+     * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형하는지 반환합니다.
+     */
+    bool Renderer::FRenderer::IsSkinCacheEnabled() const {
+        return mSkinCache;
+    }
+
+    /**
+     * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형할지 정합니다.
+     */
+    void Renderer::FRenderer::SetSkinCacheEnabled(bool Enabled) {
+        mSkinCache = Enabled;
+    }
+
+    /**
+     * @brief 거리에 따라 단순화한 메시 LOD를 고르는지 반환합니다.
+     */
+    bool Renderer::FRenderer::IsMeshLodEnabled() const {
+        return mMeshLod;
+    }
+
+    /**
+     * @brief 거리에 따라 단순화한 메시 LOD를 고를지 정합니다.
+     */
+    void Renderer::FRenderer::SetMeshLodEnabled(bool Enabled) {
+        mMeshLod = Enabled;
+    }
+
+    /**
+     * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 빼는지 반환합니다.
+     */
+    bool Renderer::FRenderer::IsHzbOcclusionEnabled() const {
+        return mHzbOcclusionCulling;
+    }
+
+    /**
+     * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 뺄지 정합니다.
+     */
+    void Renderer::FRenderer::SetHzbOcclusionEnabled(bool Enabled) {
+        mHzbOcclusionCulling = Enabled;
+    }
+
+    /**
+     * @brief 지금 그리는 카메라 뷰의 절두체·가림 판정 결과를 반환합니다.
+     */
+    const Renderer::FViewVisibility* Renderer::FRenderer::GetActiveVisibility() const {
+        return mActiveVisibility;
+    }
+
+    /**
      * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
      */
     bool Renderer::FRenderer::ReloadChangedShaders() {
@@ -969,6 +1144,8 @@ namespace Renderer {
         bool PipelinesReady{true};
 
         if (Success) {
+            mPipelineLookup.clear();
+
             for (auto Iterator{mMaterialPipelines.begin()}; Iterator != mMaterialPipelines.end();) {
                 if (Iterator->second == nullptr || !Iterator->second->HasResources()) {
                     Iterator = mMaterialPipelines.erase(Iterator);
@@ -1164,6 +1341,16 @@ namespace Renderer {
             return false;
         }
 
+        // 스킨 캐시 셰이더가 없으면 정점 셰이더 스키닝으로 그립니다.
+        if (!Compile("GpuSkinCache.hlsl", "ComputeMain", "cs_5_0", ComputeCode) || !mGpuSkinCache->CreateShaders(mDevice.Get(), ComputeCode->GetByteCode())) {
+            Core::ErrorHandler::Report("Renderer", "GPU skin cache shader is unavailable; skeletal meshes are skinned in the vertex shader", Core::ErrorHandler::EErrorLevel::Warning);
+        }
+
+        // HZB 셰이더가 없으면 가림 컬링 없이 절두체 컬링만 합니다.
+        if (!Compile("HzbBuild.hlsl", "ComputeMain", "cs_5_0", ComputeCode) || !mHzbOcclusion->CreateShaders(mDevice.Get(), ComputeCode->GetByteCode())) {
+            Core::ErrorHandler::Report("Renderer", "HZB occlusion shader is unavailable; occlusion culling is disabled", Core::ErrorHandler::EErrorLevel::Warning);
+        }
+
         Microsoft::WRL::ComPtr<ID3D11VertexShader> DepthClearVertex{};
 
         if (!Compile("Depth.hlsl", "ClearMain", "vs_5_0", VertexCode) || FAILED(mDevice->CreateVertexShader(VertexCode->GetByteCode().data(), VertexCode->GetByteCode().size(), nullptr, DepthClearVertex.GetAddressOf()))) {
@@ -1172,7 +1359,18 @@ namespace Renderer {
             return false;
         }
 
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> DepthCopyVertex{};
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> DepthCopyPixel{};
+
+        if (!Compile("Depth.hlsl", "CopyVertexMain", "vs_5_0", VertexCode) || FAILED(mDevice->CreateVertexShader(VertexCode->GetByteCode().data(), VertexCode->GetByteCode().size(), nullptr, DepthCopyVertex.GetAddressOf())) || !Compile("Depth.hlsl", "CopyPixelMain", "ps_5_0", VertexCode) || FAILED(mDevice->CreatePixelShader(VertexCode->GetByteCode().data(), VertexCode->GetByteCode().size(), nullptr, DepthCopyPixel.GetAddressOf()))) {
+            Core::ErrorHandler::Report("Renderer", "Depth copy shader allocation failed", Core::ErrorHandler::EErrorLevel::Error);
+
+            return false;
+        }
+
         mDepthClearVertexShader = std::move(DepthClearVertex);
+        mDepthCopyVertexShader = std::move(DepthCopyVertex);
+        mDepthCopyPixelShader = std::move(DepthCopyPixel);
         mLineVertexShader = std::move(LineVertex);
         mLinePixelShader = std::move(LinePixel);
         mLineLayout = std::move(LineLayout);
@@ -1223,6 +1421,9 @@ namespace Renderer {
     bool Renderer::FRenderer::CreatePipeline() {
         mLandscapeRenderSystem = std::make_unique<FLandscapeRenderSystem>();
         mLightingResources = std::make_unique<Renderer::FLightingResources>();
+        mGpuSkinCache = std::make_unique<Renderer::FGpuSkinCache>();
+        mHzbOcclusion = std::make_unique<Renderer::FHzbOcclusion>();
+        mViewVisibility = std::make_unique<Renderer::FViewVisibility>();
         mShadowResources = std::make_unique<Renderer::FShadowResources>();
         mShadowDepthPass = std::make_unique<Renderer::FShadowDepthPass>(*this, mDevice.Get(), mContext.Get(), mMeshes);
         mOpaqueMeshPass = std::make_unique<Renderer::FOpaqueMeshPass>(*this, mDevice.Get(), mContext.Get(), mMeshes);
@@ -1589,7 +1790,52 @@ namespace Renderer {
     /**
      * @brief 머티리얼별 GPU 파이프라인을 반환합니다.
      */
+    std::size_t Renderer::FRenderer::FPipelineLookupKeyHash::operator()(const FPipelineLookupKey& Key) const noexcept {
+        std::size_t Hash{std::hash<const void*>{}(Key.mMaterial)};
+        const auto Combine{[&Hash](std::size_t Value) {
+            Hash ^= Value + 0x9E3779B97F4A7C15ull + (Hash << 6) + (Hash >> 2);
+        }};
+        Combine(std::hash<const void*>{}(Key.mShader));
+        Combine(std::hash<const void*>{}(Key.mNormalMap));
+        Combine(static_cast<std::size_t>(Key.mMode) | static_cast<std::size_t>(Key.mFactoryType) << 8 | static_cast<std::size_t>(Key.mBlendMode) << 16 | static_cast<std::size_t>(Key.mFlags) << 24);
+
+        return Hash;
+    }
+
+    /**
+     * @brief 머티리얼과 변형 인자로 파이프라인을 찾습니다. 이번 프레임에 이미 찾은 조합이면 문자열 키를 만들지 않습니다.
+     */
     Renderer::FMaterialPipeline* Renderer::FRenderer::GetMaterialPipeline(const Asset::UMaterial& Material, Engine::EViewMode Mode, Engine::EVertexFactoryType FactoryType, bool ReceiveShadows, bool Cloth, bool LandscapeHoles, Core::FString* Error) {
+        // 오류 문구가 필요한 호출(머티리얼 그래프 검증)은 실제 컴파일 결과를 받아야 하므로 캐시를 거치지 않습니다.
+        if (Error != nullptr) {
+            return FindMaterialPipeline(Material, Mode, FactoryType, ReceiveShadows, Cloth, LandscapeHoles, Error);
+        }
+
+        const FPipelineLookupKey Key{
+            &Material,
+            Material.GetShader().Get(),
+            Material.GetNormalMapTexture(),
+            static_cast<Uint8>(Mode),
+            static_cast<Uint8>(FactoryType),
+            static_cast<Uint8>(Material.GetBlendMode()),
+            static_cast<Uint8>((ReceiveShadows ? 1u : 0u) | (Cloth ? 2u : 0u) | (LandscapeHoles ? 4u : 0u) | (Material.IsTwoSided() ? 8u : 0u)),
+        };
+
+        if (const auto Existing{mPipelineLookup.find(Key)}; Existing != mPipelineLookup.end()) {
+            return Existing->second;
+        }
+
+        Renderer::FMaterialPipeline* Pipeline{FindMaterialPipeline(Material, Mode, FactoryType, ReceiveShadows, Cloth, LandscapeHoles, nullptr)};
+
+        // 컴파일 전이거나 실패한 결과는 다음 호출에서 다시 시도하도록 담지 않습니다.
+        if (Pipeline != nullptr) {
+            mPipelineLookup.emplace(Key, Pipeline);
+        }
+
+        return Pipeline;
+    }
+
+    Renderer::FMaterialPipeline* Renderer::FRenderer::FindMaterialPipeline(const Asset::UMaterial& Material, Engine::EViewMode Mode, Engine::EVertexFactoryType FactoryType, bool ReceiveShadows, bool Cloth, bool LandscapeHoles, Core::FString* Error) {
         const Renderer::FVertexFactory& VertexFactory{Renderer::FVertexFactory::Get(FactoryType)};
         const bool Skinned{VertexFactory.IsSkinned()};
         const bool Instanced{VertexFactory.IsInstanced()};
@@ -1823,6 +2069,22 @@ namespace Renderer {
     }
 
     Renderer::FMaterialPipeline* Renderer::FRenderer::GetDepthPipeline(Engine::EVertexFactoryType FactoryType, bool Cloth, bool LandscapeHoles, ELandscapeDebugMode DebugMode, bool TwoSided) {
+        const FPipelineLookupKey Key{nullptr, nullptr, nullptr, static_cast<Uint8>(DebugMode), static_cast<Uint8>(FactoryType), 0, static_cast<Uint8>((Cloth ? 2u : 0u) | (LandscapeHoles ? 4u : 0u) | (TwoSided ? 8u : 0u))};
+
+        if (const auto Existing{mPipelineLookup.find(Key)}; Existing != mPipelineLookup.end()) {
+            return Existing->second;
+        }
+
+        Renderer::FMaterialPipeline* Pipeline{FindDepthPipeline(FactoryType, Cloth, LandscapeHoles, DebugMode, TwoSided)};
+
+        if (Pipeline != nullptr) {
+            mPipelineLookup.emplace(Key, Pipeline);
+        }
+
+        return Pipeline;
+    }
+
+    Renderer::FMaterialPipeline* Renderer::FRenderer::FindDepthPipeline(Engine::EVertexFactoryType FactoryType, bool Cloth, bool LandscapeHoles, ELandscapeDebugMode DebugMode, bool TwoSided) {
         const Renderer::FVertexFactory& VertexFactory{Renderer::FVertexFactory::Get(FactoryType)};
         const bool Skinned{VertexFactory.IsSkinned()};
         const bool Instanced{VertexFactory.IsInstanced()};
@@ -1848,7 +2110,7 @@ namespace Renderer {
         }
 
         const EMeshPass Pass{LandscapeDebug ? EMeshPass::LandscapeDebug : EMeshPass::ShadowDepth};
-        Core::FString Key{Core::FString{VertexFactory.GetDepthShader()} + "|Depth" + (Skinned ? "|Skinned" : "") + (Cloth ? "|Cloth" : "") + (LandscapeHoles ? "|LandscapeHoles" : "")};
+        Core::FString Key{Core::FString{VertexFactory.GetDepthShader()} + "|Depth" + (Skinned ? "|Skinned" : "") + (Instanced ? "|Instanced" : "") + (Cloth ? "|Cloth" : "") + (LandscapeHoles ? "|LandscapeHoles" : "")};
         if (LandscapeDebug) {
             Key += '|';
             Key += PixelEntry;
@@ -1920,6 +2182,8 @@ namespace Renderer {
      * @brief 장면 패스의 타일 조명 자원과 그림자 아틀라스를 업로드·바인딩합니다.
      */
     bool Renderer::FRenderer::PrepareLighting(const Engine::FSceneViewFamily& Family) {
+        static Core::FStat GpuLightCulling{"gpu", "Light upload and tile culling", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        const Renderer::FGpuScope Scope{mGpuProfiler.get(), mContext.Get(), GpuLightCulling};
         const auto* Scene{static_cast<const Renderer::FScene*>(Family.mScene)};
 
         return mLightingResources != nullptr && mLightingResources->Upload(mDevice.Get(), mContext.Get(), Scene->GetLights(), Family.mView, mShadowResources != nullptr ? std::span<const Core::TStaticArray<Uint32, 2>>{mShadowResources->GetLightRanges()} : std::span<const Core::TStaticArray<Uint32, 2>>{});
@@ -1969,6 +2233,29 @@ namespace Renderer {
         if (Target.mDepth != nullptr) {
             mContext->ClearDepthStencilView(Target.mDepth, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
         }
+    }
+
+    void Renderer::FRenderer::CopyDepth(const Renderer::FPassTarget& Target, ID3D11ShaderResourceView* Source) {
+        if (Target.mDepth == nullptr || !Target.mScissor.has_value() || Source == nullptr) {
+            return;
+        }
+
+        mContext->OMSetRenderTargets(0, nullptr, Target.mDepth);
+        mContext->RSSetViewports(1, &Target.mViewport);
+        mContext->RSSetScissorRects(1, &*Target.mScissor);
+        mContext->RSSetState(mScissorRasterizer.Get());
+        mContext->OMSetDepthStencilState(mDepthAlways.Get(), 0);
+        mContext->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+        mContext->IASetInputLayout(nullptr);
+        mContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        mContext->VSSetShader(mDepthCopyVertexShader.Get(), nullptr, 0);
+        mContext->PSSetShader(mDepthCopyPixelShader.Get(), nullptr, 0);
+        mContext->PSSetShaderResources(0, 1, &Source);
+        mContext->Draw(3, 0);
+
+        // 다음에 이 텍스처를 깊이 타깃으로 쓸 때 읽기 바인딩과 겹치지 않게 풉니다.
+        ID3D11ShaderResourceView* const Empty{};
+        mContext->PSSetShaderResources(0, 1, &Empty);
     }
 
     bool FRenderer::CopyCheckerboardBackground(Asset::UTexture2D& Target) {
@@ -2035,34 +2322,51 @@ namespace Renderer {
         const std::span<const Renderer::FGpuShadow> Maps{mShadowResources->GetMaps()};
         const Renderer::FMaterialPipeline* DepthPipeline{Maps.empty() ? nullptr : GetDepthPipeline()};
         bool HasSkinned{};
+        bool HasSkinCached{};
         bool HasLandscape{};
         bool HasLandscapeHoles{};
 
         for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
-            const Engine::EVertexFactoryType FactoryType{Primitive.mProxy->GetVertexFactoryType()};
+            const Engine::EVertexFactoryType FactoryType{Primitive.GetVertexFactoryType()};
             HasSkinned |= FactoryType == Engine::EVertexFactoryType::Skinned;
+            HasSkinCached |= FactoryType == Engine::EVertexFactoryType::SkinCached;
             HasLandscape |= FactoryType == Engine::EVertexFactoryType::Landscape && Primitive.mLandscapeHoleMask == nullptr;
             HasLandscapeHoles |= Primitive.mLandscapeHoleMask != nullptr;
 
-            if (HasSkinned && HasLandscape && HasLandscapeHoles) {
+            if (HasSkinned && HasSkinCached && HasLandscape && HasLandscapeHoles) {
                 break;
             }
         }
 
         const Renderer::FMaterialPipeline* SkinDepthPipeline{!Maps.empty() && HasSkinned ? GetDepthPipeline(Engine::EVertexFactoryType::Skinned) : nullptr};
+        const Renderer::FMaterialPipeline* SkinCachedDepthPipeline{!Maps.empty() && HasSkinCached ? GetDepthPipeline(Engine::EVertexFactoryType::SkinCached) : nullptr};
         const Renderer::FMaterialPipeline* LandscapeDepthPipeline{!Maps.empty() && HasLandscape ? GetDepthPipeline(Engine::EVertexFactoryType::Landscape) : nullptr};
 
         // 깊이 셰이더 중 하나가 바뀌면 이전 실루엣을 캐시에서 재사용하지 않습니다.
         const Renderer::FMaterialPipeline* LandscapeHoleDepthPipeline{!Maps.empty() && HasLandscapeHoles ? GetDepthPipeline(Engine::EVertexFactoryType::Landscape, false, true) : nullptr};
         Uint64 DepthShaderRevision{};
 
-        for (const auto* Pipeline : {DepthPipeline, SkinDepthPipeline, LandscapeDepthPipeline, LandscapeHoleDepthPipeline}) {
+        for (const auto* Pipeline : {DepthPipeline, SkinDepthPipeline, SkinCachedDepthPipeline, LandscapeDepthPipeline, LandscapeHoleDepthPipeline}) {
             if (Pipeline != nullptr) {
                 DepthShaderRevision = std::max(DepthShaderRevision, Pipeline->GetShaderRevision());
             }
         }
 
+        static Core::FStat GpuCascades{"gpu", "Shadow depths (CSM)", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat RedrawnCascades{"shadow", "Redrawn CSM cascades"};
+        static Core::FStat RedrawnStaticCascades{"shadow", "Redrawn static CSM cascades"};
+        // 방향광 캐스케이드는 Build가 연속으로 쌓으므로 첫 캐스케이드에서 열고 마지막 캐스케이드 뒤에서 닫습니다.
+        std::optional<Renderer::FGpuScope> CascadeScope{};
+
         for (Index_t Index{}; Index < Maps.size(); ++Index) {
+            const bool Cascade{mShadowResources->GetDirectionalShadowCull(Index) != nullptr};
+
+            if (Cascade && !CascadeScope.has_value()) {
+                CascadeScope.emplace(mGpuProfiler.get(), mContext.Get(), GpuCascades);
+            } else if (!Cascade && CascadeScope.has_value()) {
+                CascadeScope.reset();
+            }
+
             const Renderer::FShadowTileStamp Stamp{mShadowResources->MakeTileStamp(Index, DepthShaderRevision, LandscapeLods.mShadowRevision)};
 
             if (mShadowResources->IsTileCurrent(Index, Stamp)) {
@@ -2071,21 +2375,56 @@ namespace Renderer {
                 continue;
             }
 
-            ClearTarget(mShadowResources->GetClearTarget(Index), nullptr);
-
             Renderer::FMeshPassParameters ShadowParameters{};
-            ShadowParameters.mTarget = mShadowResources->GetTarget(Index);
             ShadowParameters.mViewProjection = Maps[Index].mViewProjection;
             ShadowParameters.mRasterizer = mShadowDepthPass->GetRasterizer(Stamp.mBiasPreset, Stamp.mSlopeBiasPreset);
             ShadowParameters.mDirectionalShadowCull = mShadowResources->GetDirectionalShadowCull(Index);
-            mShadowResources->BindDepth(mContext.Get(), Index);
             ShadowParameters.mLandscapeLods = &LandscapeLods;
+
+            // 정적 캐스터 깊이는 따로 캐시해 블록에 복사하고, 움직이는 캐스터만 매 프레임 그 위에 그립니다.
+            // 캐시에 움직이는 캐스터를 넣으면 쉬는 프레임마다 예전 위치의 그림자가 남아 걷는 캐릭터 그림자가 깜빡입니다.
+            if (mShadowResources->UsesStaticCache(Index) && DepthPipeline != nullptr) {
+                mShadowResources->BindDepth(mContext.Get(), Index);
+
+                if (mShadowResources->NeedsStaticRedraw(Index, DepthShaderRevision, LandscapeLods.mShadowRevision)) {
+                    Renderer::FMeshPassParameters StaticParameters{ShadowParameters};
+                    StaticParameters.mTarget = mShadowResources->GetStaticTarget(mDevice.Get(), Index);
+                    StaticParameters.mCasterMobility = Renderer::EShadowCasterMobility::Static;
+
+                    if (StaticParameters.mTarget.mDepth != nullptr) {
+                        mContext->OMSetRenderTargets(0, nullptr, nullptr);
+                        mContext->ClearDepthStencilView(StaticParameters.mTarget.mDepth, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+
+                        if (DrawMeshPass(*mShadowDepthPass, Scene, Family, StaticParameters)) {
+                            mShadowResources->CommitStaticCascade(Index, DepthShaderRevision, LandscapeLods.mShadowRevision);
+                            RedrawnStaticCascades.Add(1.0);
+                        }
+                    }
+                }
+
+                CopyDepth(mShadowResources->GetClearTarget(Index), mShadowResources->GetStaticDepth(Index));
+
+                ShadowParameters.mTarget = mShadowResources->GetTarget(Index);
+                ShadowParameters.mCasterMobility = Renderer::EShadowCasterMobility::Movable;
+                DrawMeshPass(*mShadowDepthPass, Scene, Family, ShadowParameters);
+                mShadowResources->CommitTile(Index, Stamp);
+                RedrawnCascades.Add(1.0);
+
+                continue;
+            }
+
+            ClearTarget(mShadowResources->GetClearTarget(Index), nullptr);
+
+            ShadowParameters.mTarget = mShadowResources->GetTarget(Index);
+            mShadowResources->BindDepth(mContext.Get(), Index);
 
             if (DepthPipeline != nullptr && DrawMeshPass(*mShadowDepthPass, Scene, Family, ShadowParameters)) {
                 mShadowResources->CommitTile(Index, Stamp);
+                RedrawnCascades.Add(Cascade ? 1.0 : 0.0);
             }
         }
 
+        CascadeScope.reset();
         mShadowResources->UnbindDepth(mContext.Get());
     }
 
@@ -2097,6 +2436,9 @@ namespace Renderer {
         static Core::FStat ShadowPassTime{"shadow", "Shadow depth pass CPU (inclusive)", Core::EStatUnit::Milliseconds};
         const bool OpaquePass{Pass.GetType() == Renderer::EMeshPass::OpaqueMeshPass};
         const Core::FScopedStatTimer StatTimer{OpaquePass ? OpaquePassTime : ShadowPassTime};
+        static Core::FStat GpuOpaque{"gpu", "Base pass (opaque)", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        // 그림자 깊이는 "Shadow depths" 구간이 감싸므로 여기서는 불투명 패스만 잽니다.
+        const Renderer::FGpuScope Scope{OpaquePass ? mGpuProfiler.get() : nullptr, mContext.Get(), GpuOpaque};
 
         const Renderer::FPassTarget& Target{Parameters.mTarget};
         mContext->OMSetRenderTargets(static_cast<UINT>(Parameters.mColorAttachments.size()), Parameters.mColorAttachments.data(), Target.mDepth);
@@ -2116,11 +2458,27 @@ namespace Renderer {
 
         Core::TArray<Renderer::FMeshDrawCommand> Commands{};
         Uint32 Primitives{};
-        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives)};
+        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives, Parameters.mCasterMobility)};
 
         if (Built) {
-            ID3D11RasterizerState* Rasterizer{OpaquePass && Family.mViewMode == Engine::EViewMode::Wireframe ? mWireframeRasterizer.Get() : Parameters.mRasterizer};
-            const Uint32 DrawCalls{SubmitMeshCommands(Rasterizer, Pass.GetType(), Commands, MarkDecalReceivers)};
+            const bool Wireframe{OpaquePass && Family.mViewMode == Engine::EViewMode::Wireframe};
+            ID3D11RasterizerState* Rasterizer{Wireframe ? mWireframeRasterizer.Get() : Parameters.mRasterizer};
+            // 와이어프레임은 뒤에 가려진 선도 보여야 하므로 프리패스를 쓰지 않습니다.
+            const bool Prepass{OpaquePass && mDepthPrepass && !Wireframe && Target.mDepth != nullptr};
+
+            if (Prepass) {
+                static Core::FStat GpuPrepass{"gpu", "Depth prepass", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+                static Core::FStat PrepassDrawCalls{"render", "Depth prepass draw calls"};
+                const Renderer::FGpuScope PrepassScope{mGpuProfiler.get(), mContext.Get(), GpuPrepass};
+
+                // 깊이만 기록하므로 컬러 타깃을 떼어 G-buffer 대역폭을 쓰지 않습니다.
+                mContext->OMSetRenderTargets(0, nullptr, Target.mDepth);
+                PrepassDrawCalls.Add(SubmitDepthPrepass(Rasterizer, Commands));
+                mContext->OMSetRenderTargets(static_cast<UINT>(Parameters.mColorAttachments.size()), Parameters.mColorAttachments.data(), Target.mDepth);
+                mContext->OMSetDepthStencilState(mDepthEnabled.Get(), 0);
+            }
+
+            const Uint32 DrawCalls{SubmitMeshCommands(Rasterizer, Pass.GetType(), Commands, MarkDecalReceivers, nullptr, !Prepass)};
 
             if (auto* Output{Parameters.mLandscapeDebugCommands}; Output != nullptr) {
                 for (const auto& Command : Commands) {
@@ -2171,7 +2529,123 @@ namespace Renderer {
     /**
      * @brief 정렬된 드로 목록을 상태 변경을 줄여 제출하고 인스턴스를 묶어 그립니다.
      */
-    Uint32 Renderer::FRenderer::SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush) {
+    void Renderer::FRenderer::UploadMeshInstances(std::span<const Renderer::FMeshDrawCommand> Commands) {
+        if (std::none_of(Commands.begin(), Commands.end(), [](const Renderer::FMeshDrawCommand& Command) {
+            return Command.mPipeline->IsInstanced();
+        })) {
+            return;
+        }
+
+        Core::TArray<Renderer::FMeshInstanceData> Instances{};
+        Instances.reserve(Commands.size());
+
+        for (const Renderer::FMeshDrawCommand& Command : Commands) {
+            const Engine::FParticleMeshInstance* Particle{Command.mParticleInstance};
+            if (Particle != nullptr) {
+                Instances.push_back({{Particle->mWorld, Particle->mWorldInverse}, Particle->mColor});
+            } else {
+                Instances.push_back({Command.mPrimitive->mObjectConstants});
+            }
+        }
+
+        Core::FString Error{};
+
+        if (!mMeshInstanceBuffer.Upload(mContext.Get(), Instances, Error)) {
+            Core::ErrorHandler::Fatal("Renderer", Error);
+        }
+
+        mMeshInstanceBuffer.Bind(mContext.Get(), 4);
+    }
+
+    Uint32 Renderer::FRenderer::SubmitDepthPrepass(ID3D11RasterizerState* Rasterizer, std::span<const Renderer::FMeshDrawCommand> Commands) {
+        UploadMeshInstances(Commands);
+        mContext->OMSetDepthStencilState(mDepthEnabled.Get(), 0);
+
+        // 언리얼의 r.MinScreenRadiusForDepthPrepass 기본값과 같은 기준입니다. 경계 구 반지름이 거리의 3%보다 작으면 가리는 면적이 작아 프리패스 비용만 듭니다.
+        constexpr float MinScreenRadius{0.03f};
+        const auto IsOccluder{[](const Renderer::FMeshDrawCommand& Command) {
+            // 스킨·천·파티클은 정점 셰이더가 무거워 두 번 그리는 비용이 크고, 지형은 LOD 상수를 따로 받으므로 정적 메시만 그립니다.
+            if (Command.mParticleInstance != nullptr || Command.mClothAssetIndex != InvalidIndex || Command.mPrimitive->mProxy->GetVertexFactoryType() != Engine::EVertexFactoryType::Static) {
+                return false;
+            }
+
+            const FBox& Bounds{Command.mPrimitive->mProxy->mBounds};
+            const float Radius{(Bounds.mMaximum - Bounds.mMinimum).Length() * 0.5f};
+
+            return Command.mViewDepth <= Radius || Radius > MinScreenRadius * Command.mViewDepth;
+        }};
+
+        Renderer::FMaterialPipeline* LastPipeline{};
+        Asset::UStaticMesh* LastMesh{};
+        Uint32 DrawCalls{};
+
+        for (Index_t First{}; First < Commands.size();) {
+            const Renderer::FMeshDrawCommand& Command{Commands[First]};
+            Index_t End{static_cast<Index_t>(First + 1)};
+
+            if (!IsOccluder(Command)) {
+                First = End;
+
+                continue;
+            }
+
+            // 깊이만 쓰므로 머티리얼이 달라도 같은 메시 구간이면 한 번에 그립니다. 인스턴스 번호는 명령 번호와 같아 연속입니다.
+            if (Command.mPipeline->IsInstanced()) {
+                while (End < Commands.size() && Commands[End].mPipeline == Command.mPipeline && Commands[End].mMesh == Command.mMesh && Commands[End].mFirstIndex == Command.mFirstIndex && Commands[End].mIndexCount == Command.mIndexCount && IsOccluder(Commands[End])) {
+                    ++End;
+                }
+            }
+
+            const Renderer::FVertexFactory& VertexFactory{Command.mPipeline->GetVertexFactory()};
+
+            if (LastPipeline != Command.mPipeline) {
+                if (LastPipeline != nullptr && &LastPipeline->GetVertexFactory() != &VertexFactory) {
+                    LastPipeline->GetVertexFactory().UnbindResources(mContext.Get());
+                }
+
+                // 베이스 패스와 같은 정점 셰이더를 써야 같은 위치가 나오므로 파이프라인을 그대로 바인딩하고 픽셀 셰이더만 뗍니다.
+                Command.mPipeline->Bind(mContext.Get(), Rasterizer);
+                mContext->PSSetShader(nullptr, nullptr, 0);
+                LastPipeline = Command.mPipeline;
+            }
+
+            if (LastMesh != Command.mMesh) {
+                Command.mMesh->Bind(mContext.Get());
+                LastMesh = Command.mMesh;
+            }
+
+            if (!VertexFactory.BindResources(mContext.Get(), *Command.mPrimitive, Command.mClothAssetIndex)) {
+                First = End;
+
+                continue;
+            }
+
+            // 위치·법선 슬롯을 다른 버퍼로 바꾼 팩토리 뒤에는 다음 명령이 메시를 다시 연결해야 합니다.
+            if (VertexFactory.ReplacesMeshStreams()) {
+                LastMesh = nullptr;
+            }
+
+            const UINT FirstIndex{static_cast<UINT>(Command.mFirstIndex)};
+
+            if (Command.mPipeline->IsInstanced()) {
+                mContext->DrawIndexedInstanced(Command.mIndexCount, static_cast<UINT>(End - First), FirstIndex, 0, static_cast<UINT>(First));
+            } else {
+                Command.mPrimitive->mObjectBuffer.Bind(mContext.Get(), RenderCore::EShaderStage::Vertex | RenderCore::EShaderStage::Pixel, 0);
+                mContext->DrawIndexed(Command.mIndexCount, FirstIndex, 0);
+            }
+
+            ++DrawCalls;
+            First = End;
+        }
+
+        if (LastPipeline != nullptr) {
+            LastPipeline->GetVertexFactory().UnbindResources(mContext.Get());
+        }
+
+        return DrawCalls;
+    }
+
+    Uint32 Renderer::FRenderer::SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush, bool UploadInstances) {
         // LandscapeSplat.hlsli의 가중치와 레이어 슬롯입니다.
         constexpr UINT WeightmapTextureSlot{32};
         constexpr UINT LandscapeLayerTextureSlot{33};
@@ -2189,28 +2663,9 @@ namespace Renderer {
             return Command.mParticleInstance == nullptr && Command.mPrimitive->mProxy->mReceivesDecals;
         }};
 
-        if (std::any_of(Commands.begin(), Commands.end(), [](const Renderer::FMeshDrawCommand& Command) {
-            return Command.mPipeline->IsInstanced();
-        })) {
-            Core::TArray<Renderer::FMeshInstanceData> Instances{};
-            Instances.reserve(Commands.size());
-
-            for (const Renderer::FMeshDrawCommand& Command : Commands) {
-                const Engine::FParticleMeshInstance* Particle{Command.mParticleInstance};
-                if (Particle != nullptr) {
-                    Instances.push_back({{Particle->mWorld, Particle->mWorldInverse}, Particle->mColor});
-                } else {
-                    Instances.push_back({Command.mPrimitive->mObjectConstants});
-                }
-            }
-
-            Core::FString Error{};
-
-            if (!mMeshInstanceBuffer.Upload(mContext.Get(), Instances, Error)) {
-                Core::ErrorHandler::Fatal("Renderer", Error);
-            }
-
-            mMeshInstanceBuffer.Bind(mContext.Get(), 4);
+        // 깊이 프리패스가 같은 목록으로 이미 올렸으면 다시 올리지 않습니다.
+        if (UploadInstances) {
+            UploadMeshInstances(Commands);
         }
 
         Renderer::FMaterialPipeline* LastPipeline{};
@@ -2353,6 +2808,11 @@ namespace Renderer {
                 First = End;
 
                 continue;
+            }
+
+            // 위치·법선 슬롯을 다른 버퍼로 바꾼 팩토리 뒤에는 다음 명령이 메시를 다시 연결해야 합니다.
+            if (VertexFactory.ReplacesMeshStreams()) {
+                LastMesh = nullptr;
             }
 
             if (Command.mPrimitive->mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {

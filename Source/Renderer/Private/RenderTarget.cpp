@@ -25,6 +25,13 @@ namespace Renderer {
     Renderer::FDXRenderTarget::~FDXRenderTarget() = default;
 
     /**
+     * @brief 이 타깃의 앞 프레임 깊이로 만든 HZB 기록을 반환합니다.
+     */
+    Renderer::FHzbHistory& Renderer::FDXRenderTarget::GetHzbHistory() {
+        return mHzbHistory;
+    }
+
+    /**
      * @brief 새 크기에 맞추어 렌더 타깃 리소스를 생성하거나 교체합니다.
      */
     bool Renderer::FDXRenderTarget::Resize(ID3D11Device* Device, Uint32 Width, Uint32 Height) {
@@ -73,10 +80,11 @@ namespace Renderer {
                 return false;
             }
 
-            for (auto& Attachment : GBuffer) {
-                Attachment = CoreUObject::NewObject<Asset::UTexture2D>();
+            for (Index_t Index{}; Index < GBuffer.size(); ++Index) {
+                GBuffer[Index] = CoreUObject::NewObject<Asset::UTexture2D>();
 
-                if (!Attachment->Configure(Width, Height, Asset::ETextureFormat::RGBA16Float, Asset::ETextureUsage::ShaderResource | Asset::ETextureUsage::RenderTarget) || !Attachment->CreateResources(Device)) {
+                const Renderer::GBuffer::FAttachmentFormat& Format{Renderer::GBuffer::AttachmentFormats[Index]};
+                if (!GBuffer[Index]->Configure(Width, Height, Format.mFormat, Asset::ETextureUsage::ShaderResource | Asset::ETextureUsage::RenderTarget, Format.mSRGB) || !GBuffer[Index]->CreateResources(Device)) {
                     return false;
                 }
             }

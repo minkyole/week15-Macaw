@@ -66,6 +66,7 @@ namespace Engine {
      * @brief 시퀀스의 바인딩을 월드 객체로 해석하고 정지 상태로 초기화합니다.
      */
     bool Engine::FSequencePlayer::Initialize(const Asset::ULevelSequence* Sequence, Engine::UWorld* World, const Core::TArray<Engine::FSequenceBindingTarget>& Targets) {
+        const auto RequestedState{mSequencePending ? mState : Engine::ESequencePlayState::Stopped};
         Reset();
 
         if (Sequence == nullptr || World == nullptr) {
@@ -96,6 +97,12 @@ namespace Engine {
             mBindings.push_back(Resolved);
         }
 
+        if (RequestedState == Engine::ESequencePlayState::Playing) {
+            return Play();
+        }
+
+        mState = RequestedState;
+
         return true;
     }
 
@@ -112,12 +119,27 @@ namespace Engine {
         mCameraCaptured = false;
         mTick = 0.0;
         mState = Engine::ESequencePlayState::Stopped;
+        mSequencePending = false;
+    }
+
+    void Engine::FSequencePlayer::SetSequencePending(bool Pending) {
+        if (mSequencePending && !Pending) {
+            Stop();
+        }
+
+        mSequencePending = Pending;
     }
 
     /**
      * @brief 재생을 시작하거나 일시정지를 해제하고 현재 시간의 값을 적용합니다.
      */
     bool Engine::FSequencePlayer::Play() {
+        if (mSequencePending) {
+            mState = Engine::ESequencePlayState::Playing;
+
+            return true;
+        }
+
         const Asset::ULevelSequence* Sequence{GetSequence()};
 
         if (Sequence == nullptr || GetWorld() == nullptr) {
@@ -161,6 +183,10 @@ namespace Engine {
      * @brief 재생 중이면 시간을 진행하고 값을 적용합니다.
      */
     void Engine::FSequencePlayer::Advance(Core::FTime DeltaTime) {
+        if (mSequencePending) {
+            return;
+        }
+
         const Asset::ULevelSequence* Sequence{GetSequence()};
 
         if (Sequence == nullptr || GetWorld() == nullptr) {
@@ -301,7 +327,7 @@ namespace Engine {
      * @brief 현재 재생 상태를 반환합니다.
      */
     Engine::ESequencePlayState Engine::FSequencePlayer::GetState() const {
-        return GetSequence() != nullptr && GetWorld() != nullptr ? mState : Engine::ESequencePlayState::Stopped;
+        return mSequencePending || (GetSequence() != nullptr && GetWorld() != nullptr) ? mState : Engine::ESequencePlayState::Stopped;
     }
 
     /**

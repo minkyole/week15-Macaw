@@ -29,6 +29,7 @@
 namespace Renderer {
 
     class FScene;
+    class FViewVisibility;
 
     /**
      * @brief 그림자 샘플링에 필요한 광원 행렬과 아틀라스·캐스케이드 정보입니다.
@@ -107,6 +108,53 @@ namespace Renderer {
 
             std::optional<FDirectionalShadowCull> mDirectionalCull{};
             Core::TStaticArray<FVector4, 2> mDepthConstants{};
+
+            /**
+             * @brief 점·스포트 광원의 위치와 감쇠 반지름입니다. 캐스터 해시를 만들 때 먼저 이 구로 후보를 거릅니다.
+             */
+            FVector mLightPosition{};
+            float mLightRadius{};
+
+            /**
+             * @brief 이 타일 절두체 안 캐스터들의 해시이며 타일 스탬프에 들어갑니다. 방향광 캐스케이드는 캐시하지 않으므로 0입니다.
+             */
+            Uint64 mCasterSignature{};
+
+            /**
+             * @brief 이 캐스케이드를 정적 캐스터 깊이(캐시)와 움직이는 캐스터(매 프레임)로 나눠 그리는지 여부입니다.
+             */
+            bool mSplitCasters{};
+
+            /**
+             * @brief 쉬는 차례라서 정적 캐스터 깊이를 예전 행렬 그대로 다시 쓰는지 여부입니다. 이때 움직이는 캐스터도 예전 행렬로 그립니다.
+             */
+            bool mReuseStatic{};
+        };
+
+        /**
+         * @brief 방향광 캐스케이드마다 정적 캐스터만 그려 둔 깊이 텍스처와, 그 깊이를 만든 입력입니다.
+         * @details 언리얼의 캐시 그림자처럼(ShadowRendering.h의 SDCM_MovablePrimitivesOnly) 정적 캐스터 깊이는 쉬는 차례에 다시 쓰고, 움직이는 캐스터는 매 프레임 그 위에 그립니다.
+         *          텍스처 크기는 아틀라스 블록(보호 여백 포함)과 같아서 블록에 텍셀 하나씩 그대로 복사합니다.
+         */
+        struct FCascadeCache {
+            bool mValid{};
+            Core::FGuid mLightId{};
+            FMatrix mViewProjection{};
+            Core::TStaticArray<FVector4, 2> mDepthConstants{};
+            Core::FRevision mStaticCasters{};
+            Uint64 mDepthShaderRevision{};
+            Core::FRevision mLandscapeRevision{};
+            std::unique_ptr<Asset::UTexture2D> mDepth{};
+        };
+
+        /**
+         * @brief 타일별로 마지막에 계산한 캐스터 해시와, 그때의 장면 캐스터 개정·뷰 투영입니다.
+         * @details 장면 개정과 뷰 투영이 그대로면 아무 캐스터도 바뀌지 않았으므로 장면을 다시 훑지 않고 해시를 재사용합니다.
+         */
+        struct FCasterSignature {
+            Core::FRevision mSceneCasters{};
+            FMatrix mViewProjection{};
+            Uint64 mSignature{};
         };
 
     public:
@@ -118,11 +166,12 @@ namespace Renderer {
          * @param[in] Context 명령을 기록할 Direct3D 11 장치 컨텍스트의 비소유 주소입니다.
          * @param[in] Scene 광원과 그림자 생성 프리미티브를 조회할 렌더 장면입니다.
          * @param[in] Family 장면·카메라·출력 타깃·표시 플래그를 묶은 현재 뷰 요청입니다.
+         * @param[in] Visibility 이 뷰에서 미리 판정한 절두체 결과이며, 없으면 수신자를 직접 판정합니다.
          * @param[in] Settings 캐스케이드 수·캐시·광원 생략·필터를 결정하는 옵션입니다.
          * @param[in,out] Stats 그림자 패스의 할당 결과를 누적할 렌더 통계입니다.
          * @return 필요한 자원 생성과 업로드에 성공하면 true입니다.
          */
-        bool Prepare(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const RenderCore::FShadowSettings& Settings, RenderCore::FRenderStats& Stats);
+        bool Prepare(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, const RenderCore::FShadowSettings& Settings, RenderCore::FRenderStats& Stats);
 
         /**
          * @brief 깊이 패스가 끝난 아틀라스로 장면 패스의 그림자 샘플링을 활성화합니다.
@@ -212,6 +261,34 @@ namespace Renderer {
 
         const FDirectionalShadowCull* GetDirectionalShadowCull(Index_t Index) const;
         void BindDepth(ID3D11DeviceContext* Context, Index_t Index) const;
+
+        /**
+         * @brief 이 그림자 맵이 정적 캐스터 깊이 캐시와 움직이는 캐스터로 나눠 그리는 캐스케이드인지 반환합니다.
+         */
+        bool UsesStaticCache(Index_t Index) const;
+
+        /**
+         * @brief 정적 캐스터 깊이를 이번 프레임에 다시 그려야 하는지 반환합니다.
+         * @param[in] DepthShaderRevision 깊이 셰이더 리비전이며 바뀌면 예전 깊이를 쓰지 않습니다.
+         * @param[in] LandscapeRevision 지형 그림자 LOD 리비전이며 바뀌면 예전 깊이를 쓰지 않습니다.
+         */
+        bool NeedsStaticRedraw(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision) const;
+
+        /**
+         * @brief 정적 캐스터 깊이 텍스처를 필요하면 만들고, 그 안의 타일 영역 타깃을 반환합니다.
+         * @return 텍스처를 만들지 못하면 깊이 뷰가 nullptr인 타깃입니다.
+         */
+        Renderer::FPassTarget GetStaticTarget(ID3D11Device* Device, Index_t Index);
+
+        /**
+         * @brief 정적 캐스터 깊이를 다시 그렸음을 기록합니다.
+         */
+        void CommitStaticCascade(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision);
+
+        /**
+         * @brief 아틀라스 블록에 복사할 정적 캐스터 깊이의 셰이더 리소스 뷰입니다.
+         */
+        ID3D11ShaderResourceView* GetStaticDepth(Index_t Index) const;
         void UnbindDepth(ID3D11DeviceContext* Context) const;
         Uint32 GetDirectionalShadowStart() const;
         Uint32 GetDirectionalShadowCount() const;
@@ -230,9 +307,10 @@ namespace Renderer {
          * @brief 광원 우선순위에 따라 그림자 타일과 캐스케이드·큐브 면 행렬을 구성합니다.
          * @param[in] Scene 광원과 그림자 생성 프리미티브를 조회할 렌더 장면입니다.
          * @param[in] Family 장면·카메라·출력 타깃·표시 플래그를 묶은 현재 뷰 요청입니다.
+         * @param[in] Visibility 이 뷰에서 미리 판정한 절두체 결과이며, 없으면 수신자를 직접 판정합니다.
          * @param[in,out] Stats 그림자 패스의 드로·할당 결과를 누적할 렌더 통계입니다.
          */
-        void Build(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, RenderCore::FRenderStats& Stats);
+        void Build(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, RenderCore::FRenderStats& Stats);
 
         /**
          * @brief 광원의 그림자 맵이 현재 뷰의 화면에 영향을 줄 수 있는지 검사합니다.
@@ -241,6 +319,12 @@ namespace Renderer {
          * @param[in] Casters 그림자를 만드는 프리미티브의 월드 경계 상자 목록입니다.
          * @return 유효한 수신 물체와 생성 물체가 모두 광원 범위에 있으면 true입니다.
          */
+        /**
+         * @brief 점·스포트 광원 타일마다 절두체 안 캐스터들의 해시를 계산합니다.
+         * @details 장면 캐스터 개정과 뷰 투영이 지난번과 같은 광원은 이전 해시를 재사용하고, 달라진 광원만 장면을 훑습니다.
+         */
+        void UpdateCasterSignatures(const Renderer::FScene& Scene);
+
         static bool AffectsView(const Engine::FLightSceneProxy& Light, std::span<const FBox> Receivers, std::span<const FBox> Casters);
 
         /**
@@ -305,6 +389,31 @@ namespace Renderer {
          * @brief 아틀라스 타일마다 마지막으로 그린 입력을 기억해 같은 입력이면 다시 그리지 않게 하는 캐시입니다.
          */
         Renderer::FShadowTileCache mTileCache{"Shadow tile", Core::FFrameAgeEviction{600}};
+
+        /**
+         * @brief 타일별로 마지막에 계산한 캐스터 해시입니다.
+         */
+        Core::TMap<Renderer::FShadowTileKey, FCasterSignature, Renderer::FShadowTileKeyHash> mCasterSignatures{};
+
+        /**
+         * @brief 방향광 캐스케이드 번호별로 마지막에 그린 상태입니다.
+         */
+        Core::TArray<FCascadeCache> mCascadeCache{};
+
+        /**
+         * @brief 이번 Build에서 읽은 장면의 정적 캐스터 개정입니다.
+         */
+        Core::FRevision mStaticCasterRevision{};
+
+        /**
+         * @brief 이번 Build에서 0번 외 캐스케이드를 정적·움직이는 캐스터로 나눠 그리는지 여부입니다.
+         */
+        bool mSplitStaticCasters{};
+
+        /**
+         * @brief BeginFrame마다 1씩 늘어 캐스케이드 갱신 차례를 정하는 프레임 번호입니다.
+         */
+        Uint64 mFrameNumber{};
 
         /**
          * @brief 미리보기에 표시할 광원별 아틀라스 타일 목록입니다.

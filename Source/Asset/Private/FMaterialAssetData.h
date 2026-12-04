@@ -53,7 +53,7 @@ namespace Asset {
          * @param[out] Error 실패 원인을 기록할 문자열입니다.
          * @return 모든 값을 수락하면 true이며 하나라도 유효하지 않으면 Error를 기록하고 false입니다.
          */
-        bool ApplyTo(Asset::UMaterial& Material, Core::FString& Error, Asset::FAssetManager* Assets = nullptr) const;
+        bool ApplyTo(Asset::UMaterial& Material, Core::FString& Error, Asset::FAssetManager* Assets = nullptr, bool DeferTextures = false) const;
 
         /**
          * @brief 재질 이름과 비어 있지 않은 셰이더·텍스처 경로가 프로젝트 경계 안에 있는지 검증합니다.

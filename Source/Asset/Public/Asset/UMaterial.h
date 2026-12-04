@@ -19,6 +19,7 @@
 #include "RenderCore/TConstantBuffer.h"
 
 #include <d3d11.h>
+#include <memory>
 #include <optional>
 #include <span>
 #include <wrl/client.h>
@@ -27,6 +28,8 @@
 namespace Asset {
 
     class FAssetManager;
+    class FAssetLoadHandle;
+    class UMaterialInstance;
     class UTexture2D;
 
     /** @brief 이름으로 연결하는 지형 레이어의 표면 텍스처와 반복 배율입니다. */
@@ -43,6 +46,17 @@ namespace Asset {
     UCLASS()
     class UMaterial : public CoreUObject::UObject {
         GENERATED_BODY()
+
+    private:
+        friend class Asset::FAssetManager;
+        friend class Asset::UMaterialInstance;
+
+        struct FTextureReference {
+            Core::FGuid mGuid{Core::FGuid::Null()};
+            mutable CoreUObject::TObjectRef<Asset::UTexture2D> mObject{};
+            mutable Core::FRevision mLastAttempt{};
+            mutable std::shared_ptr<Asset::FAssetLoadHandle> mPending{};
+        };
 
     public:
         /**
@@ -66,8 +80,8 @@ namespace Asset {
         const std::optional<Asset::FMaterialGraph>& GetMaterialGraph() const;
         const Asset::FMaterialGraphProgram& GetMaterialGraphProgram() const;
         Core::TStaticArray<FVector4, Asset::FMaterialGraph::MaxParameters> GetEffectiveGraphParameters() const;
-        Asset::UTexture2D* GetEffectiveGraphTexture(Index_t Slot) const;
-        bool SetMaterialGraph(const std::optional<Asset::FMaterialGraph>& Graph, Asset::FAssetManager& Assets, Core::FString& Error, Uint32& ErrorExpression);
+        Asset::UTexture2D* GetEffectiveGraphTexture(Index_t Slot, bool LoadNow = false) const;
+        bool SetMaterialGraph(const std::optional<Asset::FMaterialGraph>& Graph, Asset::FAssetManager& Assets, Core::FString& Error, Uint32& ErrorExpression, bool DeferTextures = false);
         void BindMaterialGraph(ID3D11DeviceContext* Context, ID3D11ShaderResourceView* DefaultTexture, ID3D11SamplerState* DefaultSampler, ID3D11SamplerState* ClampSampler) const;
 
         /**
@@ -213,7 +227,7 @@ namespace Asset {
          * @param[out] Error 실패 시 원인을 받을 문자열입니다.
          * @return 경로가 비어 있거나 에셋을 찾았으면 true, 로드에 실패하면 false입니다.
          */
-        bool ResolveTexture(Asset::FAssetManager& Assets, Core::FString& Error);
+        bool ResolveTexture(Asset::FAssetManager& Assets, Core::FString& Error) const;
 
         /**
          * @brief 필요한 GPU 자원을 생성하거나 변경된 상수를 업로드합니다.
@@ -221,7 +235,7 @@ namespace Asset {
          * @param[in] Context 상수 버퍼를 갱신할 Direct3D 11 장치 컨텍스트입니다.
          * @return 성공하면 true, 실패하면 false입니다.
          */
-        bool CreateResources(ID3D11Device* Device, ID3D11DeviceContext* Context);
+        bool CreateResources(ID3D11Device* Device, ID3D11DeviceContext* Context, float RequestedTexturePixels = 0.0f);
 
         /**
          * @brief 소유한 GPU 자원을 해제합니다.
@@ -359,14 +373,24 @@ namespace Asset {
         Asset::UTexture2D* GetReflectionTexture() const;
 
     private:
+        void DeferTextureResolution(Asset::FAssetManager& Assets);
+        void InvalidateTextureResolution();
+        void CancelTextureRequests() const;
+        void ResolveDeferredTextures() const;
+        Asset::UTexture2D* ResolveGraphTexture(const Asset::UMaterial::FTextureReference& Reference, bool LoadNow, bool& Pending) const;
         virtual const Asset::UMaterial* GetGraphSource() const;
         virtual Core::FRevision GetGraphOverridesRevision() const;
         virtual void ApplyGraphParameterOverrides(const Asset::FMaterialGraphProgram& Program, std::span<FVector4> Values) const;
-        virtual Asset::UTexture2D* GetGraphTextureOverride(const Core::FGuid& ParameterId) const;
+        virtual Asset::UTexture2D* GetGraphTextureOverride(const Core::FGuid& ParameterId, bool LoadNow, bool& Pending) const;
 
     private:
         Core::TArray<Asset::FLandscapeMaterialLayer> mLandscapeLayers{};
-        FLandscapeLayerTextures mLandscapeLayerTextures{}; ///< 머티리얼 순서의 알베도 네 장과 노멀 네 장입니다.
+        mutable FLandscapeLayerTextures mLandscapeLayerTextures{}; ///< 머티리얼 순서의 알베도 네 장과 노멀 네 장입니다.
+        std::weak_ptr<Asset::FAssetManager> mTextureAssets{};
+        mutable Core::FRevision mTextureLoadAttempt{};
+        mutable bool mTextureDependenciesResolved{true};
+        mutable bool mTextureResolutionFailed{};
+        mutable Core::TStaticArray<std::shared_ptr<Asset::FAssetLoadHandle>, 5 + LandscapeLayerCount * 2> mPendingTextures{};
 
         /**
          * @brief 머티리얼이 사용하는 셰이더 객체 참조입니다.
@@ -406,7 +430,7 @@ namespace Asset {
         /**
          * @brief 로드한 노멀 맵 텍스처의 비소유 주소입니다.
          */
-        CoreUObject::TObjectRef<Asset::UTexture2D> mNormalMapTexture{};
+        mutable CoreUObject::TObjectRef<Asset::UTexture2D> mNormalMapTexture{};
 
         /**
          * @brief 정반사 성분의 밝기 배율입니다.
@@ -435,7 +459,7 @@ namespace Asset {
         /**
          * @brief 기본색 텍스처의 비소유 주소입니다.
          */
-        CoreUObject::TObjectRef<Asset::UTexture2D> mBaseColorTexture{};
+        mutable CoreUObject::TObjectRef<Asset::UTexture2D> mBaseColorTexture{};
 
         /**
          * @brief 정반사 색상 값 또는 참조입니다.
@@ -476,7 +500,7 @@ namespace Asset {
         /**
          * @brief 정반사 텍스처 값 또는 참조입니다.
          */
-        CoreUObject::TObjectRef<Asset::UTexture2D> mSpecularTexture{};
+        mutable CoreUObject::TObjectRef<Asset::UTexture2D> mSpecularTexture{};
 
         /**
          * @brief 자체 발광 텍스처의 프로젝트 상대 경로 값 또는 참조입니다.
@@ -487,7 +511,7 @@ namespace Asset {
         /**
          * @brief 자체 발광 텍스처 값 또는 참조입니다.
          */
-        CoreUObject::TObjectRef<Asset::UTexture2D> mEmissiveTexture{};
+        mutable CoreUObject::TObjectRef<Asset::UTexture2D> mEmissiveTexture{};
 
         /**
          * @brief 환경 반사 텍스처의 프로젝트 상대 경로 값 또는 참조입니다.
@@ -498,7 +522,7 @@ namespace Asset {
         /**
          * @brief 환경 반사 텍스처 값 또는 참조입니다.
          */
-        CoreUObject::TObjectRef<Asset::UTexture2D> mReflectionTexture{};
+        mutable CoreUObject::TObjectRef<Asset::UTexture2D> mReflectionTexture{};
 
         /**
          * @brief GPU 상수 버퍼입니다.
@@ -508,10 +532,10 @@ namespace Asset {
         /**
          * @brief GPU 상수 버퍼 갱신 필요 여부입니다.
          */
-        bool mConstantsDirty{true};
+        mutable bool mConstantsDirty{true};
         std::optional<Asset::FMaterialGraph> mMaterialGraph{};
         Asset::FMaterialGraphProgram mMaterialGraphProgram{};
-        Core::TStaticArray<CoreUObject::TObjectRef<Asset::UTexture2D>, Asset::FMaterialGraph::MaxTextures> mGraphTextures{};
+        Core::TStaticArray<Asset::UMaterial::FTextureReference, Asset::FMaterialGraph::MaxTextures> mGraphTextures{};
         RenderCore::TConstantBuffer<Core::TStaticArray<float, Asset::FMaterialGraph::MaxParameters * 4>> mGraphParameters{};
         Core::FRevision mGraphRevision{};
         Core::FRevision mUploadedGraphRevision{};

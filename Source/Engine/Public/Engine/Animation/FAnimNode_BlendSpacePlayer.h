@@ -6,7 +6,10 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
+
 #include "CoreUObject/TObjectRef.h"
+#include "CoreUObject/TSoftObjectPtr.h"
 
 #include "Engine/Animation/FAnimNode_AssetPlayerBase.h"
 #include "Asset/Animation/UBlendSpace.h"
@@ -19,6 +22,10 @@ namespace Engine {
      * 길이가 다른 Walk와 Run도 발이 같은 위상에서 섞입니다. 정규화 위치는 가중치를 적용한 샘플 길이의 합으로 진행합니다.
      */
     struct FAnimNode_BlendSpacePlayer : public Engine::FAnimNode_AssetPlayerBase {
+    public:
+        FAnimNode_BlendSpacePlayer() = default;
+        explicit FAnimNode_BlendSpacePlayer(Core::FString Path);
+
     public:
         void Initialize(Engine::UAnimInstance& AnimInstance) override;
 
@@ -72,6 +79,8 @@ namespace Engine {
         Engine::FAnimFloatLink mXInput{};
 
     private:
+        CoreUObject::TSoftObjectPtr<const Asset::UBlendSpace> mBlendSpacePath{};
+        Asset::FDeferredAssetLoad mAssetLoad{};
 
         /**
          * @brief 모든 샘플이 공유하는 0~1 재생 위치입니다.

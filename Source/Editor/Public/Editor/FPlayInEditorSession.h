@@ -7,6 +7,7 @@
 #pragma once
 
 #include "CoreUObject/TObjectRef.h"
+#include "Core/FEditorPlayChannel.h"
 #include "Core/Literals/QuantityTypes.h"
 
 #include "Editor/FEditorContext.h"
@@ -17,10 +18,17 @@ namespace Engine {
     class UEngine;
 }
 
+namespace Game {
+    class FServerSession;
+}
+
 namespace Editor {
 
     class FEditorViewport;
     class FPlayInEditorWindow;
+    class FMultiplayerPlaySession;
+
+    inline constexpr Uint32 MaxMultiplayerPlayClients{4};
 
     /**
      * @brief 편집 월드 복제와 PIE 실행 세션의 수명 관리를 담당합니다.
@@ -60,6 +68,11 @@ namespace Editor {
              * @brief PIE를 일시 정지 상태로 시작할지 나타냅니다.
              */
             bool mStartPaused{};
+
+            bool mMultiplayer{};
+            Uint32 mClientCount{2};
+            bool mListenServer{};
+            bool mServerDebugDrawing{};
         };
 
         /** @brief 에디터에 복제한 월드의 실행 모드입니다. */
@@ -134,7 +147,7 @@ namespace Editor {
          * @brief PIE 실행을 종료하고 복제 월드와 객체 대응표를 정리한 뒤 편집 상태를 복원합니다.
          * @return 요청한 처리를 완료하면 true, 실패하면 false입니다.
          */
-        bool Stop();
+        bool Stop(bool WaitForMultiplayer = false);
 
         /**
          * @brief PIE 월드의 실행을 일시정지하거나 재개합니다.
@@ -154,6 +167,8 @@ namespace Editor {
          * @brief PIE 월드의 유효성을 검사하고 지연된 종료 요청을 처리합니다.
          */
         void Update();
+        void UpdateMultiplayer();
+        void TickListenServer(bool AfterWorldTick, float DeltaTime);
 
         /**
          * @brief PIE 게임 뷰포트에 프레임 입력과 경과 시간을 전달합니다.
@@ -167,6 +182,17 @@ namespace Editor {
          * @return 검사 조건을 만족하면 true, 그렇지 않으면 false입니다.
          */
         bool IsActive() const;
+        bool IsMultiplayerActive() const;
+        bool IsListenServerActive() const;
+        Core::FString GetMultiplayerStatus() const;
+
+        void SetInspectingServer(bool Inspect);
+        bool IsInspectingServer() const;
+        void SelectServerActor(const Core::FGuid& ActorId);
+        const Core::FEditorPlayChannel::FActorState* GetSelectedServerActor() const;
+        const Core::FEditorPlayChannel::FWorldSnapshot& GetServerWorld() const;
+        const Core::FEditorPlayChannel::FWorldSnapshot* GetServerDebugSnapshot() const;
+        void SetServerDebugDrawing(bool Enabled);
 
         bool IsSimulating() const;
 
@@ -215,6 +241,11 @@ namespace Editor {
         CoreUObject::TObjectRef<CoreUObject::UObject> FindEditorObject(CoreUObject::TObjectRef<CoreUObject::UObject> Duplicate) const;
 
     private:
+        bool StartMultiplayer();
+        Core::FString GetSavedMultiplayerScene(Core::FString& Error) const;
+        bool StartListenServer(const Core::FString& Scene, Core::FString& Error);
+
+    private:
         static const Core::FTime mDefaultStep;
 
         /**
@@ -228,6 +259,12 @@ namespace Editor {
          * @brief 별도 PIE 실행 창의 소유 객체입니다.
          */
         std::unique_ptr<Editor::FPlayInEditorWindow> mPlayWindow{};
+        std::unique_ptr<Editor::FMultiplayerPlaySession> mMultiplayerSession{};
+        std::unique_ptr<Game::FServerSession> mListenServer{};
+        Core::FGuid mSelectedServerActor{Core::FGuid::Null()};
+        bool mInspectServer{};
+        std::filesystem::path mDedicatedEditorScenePath{};
+        Core::FString mDedicatedScene{};
 
         /**
          * @brief 월드 조회와 실행을 제공하는 엔진의 비소유 주소입니다.

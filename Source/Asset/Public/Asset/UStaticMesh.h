@@ -9,14 +9,18 @@
 #include "Core/Types.h"
 #include "CoreUObject/UObject.h"
 #include "Asset/FMeshData.h"
+#include "Asset/FMeshSimplifier.h"
 #include "RenderCore/TIndexBuffer.h"
+#include "RenderCore/TShaderVertexBuffer.h"
 #include "RenderCore/TVertexBuffer.h"
 #include "PhysicsRuntime/FKAggregateGeom.h"
 #include "PhysicsRuntime/FKConvexElem.h"
 
 #include <d3d11.h>
 #include <filesystem>
+#include <cstddef>
 #include <memory>
+#include <span>
 #include "UStaticMesh.generated.h"
 
 namespace PhysicsRuntime {
@@ -133,6 +137,71 @@ namespace Asset {
         Uint32 GetIndexCount() const;
 
         /**
+         * @brief GPU 정점 버퍼의 정점 수를 반환합니다.
+         * @details 모든 속성이 같은 정점을 합쳐서 만들므로 CPU 정점 수(GetVertexCount)보다 작을 수 있습니다. CreateResources 이후에 유효합니다.
+         * @return GPU 정점 수입니다.
+         */
+        Uint32 GetGpuVertexCount() const;
+
+        /**
+         * @brief GPU 정점마다 그 정점을 만든 CPU 정점 번호를 반환합니다.
+         * @details 메시 밖에서 정점별 GPU 데이터(스킨 가중치, 천 매핑)를 만들 때 같은 순서로 모으는 데 씁니다. CreateResources 이후에 유효합니다.
+         * @return 길이가 GetGpuVertexCount()인 CPU 정점 번호 배열입니다.
+         */
+        std::span<const Uint32> GetGpuVertexSources() const;
+
+        /**
+         * @brief 정점을 합칠 때 함께 비교할 정점별 추가 속성을 지정합니다.
+         * @details 스켈레탈 메시는 위치·법선·UV가 같아도 본 가중치가 다르면 합치면 안 되므로 가중치 바이트를 넘깁니다.
+         *          값이 바뀌면 GPU 자원을 해제해 다음 CreateResources에서 다시 만듭니다.
+         * @param[in] Attributes 정점 수 × Stride 바이트의 추가 속성입니다.
+         * @param[in] Stride 정점 하나의 추가 속성 바이트 수입니다.
+         * @return 값이 바뀌어 GPU 자원을 해제했으면 true입니다.
+         */
+        bool SetVertexWeldAttributes(Core::TArray<std::byte> Attributes, Uint32 Stride);
+
+        /**
+         * @brief 정점을 합칠 때 비교할 추가 속성이 지정되어 있는지 반환합니다.
+         * @return SetMeshData 이후 SetVertexWeldAttributes를 호출했으면 true입니다.
+         */
+        bool HasVertexWeldAttributes() const;
+
+        /**
+         * @brief GPU 인덱스 버퍼에 들어 있는 LOD 수를 반환합니다.
+         * @details LOD 0은 원본이고, 1부터는 같은 정점 버퍼를 쓰며 삼각형을 대략 절반씩 줄인 인덱스 구간입니다. CreateResources 이후에 유효합니다.
+         * @return 1 이상의 LOD 수입니다.
+         */
+        Uint32 GetLodCount() const;
+
+        /**
+         * @brief LOD가 원래 표면에서 가장 멀리 벗어난 거리를 반환합니다.
+         * @details 렌더러는 이 거리가 화면에서 몇 픽셀인지로 LOD를 고릅니다(언리얼 StaticMesh.cpp:3064의 MaxDeviation과 같은 역할).
+         * @param[in] Lod LOD 번호입니다.
+         * @return 메시 로컬 단위 거리이며 LOD 0은 0입니다.
+         */
+        float GetLodError(Index_t Lod) const;
+
+        /**
+         * @brief LOD에서 서브메시가 그릴 인덱스 구간을 반환합니다.
+         * @param[in] Lod LOD 번호입니다.
+         * @param[in] SubMeshIndex 서브메시 번호입니다.
+         * @return 시작 인덱스와 인덱스 수입니다.
+         */
+        Core::TStaticArray<Uint32, 2> GetLodSubMeshRange(Index_t Lod, Index_t SubMeshIndex) const;
+
+        /**
+         * @brief 단순화로 LOD를 만들지 정합니다. 지형처럼 자체 LOD가 있는 메시는 끕니다.
+         * @param[in] Enabled LOD를 만들면 true입니다.
+         */
+        void SetGeneratedLodsEnabled(bool Enabled);
+
+        /**
+         * @brief 단순화할 때 서로 합쳐도 되는지 비교할 CPU 정점별 본 영향을 지정합니다.
+         * @param[in] Influences CPU 정점 수만큼의 본 영향이며, 비우면 위치만 봅니다.
+         */
+        void SetLodInfluences(Core::TArray<Asset::FVertexInfluence> Influences);
+
+        /**
          * @brief 메시에 포함된 UV 채널 수를 반환합니다.
          * @return 메시에 포함된 UV 채널 수를 나타내는 정수 값입니다.
          */
@@ -180,12 +249,37 @@ namespace Asset {
          */
         std::size_t GetResourceBytes() const;
 
+        /**
+         * @brief 위치 버퍼(정점당 float3)를 컴퓨트 셰이더가 읽는 raw 뷰를 반환합니다.
+         * @return 버퍼가 없으면 nullptr입니다.
+         */
+        ID3D11ShaderResourceView* GetPositionShaderResourceView() const;
+
+        /**
+         * @brief 법선·탄젠트 버퍼(정점당 float3 + float4)를 컴퓨트 셰이더가 읽는 raw 뷰를 반환합니다.
+         * @return 버퍼가 없으면 nullptr입니다.
+         */
+        ID3D11ShaderResourceView* GetTangentShaderResourceView() const;
+
+        /**
+         * @brief UV·색상 버퍼를 입력 슬롯 2~3에, 인덱스 버퍼를 함께 연결합니다.
+         * @details 위치·법선 슬롯을 스킨 캐시 출력으로 채울 때 사용합니다.
+         * @param[in] Context 바인딩할 장치 컨텍스트입니다.
+         */
+        void BindAttributes(ID3D11DeviceContext* Context) const;
+
     private:
         /**
          * @brief 원소 타입 T를 담는 불변 정점 버퍼입니다.
          */
         template <typename T>
         using TMeshVertexBuffer = RenderCore::TVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
+
+        /**
+         * @brief 컴퓨트 셰이더도 읽을 수 있는 불변 정점 버퍼입니다.
+         */
+        template <typename T>
+        using TMeshShaderVertexBuffer = RenderCore::TShaderVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
 
     private:
         /**
@@ -218,12 +312,12 @@ namespace Asset {
         /**
          * @brief 정점 위치를 보관하는 소유 GPU 버퍼입니다.
          */
-        TMeshVertexBuffer<Core::TStaticArray<float, 3>> mPositionBuffer{};
+        TMeshShaderVertexBuffer<Core::TStaticArray<float, 3>> mPositionBuffer{};
 
         /**
          * @brief 정점 법선과 탄젠트를 보관하는 소유 GPU 버퍼입니다.
          */
-        TMeshVertexBuffer<Core::TStaticArray<float, 7>> mTangentBuffer{};
+        TMeshShaderVertexBuffer<Core::TStaticArray<float, 7>> mTangentBuffer{};
 
         /**
          * @brief 정점별 UV 채널을 보관하는 소유 GPU 버퍼이며 정점 하나가 채널 수만큼의 원소를 차지합니다.
@@ -239,6 +333,54 @@ namespace Asset {
          * @brief 삼각형 인덱스를 보관하는 소유 GPU 버퍼입니다.
          */
         RenderCore::TIndexBuffer<Uint32> mIndexBuffer{};
+
+        /**
+         * @brief 한 LOD의 오차와 서브메시별 인덱스 구간입니다.
+         */
+        struct FMeshLod {
+            float mError{}; ///< 원래 표면에서 벗어난 최대 거리이며 메시 로컬 단위입니다.
+
+            Core::TArray<Core::TStaticArray<Uint32, 2>> mSubMeshRanges{}; ///< 서브메시 순서의 시작 인덱스와 인덱스 수입니다.
+        };
+
+        /**
+         * @brief 원본(LOD 0) 인덱스 뒤에 단순화한 LOD 인덱스를 이어 붙입니다.
+         * @param[in] Positions 합친 GPU 정점 위치입니다.
+         * @param[in] Sources GPU 정점마다 그 정점을 만든 CPU 정점 번호입니다.
+         * @param[in,out] Indices 합친 GPU 정점 번호의 원본 인덱스이며 LOD 인덱스가 뒤에 추가됩니다.
+         * @return LOD 0을 포함한 LOD 목록입니다.
+         */
+        Core::TArray<FMeshLod> BuildLods(std::span<const Core::TStaticArray<float, 3>> Positions, std::span<const Uint32> Sources, Core::TArray<Uint32>& Indices) const;
+
+        /**
+         * @brief GPU 정점마다 그 정점을 만든 CPU 정점 번호입니다.
+         */
+        Core::TArray<Uint32> mGpuVertexSources{};
+
+        /**
+         * @brief GPU 인덱스 버퍼에 들어 있는 LOD이며 0번이 원본입니다.
+         */
+        Core::TArray<FMeshLod> mLods{};
+
+        /**
+         * @brief 단순화할 때 비교할 CPU 정점별 본 영향입니다.
+         */
+        Core::TArray<Asset::FVertexInfluence> mLodInfluences{};
+
+        /**
+         * @brief 단순화로 LOD를 만들지 여부입니다.
+         */
+        bool mGeneratedLodsEnabled{true};
+
+        /**
+         * @brief 정점을 합칠 때 함께 비교할 정점별 추가 속성 바이트입니다.
+         */
+        Core::TArray<std::byte> mWeldAttributes{};
+
+        /**
+         * @brief mWeldAttributes에서 정점 하나가 차지하는 바이트 수입니다.
+         */
+        Uint32 mWeldAttributeStride{};
     };
 
 }

@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Core/ReflectionMacros.h"
+#include "Core/FEditorPlayChannel.h"
 #include "Core/Literals/AngleFunctions.h"
 #include "Engine/FViewportClient.h"
 #include "Editor/Gizmo.h"
@@ -71,6 +72,7 @@ namespace Editor {
          * @param[in] Context 새 비소유 컨텍스트이며 nullptr이면 기존 연결을 유지합니다.
          */
         void SetEditorContext(Editor::FEditorContext* Context);
+        void SetServerDebugSnapshot(const Core::FEditorPlayChannel::FWorldSnapshot* Snapshot);
 
         void SetLandscapeWidget(Editor::FLandscapeWidget* Widget);
         void ReleaseLandscapeInput(const Engine::FSceneViewport* Viewport);
@@ -444,6 +446,7 @@ namespace Editor {
          * @brief 연결된 공통 편집 컨텍스트입니다.
          */
         Editor::FEditorContext* mContext{};
+        const Core::FEditorPlayChannel::FWorldSnapshot* mServerDebugSnapshot{};
         Editor::FLandscapeWidget* mLandscapeWidget{};
 
         /**

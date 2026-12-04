@@ -5,6 +5,7 @@
 #include "Engine/Collision/FHitResult.h"
 #include "Engine/Component/USceneComponent.h"
 #include "Engine/UWorld.h"
+#include "Engine/UWorldSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -51,13 +52,61 @@ namespace Engine {
 		Engine::UWorld* World{GetWorld()};
 		const Core::FTime FrameTime{Core::FTime::FromBase(DeltaTime)};
 
-		if (World == nullptr || (World->GetWorldType() != Engine::EWorldType::Game && World->GetWorldType() != Engine::EWorldType::PIE) || !HasBegunPlay() || ShouldSkipUpdate(FrameTime)) {
+		if (mNetworkDriven || World == nullptr || (World->GetWorldType() != Engine::EWorldType::Game && World->GetWorldType() != Engine::EWorldType::PIE) || !HasBegunPlay() || ShouldSkipUpdate(FrameTime)) {
 			return;
 		}
 
-		const FVector InputVector{ConsumeInputVector()};
 		Engine::UWorld::FDispatchScope Scope{World};
+		SimulateMove(DeltaTime, ConsumeInputVector());
+	}
 
+	void UCharacterMovementComponent::SetNetworkDriven(bool Enabled) {
+		mNetworkDriven = Enabled;
+	}
+
+	void UCharacterMovementComponent::SimulateNetworkMove(float DeltaTime, const FVector& InputVector) {
+		Engine::UWorld* World{GetWorld()};
+		if (World == nullptr) {
+			return;
+		}
+
+		const auto* Settings{World->GetWorldSettings()};
+		const float StepTime{Settings != nullptr ? DeltaTime * Settings->GetTimeDilation() : DeltaTime};
+		if (ShouldSkipUpdate(Core::FTime::FromBase(StepTime))) {
+			return;
+		}
+
+		Engine::UWorld::FDispatchScope Scope{World};
+		AddInputVector(InputVector);
+		SimulateMove(StepTime, ConsumeInputVector());
+	}
+
+	Engine::FCharacterMoveState UCharacterMovementComponent::GetMoveState() const {
+		const auto* Updated{GetUpdatedComponent()};
+		return {Updated != nullptr ? Updated->GetTransform() : FTransform{}, GetVelocity(), mWalkingFloorNormal, mMovementMode};
+	}
+
+	bool UCharacterMovementComponent::ApplyMoveState(const Engine::FCharacterMoveState& State) {
+		auto* Updated{GetUpdatedComponent()};
+		if (Updated == nullptr || !Updated->SetTransform(State.mTransform) || !SetVelocity(State.mVelocity)) {
+			return false;
+		}
+
+		mMovementMode = State.mMovementMode;
+		mWalkingFloorNormal = State.mFloorNormal;
+		return true;
+	}
+
+	bool UCharacterMovementComponent::ApplyReplicatedMovement(const FVector& Velocity, Engine::EMovementMode Mode) {
+		if (!SetVelocity(Velocity)) {
+			return false;
+		}
+
+		mMovementMode = Mode;
+		return true;
+	}
+
+	void UCharacterMovementComponent::SimulateMove(float DeltaTime, const FVector& InputVector) {
 		switch (mMovementMode) {
 			case Engine::EMovementMode::Walking:
 				SimulateWalking(DeltaTime, InputVector);
@@ -75,6 +124,8 @@ namespace Engine {
 	}
 
 	void UCharacterMovementComponent::EndPlay() {
+		mNetworkDriven = false;
+		mSprinting = false;
 		StopMovementImmediately();
 		Engine::UPawnMovementComponent::EndPlay();
 	}
@@ -129,6 +180,23 @@ namespace Engine {
 
 	float UCharacterMovementComponent::GetMaxWalkSpeed() const {
 		return mMaxWalkSpeed;
+	}
+
+	bool UCharacterMovementComponent::SetMaxSprintSpeed(float Speed) {
+		if (!std::isfinite(Speed) || Speed < 0.0f) {
+			return false;
+		}
+
+		mMaxSprintSpeed = Speed;
+		return true;
+	}
+
+	void UCharacterMovementComponent::SetSprinting(bool Sprinting) {
+		mSprinting = Sprinting;
+	}
+
+	float UCharacterMovementComponent::GetMaxGroundSpeed() const {
+		return mSprinting ? std::max(mMaxWalkSpeed, mMaxSprintSpeed) : mMaxWalkSpeed;
 	}
 
 	bool UCharacterMovementComponent::SetMaxWalkSpeed(float Speed) {
@@ -281,7 +349,7 @@ namespace Engine {
 		FVector HorizontalVelocity{Velocity.x, Velocity.y, 0.0f};
 
 		if (HorizontalInput.LengthSquared() > 0.0001f) {
-			const FVector DesiredVelocity{HorizontalInput * mMaxWalkSpeed};
+			const FVector DesiredVelocity{HorizontalInput * GetMaxGroundSpeed()};
 			const FVector VelocityDelta{DesiredVelocity - HorizontalVelocity};
 			const float MaxChange{mMaxAcceleration * DeltaTime};
 			HorizontalVelocity += VelocityDelta.ClampedLength(MaxChange);
@@ -291,7 +359,7 @@ namespace Engine {
 			HorizontalVelocity = CurrentSpeed > 0.0001f ? HorizontalVelocity * (NextSpeed / CurrentSpeed) : FVector{};
 		}
 
-		HorizontalVelocity = HorizontalVelocity.ClampedLength(mMaxWalkSpeed);
+		HorizontalVelocity = HorizontalVelocity.ClampedLength(GetMaxGroundSpeed());
 		Velocity.x = HorizontalVelocity.x;
 		Velocity.y = HorizontalVelocity.y;
 		Velocity.z = 0.0f;
@@ -368,11 +436,11 @@ namespace Engine {
 		FVector HorizontalVelocity{Velocity.x, Velocity.y, 0.0f};
 
 		if (HorizontalInput.LengthSquared() > 0.0001f && mAirControl > 0.0f) {
-			const FVector DesiredVelocity{HorizontalInput * mMaxWalkSpeed};
+			const FVector DesiredVelocity{HorizontalInput * GetMaxGroundSpeed()};
 			const FVector VelocityDelta{DesiredVelocity - HorizontalVelocity};
 			const float MaxChange{mMaxAcceleration * mAirControl * DeltaTime};
 			HorizontalVelocity += VelocityDelta.ClampedLength(MaxChange);
-			HorizontalVelocity = HorizontalVelocity.ClampedLength(mMaxWalkSpeed);
+			HorizontalVelocity = HorizontalVelocity.ClampedLength(GetMaxGroundSpeed());
 		}
 
 		const float WorldGravityZ{GetWorld() != nullptr ? GetWorld()->GetGravityZ() : -StandardGravityZ};

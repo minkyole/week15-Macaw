@@ -29,6 +29,7 @@ namespace Engine {
 
         // 그래프를 다시 초기화하면 시뮬레이션도 처음 자세에서 다시 시작한다.
         mSimulation.reset();
+        mSimulationFailed = false;
         mPendingDeltaTime = {};
     }
 
@@ -55,20 +56,14 @@ namespace Engine {
         }
 
         // 에셋은 한 번만 읽는다. 실패하면 그래프를 다시 초기화할 때까지 시도하지 않는다.
+        if (mSimulationFailed) {
+            return false;
+        }
+
+        mAsset = mAssetLoad.Resolve<PhysicsRuntime::UPhysicsAsset>(Assets, mPhysicsAssetPath);
+
         if (mAsset == nullptr) {
-            if (mLoadAttempted) {
-                return false;
-            }
-
-            mLoadAttempted = true;
-
-            Core::FString Error{};
-
-            mAsset = Assets->LoadPhysicsAsset(Core::FilePath::FromUtf8(mPhysicsAssetPath), Error);
-
-            if (mAsset == nullptr) {
-                return false;
-            }
+            return false;
         }
 
         const auto& Bones{Skeleton->GetBones()};
@@ -90,7 +85,7 @@ namespace Engine {
 
         if (!Simulation->Initialize(*Runtime, *mAsset, GetBoneWorld, Component->GetTransform().mScale)) {
             // 만들 수 없는 에셋은 다시 시도하지 않는다.
-            mAsset = nullptr;
+            mSimulationFailed = true;
 
             return false;
         }

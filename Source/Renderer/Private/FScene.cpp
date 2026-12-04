@@ -18,7 +18,6 @@
 #include "Engine/Landscape/FLandscapeComponentSceneProxy.h"
 #include "Engine/Landscape/ULandscapeComponent.h"
 #include "FScenePrimitive.h"
-#include "FVertexFactory.h"
 #include "Core/Base/ErrorHandler.h"
 
 #include <algorithm>
@@ -169,24 +168,10 @@ namespace Renderer {
             return;
         }
 
-        // 공유 형상 버퍼 외에 스킨 정점 버퍼도 같은 장치에서 준비합니다.
         const auto* Skinned{Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Proxy)};
         Asset::USkeletalMesh* SkeletalMesh{Skinned != nullptr ? Skinned->GetSkeletalMesh() : nullptr};
-        if (SkeletalMesh != nullptr && (Proxy->mMesh != SkeletalMesh->GetGeometry() || Skinned->GetSkinMatrices().size() < SkeletalMesh->GetSkinMatrixCount() || !SkeletalMesh->CreateResources(mDevice))) {
-            Core::ErrorHandler::Report("SkeletalMesh", "Cannot prepare skeletal mesh resources or pose", Core::ErrorHandler::EErrorLevel::Error);
-
-            return;
-        }
-
-        if (Proxy->mMesh != nullptr && !Proxy->mMesh->CreateResources(mDevice)) {
-            Core::ErrorHandler::Report("Mesh", "Cannot create project mesh resources", Core::ErrorHandler::EErrorLevel::Error);
-
-            return;
-        }
-
-        // 공유 메시 버퍼 외에 높이맵처럼 정점 처리 방식에 따라 필요한 GPU 리소스를 준비합니다.
-        if (!Renderer::FVertexFactory::Get(Proxy->GetVertexFactoryType()).CreateResources(mDevice, *Proxy)) {
-            Core::ErrorHandler::Report("Renderer", "Cannot create vertex factory resources", Core::ErrorHandler::EErrorLevel::Error);
+        if (SkeletalMesh != nullptr && (Proxy->mMesh != SkeletalMesh->GetGeometry() || Skinned->GetSkinMatrices().size() < SkeletalMesh->GetSkinMatrixCount())) {
+            Core::ErrorHandler::Report("SkeletalMesh", "Invalid skeletal mesh geometry or pose", Core::ErrorHandler::EErrorLevel::Error);
 
             return;
         }
@@ -236,13 +221,17 @@ namespace Renderer {
         const Core::FGuid Id{Proxy->mId};
         const auto Position{mIndices.find(Id)};
         bool CasterChanged{IsShadowCaster(*Proxy)};
+        bool StaticCasterChanged{};
 
         if (Position != mIndices.end()) {
             Renderer::FScenePrimitive& Primitive{mPrimitives[Position->second]};
 
             // 같은 GUID의 프록시를 교체할 때 기존 렌더 항목의 GPU 버퍼를 재사용합니다.
             CasterChanged = CasterChanged || IsShadowCaster(*Primitive.mProxy);
+            StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
             Primitive.mProxy = std::move(Proxy);
+            StaticCasterChanged = StaticCasterChanged || (IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive));
+            Primitive.mShadowRevision = Core::FRevision::Next();
             Primitive.mLandscapeHeightmapConstants = std::move(LandscapeHeightmapConstants);
             Primitive.mLandscapeHoleMask = std::move(LandscapeHoleMask);
 
@@ -254,12 +243,17 @@ namespace Renderer {
 
             Upload(Primitive);
 
+            StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
             mIndices.emplace(Id, mPrimitives.size());
             mPrimitives.push_back(std::move(Primitive));
         }
 
         if (CasterChanged) {
             mCasterRevision = Core::FRevision::Next();
+        }
+
+        if (StaticCasterChanged) {
+            mStaticCasterRevision = Core::FRevision::Next();
         }
     }
 
@@ -281,12 +275,56 @@ namespace Renderer {
 
         Primitive.mProxy->mWorld = World;
         Primitive.mProxy->mBounds = Bounds;
+        Primitive.mShadowRevision = Core::FRevision::Next();
 
         Upload(Primitive);
 
         if (IsShadowCaster(*Primitive.mProxy)) {
             mCasterRevision = Core::FRevision::Next();
+
+            // 처음 움직인 정적 캐스터는 정적 그림자 캐시에 남은 예전 모습을 지우고 이후로는 동적으로 그립니다.
+            if (!IsMovableCaster(Primitive)) {
+                mStaticCasterRevision = Core::FRevision::Next();
+            }
         }
+
+        Primitive.mMoved = true;
+    }
+
+    /**
+     * @brief 이미 등록된 스키닝 프리미티브의 포즈만 프록시를 다시 만들지 않고 갱신합니다.
+     */
+    bool Renderer::FScene::UpdateSkinnedPose(const Core::FGuid& Id, std::span<const FMatrix> SkinMatrices, Core::FRevision PoseRevision, const FBox& Bounds) {
+        const auto Position{mIndices.find(Id)};
+
+        if (Position == mIndices.end()) {
+            return false;
+        }
+
+        Renderer::FScenePrimitive& Primitive{mPrimitives[Position->second]};
+        const auto* Skinned{Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Primitive.mProxy)};
+
+        // 정점 처리 방식이 바뀌거나 본 수가 모자라면 프록시를 새로 만들어야 하므로 호출자에게 맡깁니다.
+        if (Skinned == nullptr || !PoseRevision.IsValid() || SkinMatrices.size() < Skinned->GetSkeletalMesh()->GetSkinMatrixCount()) {
+            return false;
+        }
+
+        // 장면이 프록시를 소유하므로 포즈 필드만 교체해도 다른 참조에 영향을 주지 않습니다.
+        auto& Proxy{static_cast<Engine::FSkeletalMeshSceneProxy&>(*Primitive.mProxy)};
+        Proxy.SetPose(SkinMatrices, PoseRevision);
+        Proxy.mBounds = Bounds;
+        Primitive.mShadowRevision = Core::FRevision::Next();
+
+        if (!UploadSkinning(Primitive, &Proxy)) {
+            Primitive.mObjectBuffer.Reset();
+            Core::ErrorHandler::Report("SkeletalMesh", "Cannot upload skeletal pose", Core::ErrorHandler::EErrorLevel::Error);
+        }
+
+        if (IsShadowCaster(Proxy)) {
+            mCasterRevision = Core::FRevision::Next();
+        }
+
+        return true;
     }
 
     /**
@@ -303,6 +341,10 @@ namespace Renderer {
 
         if (IsShadowCaster(*mPrimitives[Index].mProxy)) {
             mCasterRevision = Core::FRevision::Next();
+
+            if (!IsMovableCaster(mPrimitives[Index])) {
+                mStaticCasterRevision = Core::FRevision::Next();
+            }
         }
 
         if (Index + 1 != mPrimitives.size()) {
@@ -369,6 +411,71 @@ namespace Renderer {
      */
     bool Renderer::FScene::IsShadowCaster(const Engine::FPrimitiveSceneProxy& Proxy) {
         return Proxy.mCastShadow && !Proxy.mSprite.has_value() && !Proxy.mText.has_value();
+    }
+
+    bool Renderer::FScene::IsShadowDepthCaster(const Renderer::FScenePrimitive& Primitive) {
+        return IsShadowCaster(*Primitive.mProxy) && Primitive.mProxy->mParticles == nullptr;
+    }
+
+    bool Renderer::FScene::IsMovableCaster(const Renderer::FScenePrimitive& Primitive) {
+        const Engine::EVertexFactoryType FactoryType{Primitive.mProxy->GetVertexFactoryType()};
+
+        return Primitive.mMoved || FactoryType == Engine::EVertexFactoryType::Skinned || FactoryType == Engine::EVertexFactoryType::SkinCached;
+    }
+
+    /**
+     * @brief 정적 캐스터와 그 머티리얼 블렌드 모드 변경을 반영한 리비전을 반환합니다.
+     */
+    Core::FRevision Renderer::FScene::GetStaticCasterRevision(Uint32* StaticCasterCount) const {
+        Core::FRevision Revision{mStaticCasterRevision};
+        Uint32 Count{};
+
+        const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
+            if (Material != nullptr && Material->GetBlendModeRevision().GetValue() > Revision.GetValue()) {
+                Revision = Material->GetBlendModeRevision();
+            }
+        }};
+
+        for (const Renderer::FScenePrimitive& Primitive : mPrimitives) {
+            if (!IsShadowCaster(*Primitive.mProxy) || IsMovableCaster(Primitive)) {
+                continue;
+            }
+
+            ++Count;
+
+            if (Primitive.mProxy->mMaterial != nullptr) {
+                IncludeMaterial(Primitive.mProxy->mMaterial.Get());
+            } else {
+                for (const auto& Material : Primitive.mProxy->mMaterials) {
+                    IncludeMaterial(Material.Get());
+                }
+            }
+        }
+
+        if (StaticCasterCount != nullptr) {
+            *StaticCasterCount = Count;
+        }
+
+        return Revision;
+    }
+
+    Uint64 Renderer::FScene::GetShadowStateRevision(const Renderer::FScenePrimitive& Primitive) {
+        Uint64 Revision{Primitive.mShadowRevision.GetValue()};
+        const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
+            if (Material != nullptr) {
+                Revision = std::max(Revision, Material->GetBlendModeRevision().GetValue());
+            }
+        }};
+
+        if (Primitive.mProxy->mMaterial != nullptr) {
+            IncludeMaterial(Primitive.mProxy->mMaterial.Get());
+        } else {
+            for (const auto& Material : Primitive.mProxy->mMaterials) {
+                IncludeMaterial(Material.Get());
+            }
+        }
+
+        return Revision;
     }
 
     /**
@@ -441,17 +548,19 @@ namespace Renderer {
 
         // 각 본의 위치 변환과 법선 역전치를 함께 올려 비균일 스케일도 처리합니다.
         // 한 원소의 배치(행렬 2개)는 Skinning.hlsl의 FSkinBone과 일치해야 합니다.
-        Core::TArray<Core::TStaticArray<FMatrix, 2>> Bones{};
+        // 셰이더는 법선 행렬의 3×3만 쓰므로 4×4 역행렬 대신 3×3 역전치만 구하고, 배열은 매 업로드마다 재사용합니다.
+        Core::TArray<Core::TStaticArray<FMatrix, 2>>& Bones{mSkinUploadScratch};
+        Bones.clear();
         Bones.reserve(Skinned->GetSkinMatrices().size());
 
         for (const FMatrix& Skin : Skinned->GetSkinMatrices()) {
-            FMatrix Inverse{};
+            FMatrix Normal{};
 
-            if (!Skin.IsFinite() || !Skin.TryInverse(Inverse) || !Inverse.IsFinite()) {
+            if (!Skin.IsFinite() || !Skin.TryGetNormalTransform(Normal)) {
                 return false;
             }
 
-            Bones.push_back({Skin, Inverse.Transposed()});
+            Bones.push_back({Skin, Normal});
         }
 
         if (Bones.empty() || Bones.size() > 100000) {

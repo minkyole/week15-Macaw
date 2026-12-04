@@ -12,8 +12,6 @@
 #include <memory>
 
 namespace Asset {
-    class UAnimSequence;
-    class UBlendSpace;
     struct FAnimGraphNode;
 }
 
@@ -119,16 +117,6 @@ namespace Engine {
          * @brief 노드 종류의 기본값을 찾을 파라미터 설명입니다.
          */
         const Core::TArray<Engine::FAnimGraphParameterInfo>* mParameters{};
-
-        /**
-         * @brief 시퀀스 경로를 로드합니다.
-         */
-        std::function<const Asset::UAnimSequence*(const Core::FString&)> mLoadSequence{};
-
-        /**
-         * @brief 블렌드 스페이스 경로를 로드합니다.
-         */
-        std::function<const Asset::UBlendSpace*(const Core::FString&)> mLoadBlendSpace{};
     };
 
     /**

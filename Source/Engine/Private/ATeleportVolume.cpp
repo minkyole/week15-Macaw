@@ -372,7 +372,7 @@ namespace Engine {
 
 				for (const auto& Candidate : Level->GetActors()) {
 					const Engine::APlayerStart* Start{CoreUObject::Cast<Engine::APlayerStart>(Candidate.get())};
-					if (Start == nullptr || Start->IsPendingDestroy()) {
+					if (Start == nullptr || Start->IsPendingDestroy() || !Start->IsEnabledForNetMode(World->GetNetMode())) {
 						continue;
 					}
 
