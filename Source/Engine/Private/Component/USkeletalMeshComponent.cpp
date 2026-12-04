@@ -197,15 +197,12 @@ namespace Engine {
             return true;
         }
 
-        Asset::USkeletalMesh* Mesh{LoadMesh(Path)};
-
-        if (!Path.empty() && GetWorld() != nullptr && GetWorld()->GetAssets() != nullptr && Mesh == nullptr) {
-            return false;
-        }
-
         // 다른 에셋으로 바꾸면 이전 에셋의 본 번호와 슬롯 오버라이드는 폐기합니다.
         if (mMeshPath != Path) {
             ClearMaterialOverrides();
+            mMeshLoad.Reset();
+            mPhysicsAssetLoad.Reset();
+            mClothPhysicsLoads.clear();
 
             mPose = Engine::FSkeletalMeshPose{};
         }
@@ -214,6 +211,7 @@ namespace Engine {
         mMeshPath = Path;
         mSkeletalMesh = nullptr;
 
+        RecreatePhysicsState();
         ResolveMesh();
         MarkRenderStateDirty();
 
@@ -237,15 +235,13 @@ namespace Engine {
             return true;
         }
 
-        if (!Path.empty() && GetWorld() != nullptr && GetWorld()->GetAssets() != nullptr && LoadSkeleton(Path) == nullptr) {
-            return false;
-        }
-
+        mSkeletonLoad.Reset();
         mPreviewAssets = false;
         mSkeletonPath = Path;
         mSkeleton = nullptr;
         mPose = Engine::FSkeletalMeshPose{};
 
+        RecreatePhysicsState();
         ResolveMesh();
         MarkRenderStateDirty();
 
@@ -260,6 +256,10 @@ namespace Engine {
         }
 
         ClearMaterialOverrides();
+        mMeshLoad.Reset();
+        mSkeletonLoad.Reset();
+        mPhysicsAssetLoad.Reset();
+        mClothPhysicsLoads.clear();
         mMeshPath.clear();
         mSkeletonPath.clear();
         mSkeletalMesh = Mesh;
@@ -291,6 +291,10 @@ namespace Engine {
 
         Asset::USkeletalMesh* Mesh{LoadMesh(mMeshPath)};
         Asset::USkeleton* Skeleton{LoadSkeleton(mSkeletonPath)};
+
+        if (mMeshLoad.IsPending() || mSkeletonLoad.IsPending()) {
+            return false;
+        }
 
         // 캐시에 올라간 에셋은 내용이 바뀌지 않으므로 객체가 같으면 다시 해석할 필요가 없습니다.
         if (Mesh != mSkeletalMesh || Skeleton != mSkeleton) {
@@ -329,7 +333,13 @@ namespace Engine {
             RecreateClothingActors();
         }
 
+        LoadPhysicsAsset(GetAssignedPhysicsAssetPath());
+
         return (mMeshPath.empty() || mSkeletalMesh != nullptr) && (mSkeletonPath.empty() || mSkeleton != nullptr);
+    }
+
+    bool USkeletalMeshComponent::IsCollisionAssetPending() const {
+        return mCollisionEnabled && (mMeshLoad.IsPending() || mSkeletonLoad.IsPending() || mPhysicsAssetLoad.IsPending());
     }
 
     /**
@@ -369,11 +379,9 @@ namespace Engine {
             return true;
         }
 
-        if (!Path.empty() && GetWorld() != nullptr && GetWorld()->GetAssets() != nullptr && LoadPhysicsAsset(Path) == nullptr) {
-            return false;
-        }
-
+        mPhysicsAssetLoad.Reset();
         mPhysicsAssetOverride = Path;
+        LoadPhysicsAsset(GetAssignedPhysicsAssetPath());
         RecreatePhysicsState();
         MarkRenderTransformDirty();
 
@@ -974,6 +982,26 @@ namespace Engine {
             return;
         }
 
+        Asset::FAssetManager* Assets{World != nullptr ? World->GetAssets() : nullptr};
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
+        bool Pending{};
+
+        for (const auto& ClothingAsset : MeshClothingAssets) {
+            if (ClothingAsset->mPhysicsAsset == nullptr && !ClothingAsset->mPhysicsAssetPath.empty()) {
+                auto& Load{mClothPhysicsLoads[ClothingAsset->mPhysicsAssetPath]};
+                ClothingAsset->mPhysicsAsset = Load.Resolve<PhysicsRuntime::UPhysicsAsset>(Assets, ClothingAsset->mPhysicsAssetPath, [Weak] {
+                    if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                        Component->RecreateClothingActors();
+                    }
+                });
+                Pending = Pending || Load.IsPending();
+            }
+        }
+
+        if (Pending) {
+            return;
+        }
+
         // 불러온 천 에셋의 사용 뼈를 이 스켈레톤의 뼈 번호로 다시 찾습니다.
         if (mSkeleton != nullptr) {
             Core::TArray<Core::FString> SkeletonBoneNames{};
@@ -1330,6 +1358,11 @@ namespace Engine {
         Engine::UWorld::FDispatchScope Scope{GetWorld()};
 
         Engine::UMeshComponent::UnregisterComponent();
+        mMeshLoad.Reset();
+        mSkeletonLoad.Reset();
+        mPhysicsAssetLoad.Reset();
+        mClothPhysicsLoads.clear();
+        mAnimationLoad.Reset();
 
         // 시뮬레이션은 천 시스템 모듈이 만들었으므로 월드와 모듈이 정리되기 전에 해제합니다.
         ReleaseAllClothingResources();
@@ -1389,13 +1422,12 @@ namespace Engine {
 
             InitializeAnimClassInstance();
         } else if (!mAnimationPath.empty()) {
-            if (const Asset::UAnimSequence* Sequence{LoadAnimation(mAnimationPath)}) {
-                PlayAnimation(Sequence, mLooping);
-            }
+            RequestAnimation();
         }
     }
 
     void USkeletalMeshComponent::EndPlay() {
+        mAnimationLoad.Reset();
         if (mAnimInstance != nullptr) {
             mAnimInstance->ResetRootMotion();
         }
@@ -1429,6 +1461,7 @@ namespace Engine {
             mInactiveAnimGraph = Graph->GetAnimGraph();
         }
 
+        mAnimationLoad.Reset();
         mAnimClass = ClassName;
         mAnimInstance.reset();
 
@@ -1436,7 +1469,7 @@ namespace Engine {
             CreateAnimClassInstance();
             InitializeAnimClassInstance();
         } else if (HasBegunPlay() && !mAnimationPath.empty()) {
-            PlayAnimation(LoadAnimation(mAnimationPath), mLooping);
+            RequestAnimation();
         }
 
         return true;
@@ -1477,6 +1510,7 @@ namespace Engine {
     }
 
     void USkeletalMeshComponent::PlayAnimation(const Asset::UAnimSequence* Sequence, bool Looping) {
+        mAnimationLoad.Reset();
         auto* SingleNode{CoreUObject::Cast<Engine::UAnimSingleNodeInstance>(mAnimInstance.get())};
 
         // 언리얼의 AnimationSingleNode 모드와 같이 단일 노드 인스턴스가 아니면 새로 만듭니다.
@@ -1541,11 +1575,13 @@ namespace Engine {
             return false;
         }
 
+        mAnimationLoad.Reset();
         mAnimationPath = Path;
 
         // 플레이 중에 바꾸면 새 애니메이션을 바로 재생하고, 비우면 레퍼런스 포즈를 출력합니다.
         if (HasBegunPlay()) {
-            PlayAnimation(Path.empty() ? nullptr : LoadAnimation(Path), mLooping);
+            PlayAnimation(nullptr, mLooping);
+            RequestAnimation();
         }
 
         return true;
@@ -1676,42 +1712,26 @@ namespace Engine {
     /**
      * @brief 메시 경로를 에셋 관리자에서 해석합니다.
      */
-    Asset::USkeletalMesh* USkeletalMeshComponent::LoadMesh(const Core::FString& Path) const {
+    Asset::USkeletalMesh* USkeletalMeshComponent::LoadMesh(const Core::FString& Path) {
         Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
 
-        if (Assets == nullptr || Path.empty()) {
-            return nullptr;
-        }
-
-        Core::FString Error{};
-        Asset::USkeletalMesh* Mesh{Assets->LoadSkeletalMesh(Core::FilePath::FromUtf8(Path), Error)};
-
-        if (Mesh == nullptr) {
-            Core::ErrorHandler::Report("SkeletalMesh", "Cannot load mesh '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return Mesh;
+        return mMeshLoad.Resolve<Asset::USkeletalMesh>(Assets, Path, [Weak] {
+            if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                Component->ResolveMesh();
+            }
+        });
     }
 
-    Asset::USkeleton* USkeletalMeshComponent::LoadSkeleton(const Core::FString& Path) const {
+    Asset::USkeleton* USkeletalMeshComponent::LoadSkeleton(const Core::FString& Path) {
         Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
 
-        if (Assets == nullptr) {
-            return nullptr;
-        }
-
-        if (Path.empty()) {
-            return mMeshPath.empty() ? nullptr : Assets->FindLegacySkeleton(Core::FilePath::FromUtf8(mMeshPath));
-        }
-
-        Core::FString Error{};
-        Asset::USkeleton* Skeleton{Assets->LoadSkeleton(Core::FilePath::FromUtf8(Path), Error)};
-
-        if (Skeleton == nullptr) {
-            Core::ErrorHandler::Report("Skeleton", "Cannot load skeleton '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return Skeleton;
+        return mSkeletonLoad.Resolve<Asset::USkeleton>(Assets, Path, [Weak] {
+            if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                Component->ResolveMesh();
+            }
+        });
     }
 
     /**
@@ -1719,40 +1739,32 @@ namespace Engine {
      */
     PhysicsRuntime::UPhysicsAsset* USkeletalMeshComponent::LoadPhysicsAsset(const Core::FString& Path) const {
         Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+        const auto Weak{CoreUObject::MakeObjectRef(const_cast<Engine::USkeletalMeshComponent*>(this))};
 
-        if (Assets == nullptr || Path.empty()) {
-            return nullptr;
-        }
-
-        Core::FString Error{};
-        PhysicsRuntime::UPhysicsAsset* PhysicsAsset{Assets->LoadPhysicsAsset(Core::FilePath::FromUtf8(Path), Error)};
-
-        if (PhysicsAsset == nullptr) {
-            Core::ErrorHandler::Report("PhysicsAsset", "Cannot load physics asset '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return PhysicsAsset;
+        return mPhysicsAssetLoad.Resolve<PhysicsRuntime::UPhysicsAsset>(Assets, Path, [Weak] {
+            if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                Component->RecreatePhysicsState();
+                Component->MarkRenderTransformDirty();
+            }
+        });
     }
 
     const Core::FString& USkeletalMeshComponent::GetAssignedPhysicsAssetPath() const {
         return !mPhysicsAssetOverride.empty() || mSkeletalMesh == nullptr ? mPhysicsAssetOverride : mSkeletalMesh->GetPhysicsAssetPath();
     }
 
-    Asset::UAnimSequence* USkeletalMeshComponent::LoadAnimation(const Core::FString& Path) const {
+    void USkeletalMeshComponent::RequestAnimation() {
         Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
+        const auto* Sequence{mAnimationLoad.Resolve<const Asset::UAnimSequence>(Assets, mAnimationPath, [Weak] {
+            if (auto* Component{Weak.Get()}; Component != nullptr && Component->HasBegunPlay() && Component->IsRegistered()) {
+                Component->RequestAnimation();
+            }
+        })};
 
-        if (Assets == nullptr || Path.empty()) {
-            return nullptr;
+        if (Sequence != nullptr) {
+            PlayAnimation(Sequence, mLooping);
         }
-
-        Core::FString Error{};
-        Asset::UAnimSequence* Sequence{Assets->LoadAnimSequence(Core::FilePath::FromUtf8(Path), Error)};
-
-        if (Sequence == nullptr) {
-            Core::ErrorHandler::Report("Animation", "Cannot load animation '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return Sequence;
     }
 
     /**

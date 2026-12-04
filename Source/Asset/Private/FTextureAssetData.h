@@ -8,6 +8,7 @@
 
 #include "Core/ReflectionMacros.h"
 #include "Core/Types.h"
+#include "Asset/UTexture2D.h"
 
 namespace Serialization {
     class FMemoryArchive;
@@ -21,6 +22,14 @@ namespace Asset {
      * @brief 기존 바이너리 필드 순서를 유지하며 텍스처 에셋 데이터를 저장하고 복원합니다.
      */
     class FTextureAssetData {
+    public:
+        struct FPreparedTexture {
+            Asset::UTexture2D::FImageData mImage{};
+            Core::FString mEditorLayerData{};
+            Asset::ETextureAddressMode mAddressU{};
+            Asset::ETextureAddressMode mAddressV{};
+        };
+
     public:
         /**
          * @brief 로드할 필드를 기본값으로 초기화합니다.
@@ -47,6 +56,10 @@ namespace Asset {
          * @return 이미지 복원과 메타데이터 검증에 성공하면 true입니다.
          */
         bool ApplyTo(Asset::UTexture2D& Texture, Core::FString& Error) const;
+
+        bool Prepare(Asset::FTextureAssetData::FPreparedTexture& Prepared, bool Linear, Core::FString& Error);
+        static bool PrepareImage(std::span<const Uint8> Bytes, const std::filesystem::path& Path, bool Linear, Asset::FTextureAssetData::FPreparedTexture& Prepared, Core::FString& Error);
+        static void ApplyPrepared(Asset::UTexture2D& Texture, Asset::FTextureAssetData::FPreparedTexture Prepared);
 
     private:
         /**

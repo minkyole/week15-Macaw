@@ -297,7 +297,7 @@ namespace Asset {
     /**
      * @brief 저장한 재질 설정을 각 Setter의 검증을 거쳐 런타임 재질에 적용합니다.
      */
-    bool Asset::FMaterialAssetData::ApplyTo(Asset::UMaterial& Material, Core::FString& Error, Asset::FAssetManager* Assets) const {
+    bool Asset::FMaterialAssetData::ApplyTo(Asset::UMaterial& Material, Core::FString& Error, Asset::FAssetManager* Assets, bool DeferTextures) const {
         if (!Material.SetLandscapeLayers(mLandscapeLayers)) {
             Error = "Invalid landscape material layers";
             return false;
@@ -306,7 +306,7 @@ namespace Asset {
         if (mMaterialGraph) {
             Uint32 ErrorExpression{};
 
-            return Assets != nullptr && Material.SetName(mName) && Material.SetMaterialGraph(mMaterialGraph, *Assets, Error, ErrorExpression);
+            return Assets != nullptr && Material.SetName(mName) && Material.SetMaterialGraph(mMaterialGraph, *Assets, Error, ErrorExpression, DeferTextures);
         }
 
         CoreUObject::TObjectRef<RenderCore::UShader> Shader{};

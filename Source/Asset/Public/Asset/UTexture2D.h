@@ -25,6 +25,7 @@ namespace DirectX {
 
 namespace Asset {
     class FAssetManager;
+    class FTextureAssetData;
 
     enum class ETextureAddressMode : Uint32 {
         Wrap,
@@ -38,6 +39,19 @@ namespace Asset {
     UCLASS()
     class UTexture2D final : public Asset::UTexture {
         GENERATED_BODY()
+
+    private:
+        friend class Asset::FTextureAssetData;
+
+        struct FImageData {
+            Uint32 mSizeX{};
+            Uint32 mSizeY{};
+            Uint32 mMipLevels{1};
+            Asset::ETextureFormat mFormat{Asset::ETextureFormat::RGBA8};
+            Core::TArray<Uint8> mPixels{};
+            Core::TArray<Uint8> mDDSData{};
+            bool mSRGB{};
+        };
 
     public:
         /**
@@ -248,6 +262,9 @@ namespace Asset {
          * @return 요청한 처리를 완료하면 true, 실패하면 false입니다.
          */
         bool SetImageData(DirectX::ScratchImage& SourceImage, bool SRGB);
+        static bool DecodeImageData(std::span<const Uint8> Data, const std::filesystem::path& ImagePath, bool SRGB, Asset::ETextureUsage Usage, Asset::UTexture2D::FImageData& Image);
+        static bool BuildImageData(DirectX::ScratchImage& SourceImage, bool SRGB, Asset::ETextureUsage Usage, Asset::UTexture2D::FImageData& Image);
+        void ApplyImageData(Asset::UTexture2D::FImageData Image);
 
         /**
          * @brief 가로·세로 크기가 Direct3D 텍스처의 허용 범위에 있는지 검사합니다.

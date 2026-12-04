@@ -77,6 +77,19 @@ namespace Asset {
      * @brief 메모리의 이미지 바이트를 디코딩하여 텍스처 크기·형식·픽셀 데이터를 설정합니다.
      */
     bool Asset::UTexture2D::LoadFromMemory(std::span<const Uint8> Data, const std::filesystem::path& ImagePath, bool SRGB) {
+        FImageData Image{};
+
+        if (!DecodeImageData(Data, ImagePath, SRGB, mUsage, Image)) {
+            return false;
+        }
+
+        ApplyImageData(std::move(Image));
+        mEditorLayerData.clear();
+
+        return true;
+    }
+
+    bool Asset::UTexture2D::DecodeImageData(std::span<const Uint8> Data, const std::filesystem::path& ImagePath, bool SRGB, Asset::ETextureUsage Usage, Asset::UTexture2D::FImageData& Image) {
         if (Data.empty()) {
             return false;
         }
@@ -105,11 +118,7 @@ namespace Asset {
             }
         }
 
-        if (FAILED(Result) || !SetImageData(SourceImage, SRGB)) {
-            return false;
-        }
-        mEditorLayerData.clear();
-        return true;
+        return SUCCEEDED(Result) && BuildImageData(SourceImage, SRGB, Usage, Image);
     }
 
     /**
@@ -579,6 +588,18 @@ namespace Asset {
      * @brief DirectX 이미지에서 지원 형식의 픽셀과 DDS 데이터를 구성합니다.
      */
     bool Asset::UTexture2D::SetImageData(DirectX::ScratchImage& SourceImage, bool SRGB) {
+        FImageData Image{};
+
+        if (!BuildImageData(SourceImage, SRGB, mUsage, Image)) {
+            return false;
+        }
+
+        ApplyImageData(std::move(Image));
+
+        return true;
+    }
+
+    bool Asset::UTexture2D::BuildImageData(DirectX::ScratchImage& SourceImage, bool SRGB, Asset::ETextureUsage Usage, Asset::UTexture2D::FImageData& Image) {
         const DirectX::TexMetadata& Metadata{SourceImage.GetMetadata()};
 
         if (Metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || Metadata.arraySize != 1 || Metadata.depth != 1 || Metadata.IsCubemap() || Metadata.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || Metadata.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || !IsValidSize(static_cast<Uint32>(Metadata.width), static_cast<Uint32>(Metadata.height))) {
@@ -596,7 +617,7 @@ namespace Asset {
 
         const DXGI_FORMAT SourceFormat{SourceImage.GetMetadata().format};
         if (SourceFormat == DXGI_FORMAT_BC7_UNORM || SourceFormat == DXGI_FORMAT_BC7_UNORM_SRGB) {
-            if (!ValidateUsage(Asset::ETextureFormat::BC7, mUsage, SRGB) || !SourceImage.OverrideFormat(GetResourceFormat(Asset::ETextureFormat::BC7, SRGB))) {
+            if (!ValidateUsage(Asset::ETextureFormat::BC7, Usage, SRGB) || !SourceImage.OverrideFormat(GetResourceFormat(Asset::ETextureFormat::BC7, SRGB))) {
                 return false;
             }
 
@@ -606,15 +627,12 @@ namespace Asset {
             }
 
             const auto* Bytes{static_cast<const Uint8*>(DDSBlob.GetBufferPointer())};
-            ReleaseResources();
-            mSizeX = static_cast<Uint32>(Metadata.width);
-            mSizeY = static_cast<Uint32>(Metadata.height);
-            mMipLevels = static_cast<Uint32>(Metadata.mipLevels);
-            mFormat = Asset::ETextureFormat::BC7;
-            mPixels = {};
-            mDDSData.assign(Bytes, Bytes + DDSBlob.GetBufferSize());
-            mSRGB = SRGB;
-            mExternalResource = false;
+            Image.mSizeX = static_cast<Uint32>(Metadata.width);
+            Image.mSizeY = static_cast<Uint32>(Metadata.height);
+            Image.mMipLevels = static_cast<Uint32>(Metadata.mipLevels);
+            Image.mFormat = Asset::ETextureFormat::BC7;
+            Image.mDDSData.assign(Bytes, Bytes + DDSBlob.GetBufferSize());
+            Image.mSRGB = SRGB;
 
             return true;
         }
@@ -665,7 +683,7 @@ namespace Asset {
 
         SRGB = SRGB && (Format == Asset::ETextureFormat::RGBA8 || Format == Asset::ETextureFormat::BGRA8);
 
-        if (!ValidateUsage(Format, mUsage, SRGB) || !SourceImage.OverrideFormat(SRGB ? DirectX::MakeSRGB(SourceImage.GetMetadata().format) : DirectX::MakeLinear(SourceImage.GetMetadata().format))) {
+        if (!ValidateUsage(Format, Usage, SRGB) || !SourceImage.OverrideFormat(SRGB ? DirectX::MakeSRGB(SourceImage.GetMetadata().format) : DirectX::MakeLinear(SourceImage.GetMetadata().format))) {
             return false;
         }
 
@@ -703,21 +721,27 @@ namespace Asset {
 
         const DirectX::Image* TopMip{MipChain.GetImage(0, 0, 0)};
         const Uint8* DDSBytes{static_cast<const Uint8*>(DDSBlob.GetBufferPointer())};
-        Core::TArray<Uint8> Pixels{TopMip->pixels, TopMip->pixels + TopMip->slicePitch};
-        Core::TArray<Uint8> DDSData{DDSBytes, DDSBytes + DDSBlob.GetBufferSize()};
-
-        ReleaseResources();
-
-        mSizeX = static_cast<Uint32>(MipChain.GetMetadata().width);
-        mSizeY = static_cast<Uint32>(MipChain.GetMetadata().height);
-        mMipLevels = static_cast<Uint32>(MipChain.GetMetadata().mipLevels);
-        mFormat = Format;
-        mPixels = std::move(Pixels);
-        mDDSData = std::move(DDSData);
-        mSRGB = SRGB;
-        mExternalResource = false;
+        Image.mSizeX = static_cast<Uint32>(MipChain.GetMetadata().width);
+        Image.mSizeY = static_cast<Uint32>(MipChain.GetMetadata().height);
+        Image.mMipLevels = static_cast<Uint32>(MipChain.GetMetadata().mipLevels);
+        Image.mFormat = Format;
+        Image.mPixels.assign(TopMip->pixels, TopMip->pixels + TopMip->slicePitch);
+        Image.mDDSData.assign(DDSBytes, DDSBytes + DDSBlob.GetBufferSize());
+        Image.mSRGB = SRGB;
 
         return true;
+    }
+
+    void Asset::UTexture2D::ApplyImageData(Asset::UTexture2D::FImageData Image) {
+        ReleaseResources();
+        mSizeX = Image.mSizeX;
+        mSizeY = Image.mSizeY;
+        mMipLevels = Image.mMipLevels;
+        mFormat = Image.mFormat;
+        mPixels = std::move(Image.mPixels);
+        mDDSData = std::move(Image.mDDSData);
+        mSRGB = Image.mSRGB;
+        mExternalResource = false;
     }
 
     /**

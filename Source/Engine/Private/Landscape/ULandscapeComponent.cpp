@@ -120,12 +120,16 @@ namespace Engine {
         Proxy->mMesh = SurfaceGrid.get();
         Proxy->mMaterial = mWeightmapData.mMaterial;
         if (!mMaterialPath.empty()) {
-            if (const Engine::UWorld* World{GetWorld()}; World != nullptr && World->GetAssets() != nullptr) {
-                Core::FString Error{};
-                const auto Path{Core::FilePath::FromUtf8(mMaterialPath)};
-                if (auto* Material{World->GetAssets()->LoadMaterial(Path, Error)}; Material != nullptr) {
-                    Proxy->mMaterial = Material;
+            Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+            const auto Weak{CoreUObject::MakeObjectRef(const_cast<Engine::ULandscapeComponent*>(this))};
+            auto* Material{mMaterialLoad.Resolve<Asset::UMaterial>(Assets, mMaterialPath, [Weak] {
+                if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                    Component->MarkRenderStateDirty();
                 }
+            })};
+
+            if (Material != nullptr) {
+                Proxy->mMaterial = Material;
             }
         }
 

@@ -45,7 +45,11 @@ namespace Engine {
             return false;
         }
 
-        mAnimGraph = Path;
+        if (mAnimGraph != Path) {
+            mGraphLoad.Reset();
+            mAnimGraph = Path;
+            BuildRuntimeGraph(nullptr);
+        }
 
         return true;
     }
@@ -238,6 +242,10 @@ namespace Engine {
     }
 
     void UAnimGraphInstance::NativeInitializeAnimation() {
+        BuildRuntimeGraph(mGraphLoad.Resolve<const Asset::UAnimGraph>(GetAssetManager(), mAnimGraph));
+    }
+
+    void UAnimGraphInstance::BuildRuntimeGraph(const Asset::UAnimGraph* Graph) {
         mSourceGraph = nullptr;
         mGraphRevision = {};
         mRootNode = nullptr;
@@ -247,19 +255,7 @@ namespace Engine {
         mGetterSources.clear();
         mVariables.clear();
 
-        Engine::USkeletalMeshComponent* Owner{GetOwningComponent()};
-        Asset::FAssetManager* Assets{Owner != nullptr && Owner->GetWorld() != nullptr ? Owner->GetWorld()->GetAssets() : nullptr};
-
-        if (Assets == nullptr || mAnimGraph.empty()) {
-            return;
-        }
-
-        Core::FString Error{};
-        const Asset::UAnimGraph* Graph{Assets->LoadAnimGraph(Core::FilePath::FromUtf8(mAnimGraph), Error)};
-
         if (Graph == nullptr) {
-            Core::ErrorHandler::Report("Animation", "Cannot load anim graph '" + mAnimGraph + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-
             return;
         }
 
@@ -272,24 +268,16 @@ namespace Engine {
             mVariables.push_back({Variable.mName, Variable.mDefault, Variable.mSource, Variable.mType, Variable.mBoolDefault});
         }
 
-        Engine::FAnimGraphNodeBuildContext Context{};
-
-        Context.mLoadSequence = [this](const Core::FString& Path) {
-            return LoadAnimSequence(Path);
-        };
-        Context.mLoadBlendSpace = [this](const Core::FString& Path) {
-            return LoadBlendSpace(Path);
-        };
-        mRootNode = BuildGraph(*Graph, Context, 0);
+        mRootNode = BuildGraph(*Graph, 0);
     }
 
-    Engine::FAnimNode_Base* UAnimGraphInstance::BuildGraph(const Asset::UAnimGraph& Source, const Engine::FAnimGraphNodeBuildContext& BaseContext, Uint32 Depth) {
+    Engine::FAnimNode_Base* UAnimGraphInstance::BuildGraph(const Asset::UAnimGraph& Source, Uint32 Depth) {
         if (Depth >= 16) {
             return nullptr;
         }
 
         const Asset::UAnimGraph* Graph{&Source};
-        Engine::FAnimGraphNodeBuildContext Context{BaseContext};
+        Engine::FAnimGraphNodeBuildContext Context{};
         Engine::FAnimNode_Base* Root{};
         const auto& Getters{Graph->GetVariableGetters()};
         const std::size_t GetterOffset{mValueNodes.size()};
@@ -340,7 +328,7 @@ namespace Engine {
                     Machine->Configure(*Definition);
 
                     for (const auto& State : Definition->GetStates()) {
-                        Machine->AddState(State, State.mGraph != nullptr ? BuildGraph(*State.mGraph, BaseContext, Depth + 1) : nullptr);
+                        Machine->AddState(State, State.mGraph != nullptr ? BuildGraph(*State.mGraph, Depth + 1) : nullptr);
                     }
                 }
             }
@@ -422,8 +410,14 @@ namespace Engine {
         Engine::USkeletalMeshComponent* Owner{GetOwningComponent()};
         const Engine::UWorld* World{Owner != nullptr ? Owner->GetWorld() : nullptr};
 
-        if (World != nullptr && World->GetWorldType() == Engine::EWorldType::PIE && mSourceGraph != nullptr && mGraphRevision != mSourceGraph->GetRevision()) {
-            NativeInitializeAnimation();
+        const Asset::UAnimGraph* Graph{mSourceGraph};
+
+        if (Graph == nullptr) {
+            Graph = mGraphLoad.Resolve<const Asset::UAnimGraph>(GetAssetManager(), mAnimGraph);
+        }
+
+        if (Graph != nullptr && (mSourceGraph == nullptr || (World != nullptr && World->GetWorldType() == Engine::EWorldType::PIE && mGraphRevision != Graph->GetRevision()))) {
+            BuildRuntimeGraph(Graph);
 
             if (mRootNode != nullptr) {
                 mRootNode->Initialize(*this);

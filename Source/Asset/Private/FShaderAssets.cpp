@@ -93,6 +93,17 @@ std::filesystem::path FAssetManager::FindAssetPath(const Core::FGuid& Guid, Core
         return {};
     }
 
+    if (const auto Cached{mAssetPaths.find(Guid)}; Cached != mAssetPaths.end()) {
+        EAssetType Type{};
+        Core::FGuid CurrentGuid{Core::FGuid::Null()};
+        Core::FString HeaderError{};
+        std::filesystem::path ReferencePath{};
+
+        if (FAssetFile::GetIdentity(ResolveContentPath(Cached->second, ReferencePath, HeaderError), Type, CurrentGuid, HeaderError) && CurrentGuid == Guid) {
+            return Cached->second;
+        }
+    }
+
     if (!RefreshAssetRegistry(Error)) {
         return {};
     }
@@ -145,7 +156,18 @@ CoreUObject::UObject* FAssetManager::LoadAsset(const Core::FGuid& Guid, Core::FS
         return nullptr;
     }
 
-    CoreUObject::UObject* Object{};
+    auto* Object{LoadAssetFile(Path, Type, Error, ExpectedClass)};
+
+    if (Object != nullptr && Object->GetGuid() != Guid) {
+        Error = "The loaded asset GUID does not match its file identity";
+
+        return nullptr;
+    }
+
+    return Object;
+}
+
+const CoreUObject::UClass* FAssetManager::GetAssetClass(EAssetType Type) const {
     const CoreUObject::UClass* ActualClass{Type == EAssetType::Shader ? UShader::StaticClass() : Type == EAssetType::Material ? UMaterial::StaticClass() : Type == EAssetType::Mesh ? UStaticMesh::StaticClass() : Type == EAssetType::SkeletalMesh ? USkeletalMesh::StaticClass() : Type == EAssetType::Skeleton ? USkeleton::StaticClass() : Type == EAssetType::Texture ? UTexture2D::StaticClass() : Type == EAssetType::AnimSequence ? UAnimSequence::StaticClass() : Type == EAssetType::Sequence ? ULevelSequence::StaticClass() : Type == EAssetType::BlendSpace ? UBlendSpace1D::StaticClass() : Type == EAssetType::AnimGraph ? UAnimGraph::StaticClass() : Type == EAssetType::PhysicsAsset ? PhysicsRuntime::UPhysicsAsset::StaticClass() : nullptr};
 
     if (Type == EAssetType::MaterialInstance) {
@@ -155,6 +177,13 @@ CoreUObject::UObject* FAssetManager::LoadAsset(const Core::FGuid& Guid, Core::FS
             ActualClass = Handler->mClass;
         }
     }
+
+    return ActualClass;
+}
+
+CoreUObject::UObject* FAssetManager::LoadAssetFile(const std::filesystem::path& Path, EAssetType Type, Core::FString& Error, const CoreUObject::UClass* ExpectedClass) {
+    CoreUObject::UObject* Object{};
+    const auto* ActualClass{GetAssetClass(Type)};
 
     if (ExpectedClass != nullptr && (ActualClass == nullptr || !ActualClass->IsChildOf(ExpectedClass))) {
         Error = "The asset type does not match the object reference";
@@ -206,8 +235,8 @@ CoreUObject::UObject* FAssetManager::LoadAsset(const Core::FGuid& Guid, Core::FS
         break;
     }
 
-    if (Object != nullptr && Object->GetGuid() != Guid) {
-        Error = "The loaded asset GUID does not match its file identity";
+    if (Object != nullptr && ExpectedClass != nullptr && !Object->IsA(ExpectedClass)) {
+        Error = "The asset type does not match the object reference";
 
         return nullptr;
     }
@@ -268,7 +297,7 @@ UShader* FAssetManager::LoadShader(const std::filesystem::path& Path, Core::FStr
 
     Core::TArray<Uint8> Payload{};
 
-    if (!FAssetFile::Load(Target, EAssetType::Shader, Payload, Error)) {
+    if (!ReadAssetPayload(Target, EAssetType::Shader, Payload, Error)) {
         return nullptr;
     }
 
