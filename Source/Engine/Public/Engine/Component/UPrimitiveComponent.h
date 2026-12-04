@@ -107,6 +107,8 @@ namespace Engine {
          */
         bool SetTransform(const FTransform& Transform) override;
 
+        void SetRenderTransformOffset(const FTransform& Offset);
+
         /**
          * @brief 프리미티브 프록시 재생성이 필요함을 표시하고 갱신을 예약합니다.
          */
@@ -473,6 +475,7 @@ namespace Engine {
         friend class UVehicleMovementComponent;
 
         bool MoveComponentSwept(const FVector& Delta, const FQuat& NewRotation, EInitialPenetrationMode PenetrationMode, Engine::FHitResult& OutHit);
+        void ResolveRenderTransform(FMatrix& World, FBox& Bounds) const;
 
     private:
         /**
@@ -511,6 +514,8 @@ namespace Engine {
          * @brief 변환 업로드가 필요한지 여부입니다.
          */
         bool mRenderTransformDirty{};
+
+        FTransform mRenderTransformOffset{};
 
         /**
          * @brief 프록시를 유지한 채 동적 데이터만 보내야 하는지 여부입니다.

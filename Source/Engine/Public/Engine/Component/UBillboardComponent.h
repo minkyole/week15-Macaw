@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
+
 #include "CoreUObject/TObjectRef.h"
 
 #include "Engine/Component/UPrimitiveComponent.h"
@@ -166,7 +168,7 @@ namespace Engine {
          * @param[in] Path Content 기준 텍스처 에셋 경로입니다.
          * @return 캐시된 에셋의 비소유 주소이며, 로드에 실패하면 nullptr입니다.
          */
-        Asset::UTexture2D* LoadTexture(const Core::FString& Path) const;
+        Asset::UTexture2D* LoadTexture(const Core::FString& Path);
 
     private:
         /**
@@ -197,6 +199,7 @@ namespace Engine {
          * @brief 텍스처의 비소유 주소입니다.
          */
         CoreUObject::TObjectRef<Asset::UTexture> mSprite{};
+        Asset::FDeferredAssetLoad mTextureLoad{};
     };
 
 }

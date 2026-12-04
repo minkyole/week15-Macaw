@@ -6,7 +6,9 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
 #include "CoreUObject/TObjectRef.h"
+#include "CoreUObject/TSoftObjectPtr.h"
 
 #include "Engine/AActor.h"
 #include "Engine/Sequence/FSequencePlayer.h"
@@ -56,6 +58,7 @@ namespace Engine {
          * @return Content 상대 경로의 참조입니다.
          */
         const Core::FString& GetSequencePath() const;
+        bool SetSequencePath(const Core::FString& Path);
 
         /**
          * @brief 시퀀스 바인딩과 씬 객체의 연결 목록을 반환합니다.
@@ -80,8 +83,9 @@ namespace Engine {
         /**
          * @brief 재생할 시퀀스 에셋의 Content 상대 경로입니다.
          */
-        UPROPERTY(Edit, Serialize, Category = "Settings", Name = "Sequence")
-        Core::FString mSequencePath{};
+        UPROPERTY(Edit, Serialize, Category = "Settings", Name = "Sequence", Getter = GetSequencePath, Setter = SetSequencePath)
+        CoreUObject::TSoftObjectPtr<Asset::ULevelSequence> mSequencePath{};
+        Asset::FDeferredAssetLoad mSequenceLoad{};
 
         /**
          * @brief 게임 시작 시 자동으로 재생할지 나타냅니다.

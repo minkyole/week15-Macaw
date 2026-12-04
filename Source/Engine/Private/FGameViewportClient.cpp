@@ -90,6 +90,10 @@ namespace Engine {
         mMovementPathLineThickness = Enabled ? LineThickness : 0.0f;
     }
 
+    void Engine::FGameViewportClient::SetServerDebugSnapshot(const Core::FEditorPlayChannel::FWorldSnapshot* Snapshot) {
+        mServerDebugSnapshot = Snapshot;
+    }
+
     void Engine::FGameViewportClient::SetPhysicsBodiesView(bool Enabled, float LineThickness) {
         mPhysicsBodyLineThickness = Enabled ? LineThickness : 0.0f;
     }
@@ -209,6 +213,13 @@ namespace Engine {
 					Family.mShowFlags.mLightIcons = false;
 					Family.mShowFlags.mFogIcons = false;
 				}
+			}
+
+			if (mServerDebugSnapshot != nullptr && !mServerDebugSnapshot->mLines.empty()) {
+				DrawInterface.DrawServerDebug(*mServerDebugSnapshot);
+				Family.mEditorElements = &DrawInterface;
+				Family.mShowFlags.mLightIcons = false;
+				Family.mShowFlags.mFogIcons = false;
 			}
 
 			Renderer->BeginRenderingViewFamily(Family);

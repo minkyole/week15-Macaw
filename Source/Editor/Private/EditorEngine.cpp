@@ -138,7 +138,7 @@ namespace Editor {
             return;
         }
 
-        mPlaySession.Stop();
+        mPlaySession.Stop(true);
 
         if (mPlaySession.IsActive()) {
             return;
@@ -164,7 +164,9 @@ namespace Editor {
         const bool HasUI{mUI->BeginFrame(DeltaTime.GetBase())};
 
         mPlaySession.Update();
+        mPlaySession.TickListenServer(false, DeltaTime.GetBase());
         Engine::UEngine::Tick(DeltaTime, !mPlaySession.IsActive());
+        mPlaySession.TickListenServer(true, DeltaTime.GetBase());
         mPlaySession.Update();
         SynchronizeWorld();
 

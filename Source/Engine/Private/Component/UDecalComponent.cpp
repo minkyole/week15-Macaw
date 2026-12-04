@@ -124,6 +124,9 @@ namespace Engine {
     }
 
     void Engine::UDecalComponent::UnregisterComponent() {
+        mTextureLoad.Reset();
+        mNormalLoad.Reset();
+
         if (GetWorld() != nullptr && GetWorld()->GetScene() != nullptr) {
             GetWorld()->GetScene()->RemoveDecal(GetGuid());
         }
@@ -169,36 +172,23 @@ namespace Engine {
             return false;
         }
 
-        const Core::FString TexturePath{Core::FilePath::ToGenericUtf8(AssetPath)};
-        Asset::UTexture2D* Texture{LoadTexture(TexturePath, NormalMap)};
-
-        if (!TexturePath.empty() && Texture == nullptr && GetWorld() != nullptr && GetWorld()->GetAssets() != nullptr) {
-            return false;
-        }
-
-        (NormalMap ? mNormalMapPath : mTexturePath) = TexturePath;
-        (NormalMap ? mNormalMap : mTexture) = Texture;
-        SynchronizeDecal();
+        (NormalMap ? mNormalMapPath : mTexturePath) = Core::FilePath::ToGenericUtf8(AssetPath);
+        ResolveTexture();
 
         return true;
     }
 
-    Asset::UTexture2D* Engine::UDecalComponent::LoadTexture(const Core::FString& Path, bool NormalMap) const {
+    Asset::UTexture2D* Engine::UDecalComponent::LoadTexture(const Core::FString& Path, bool NormalMap) {
         Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
 
-        if (Assets == nullptr || Path.empty()) {
-            return nullptr;
-        }
+        const auto Apply{[Weak] {
+            if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                Component->ResolveTexture();
+            }
+        }};
 
-        Core::FString Error{};
-        const std::filesystem::path AssetPath{Core::FilePath::FromUtf8(Path)};
-        Asset::UTexture2D* Texture{NormalMap ? Assets->LoadNormalMap(AssetPath, Error) : Assets->LoadTexture(AssetPath, Error)};
-
-        if (Texture == nullptr) {
-            Core::ErrorHandler::Report("Decal", "Cannot load texture '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return Texture;
+        return NormalMap ? mNormalLoad.ResolveLinearTexture(Assets, Path, Apply) : mTextureLoad.Resolve<Asset::UTexture2D>(Assets, Path, Apply);
     }
 
 }

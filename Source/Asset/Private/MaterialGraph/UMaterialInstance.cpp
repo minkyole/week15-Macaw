@@ -36,7 +36,7 @@ const Core::TArray<FMaterialParameterOverride>& UMaterialInstance::GetOverrides(
     return mOverrides;
 }
 
-bool UMaterialInstance::SetOverrides(Core::TArray<FMaterialParameterOverride> Overrides, Core::FString& Error, FAssetManager* Assets) {
+bool UMaterialInstance::SetOverrides(Core::TArray<FMaterialParameterOverride> Overrides, Core::FString& Error, FAssetManager* Assets, bool DeferTextures) {
     Error.clear();
 
     if (Overrides.size() > FMaterialGraph::MaxExpressions) {
@@ -68,12 +68,17 @@ bool UMaterialInstance::SetOverrides(Core::TArray<FMaterialParameterOverride> Ov
     }
 
     decltype(mTextureOverrides) Textures{};
+
     for (const auto& Override : Overrides) {
         if (Override.mType == EMaterialExpression::TextureObjectParameter) {
-            Core::FString TextureError{};
-            if (Asset::UTexture2D* Texture{Assets->LoadTextureByGuid(Override.mTexture, TextureError)}) {
-                Textures.emplace(Override.mId, Texture);
+            FTextureReference Reference{Override.mTexture};
+
+            if (!DeferTextures) {
+                Core::FString TextureError{};
+                Reference.mObject = Assets->LoadTextureByGuid(Reference.mGuid, TextureError);
             }
+
+            Textures.emplace(Override.mId, std::move(Reference));
         }
     }
     mTextureOverrides = std::move(Textures);
@@ -112,8 +117,8 @@ void UMaterialInstance::ApplyGraphParameterOverrides(const FMaterialGraphProgram
     }
 }
 
-UTexture2D* UMaterialInstance::GetGraphTextureOverride(const Core::FGuid& ParameterId) const {
+UTexture2D* UMaterialInstance::GetGraphTextureOverride(const Core::FGuid& ParameterId, bool LoadNow, bool& Pending) const {
     const auto Texture{mTextureOverrides.find(ParameterId)};
 
-    return Texture == mTextureOverrides.end() ? nullptr : Texture->second.Get();
+    return Texture == mTextureOverrides.end() ? nullptr : ResolveGraphTexture(Texture->second, LoadNow, Pending);
 }

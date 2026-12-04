@@ -91,7 +91,7 @@ namespace Asset {
             const Uint64 ActualHeaderSize{Version == ThumbnailAssetVersion ? ThumbnailHeaderSize : Version == GuidAssetVersion ? GuidHeaderSize : HeaderSize};
             const bool InvalidRedirector{TypeValue == static_cast<Uint32>(Asset::EAssetType::Redirector) && (Size > MaximumRedirectorPayload || Guid.IsValid() || ThumbnailSize != 0)};
 
-            const bool InvalidType{TypeValue < static_cast<Uint32>(Asset::EAssetType::Scene) || (TypeValue > static_cast<Uint32>(Asset::EAssetType::Redirector) && TypeValue != static_cast<Uint32>(Asset::EAssetType::MaterialInstance))};
+            const bool InvalidType{TypeValue < static_cast<Uint32>(Asset::EAssetType::Scene) || TypeValue > static_cast<Uint32>(Asset::EAssetType::MaterialInstance)};
             if (!Input || Magic != AssetMagic || !ValidVersion || InvalidType || InvalidRedirector || (Version == GuidAssetVersion && !Guid.IsValid()) || Size == 0 || Size > MaximumPayload || ThumbnailSize > MaximumThumbnail || FileSize != ActualHeaderSize + Size + ThumbnailSize) {
                 Error = "Invalid asset header, version or type";
                 Guid = Core::FGuid::Null();
@@ -177,7 +177,7 @@ namespace Asset {
         Error.clear();
 
         const bool InvalidRedirector{Type == Asset::EAssetType::Redirector && (Payload.size() > MaximumRedirectorPayload || Guid.IsValid())};
-        const bool InvalidType{Type < Asset::EAssetType::Scene || (Type > Asset::EAssetType::Redirector && Type != Asset::EAssetType::MaterialInstance)};
+        const bool InvalidType{Type < Asset::EAssetType::Scene || Type > Asset::EAssetType::MaterialInstance};
         if (Path.extension() != L".masset" || Payload.empty() || Payload.size() > MaximumPayload || InvalidType || InvalidRedirector) {
             Error = "Invalid asset path, type or payload";
 
@@ -228,17 +228,21 @@ namespace Asset {
     bool Asset::FAssetFile::Load(const std::filesystem::path& Path, Asset::EAssetType Type, Core::TArray<Uint8>& Payload, Core::FString& Error) {
         Core::LoadingStatus::ReportFile("Loading", Path);
 
-        std::ifstream Input{};
         Asset::EAssetType ActualType{Type};
-        Uint64 Size{};
         Core::FGuid Guid{Core::FGuid::Null()};
-        Uint32 ThumbnailSize{};
 
-        if (!ReadHeader(Path, Input, ActualType, Size, Guid, ThumbnailSize, Error)) {
+        return ReadPayload(Path, ActualType, Guid, Payload, Error, &Type);
+    }
+
+    bool Asset::FAssetFile::ReadPayload(const std::filesystem::path& Path, Asset::EAssetType& Type, Core::FGuid& Guid, Core::TArray<Uint8>& Payload, Core::FString& Error, const Asset::EAssetType* ExpectedType) {
+        std::ifstream Input{};
+        Uint64 Size{};
+
+        if (!OpenPayload(Path, Input, Type, Guid, Size, Error)) {
             return false;
         }
 
-        if (ActualType != Type) {
+        if (ExpectedType != nullptr && Type != *ExpectedType) {
             Error = "The asset type does not match the requested type";
 
             return false;
@@ -257,6 +261,12 @@ namespace Asset {
         Payload = std::move(Candidate);
 
         return true;
+    }
+
+    bool FAssetFile::OpenPayload(const std::filesystem::path& Path, std::ifstream& Input, Asset::EAssetType& Type, Core::FGuid& Guid, Uint64& Size, Core::FString& Error) {
+        Uint32 ThumbnailSize{};
+
+        return ReadHeader(Path, Input, Type, Size, Guid, ThumbnailSize, Error);
     }
 
     bool FAssetFile::Migrate(const std::filesystem::path& Path, Asset::EAssetType& Type, bool& Migrated, Core::FString& Error) {

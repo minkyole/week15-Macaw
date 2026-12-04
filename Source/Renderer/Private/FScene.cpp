@@ -18,7 +18,6 @@
 #include "Engine/Landscape/FLandscapeComponentSceneProxy.h"
 #include "Engine/Landscape/ULandscapeComponent.h"
 #include "FScenePrimitive.h"
-#include "FVertexFactory.h"
 #include "Core/Base/ErrorHandler.h"
 
 #include <algorithm>
@@ -169,24 +168,10 @@ namespace Renderer {
             return;
         }
 
-        // 공유 형상 버퍼 외에 스킨 정점 버퍼도 같은 장치에서 준비합니다.
         const auto* Skinned{Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Proxy)};
         Asset::USkeletalMesh* SkeletalMesh{Skinned != nullptr ? Skinned->GetSkeletalMesh() : nullptr};
-        if (SkeletalMesh != nullptr && (Proxy->mMesh != SkeletalMesh->GetGeometry() || Skinned->GetSkinMatrices().size() < SkeletalMesh->GetSkinMatrixCount() || !SkeletalMesh->CreateResources(mDevice))) {
-            Core::ErrorHandler::Report("SkeletalMesh", "Cannot prepare skeletal mesh resources or pose", Core::ErrorHandler::EErrorLevel::Error);
-
-            return;
-        }
-
-        if (Proxy->mMesh != nullptr && !Proxy->mMesh->CreateResources(mDevice)) {
-            Core::ErrorHandler::Report("Mesh", "Cannot create project mesh resources", Core::ErrorHandler::EErrorLevel::Error);
-
-            return;
-        }
-
-        // 공유 메시 버퍼 외에 높이맵처럼 정점 처리 방식에 따라 필요한 GPU 리소스를 준비합니다.
-        if (!Renderer::FVertexFactory::Get(Proxy->GetVertexFactoryType()).CreateResources(mDevice, *Proxy)) {
-            Core::ErrorHandler::Report("Renderer", "Cannot create vertex factory resources", Core::ErrorHandler::EErrorLevel::Error);
+        if (SkeletalMesh != nullptr && (Proxy->mMesh != SkeletalMesh->GetGeometry() || Skinned->GetSkinMatrices().size() < SkeletalMesh->GetSkinMatrixCount())) {
+            Core::ErrorHandler::Report("SkeletalMesh", "Invalid skeletal mesh geometry or pose", Core::ErrorHandler::EErrorLevel::Error);
 
             return;
         }

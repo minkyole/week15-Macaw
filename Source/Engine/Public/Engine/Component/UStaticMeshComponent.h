@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
 #include "CoreUObject/TObjectRef.h"
 
 #include "Core/ReflectionMacros.h"
@@ -86,6 +87,7 @@ namespace Engine {
          * @return 경로가 비어 있거나 에셋을 찾았으면 true, 로드에 실패하면 false입니다.
          */
         bool ResolveMesh() override;
+        bool IsCollisionAssetPending() const override;
 
         /**
          * @brief 현재 표시·에셋 상태에서 렌더 프록시를 생성할지 판정합니다.
@@ -114,7 +116,7 @@ namespace Engine {
          * @param[in] Path Content 기준 메시 에셋 경로입니다.
          * @return 캐시된 에셋의 비소유 주소이며, 로드에 실패하면 nullptr입니다.
          */
-        Asset::UStaticMesh* LoadMesh(const Core::FString& Path) const;
+        Asset::UStaticMesh* LoadMesh(const Core::FString& Path);
 
     private:
         /**
@@ -136,6 +138,7 @@ namespace Engine {
          * @brief 에셋 관리자가 보유한 정적 메시의 비소유 주소입니다.
          */
         CoreUObject::TObjectRef<Asset::UStaticMesh> mStaticMesh{};
+        Asset::FDeferredAssetLoad mMeshLoad{};
 
         mutable std::shared_ptr<const PhysicsRuntime::UBodySetup> mPrimitiveBodySetup{};
     };
