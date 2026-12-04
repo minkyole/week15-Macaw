@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Core/ReflectionMacros.h"
+#include "Core/FEditorPlayChannel.h"
 #include "Core/Literals/QuantityTypes.h"
 #include "Engine/FDrawLine.h"
 #include "Engine/FDrawMesh.h"
@@ -34,6 +35,8 @@ namespace Engine {
          * @param[in] Thickness 유한한 양수인 픽셀 단위 선 두께입니다.
          */
         void DrawLine(const FVector& Start, const FVector& End, const FVector& Color, bool DepthTest = false, float Thickness = 1.0f, float Opacity = 1.0f, bool DepthWrite = true);
+
+        void DrawServerDebug(const Core::FEditorPlayChannel::FWorldSnapshot& Snapshot);
 
         void DrawTriangle(const Engine::FDrawVertex& A, const Engine::FDrawVertex& B, const Engine::FDrawVertex& C);
         const Core::TArray<Engine::FDrawVertex>& GetTriangleVertices() const;

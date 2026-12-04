@@ -14,6 +14,7 @@
 #include "CoreUObject/FObjectReference.h"
 #include "CoreUObject/UObject.h"
 #include "Engine/EWorldType.h"
+#include "Engine/ENetMode.h"
 #include "Engine/EWorldPlayState.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/FWorldHandle.h"
@@ -140,6 +141,7 @@ namespace Engine {
          * @return 컨텍스트 생성 시 지정한 월드 종류입니다.
          */
         Engine::EWorldType GetWorldType() const;
+        Engine::ENetMode GetNetMode() const;
 
         /**
          * @brief 현재 게임 실행 생명주기 상태를 반환합니다.
@@ -264,6 +266,7 @@ namespace Engine {
 		// 현재 월드의 게임 모드, 플레이어 컨트롤러, HUD 조회
 		Engine::AGameMode* GetAuthGameMode() const;
 		Engine::APlayerController* GetFirstPlayerController() const;
+		bool SetClientPlayerController(Engine::APlayerController* Controller);
 		Engine::AHUD* GetHUD() const;
 
 		// 현재 월드의 설정 객체와 유효 중력 가속도 조회
@@ -581,6 +584,7 @@ namespace Engine {
          * @return 일반 또는 편집 프레임을 처리했거나 일시정지 Tick을 하나 이상 호출했으면 true입니다.
          */
         bool TickActors(Core::FTime DeltaTime, bool EditorTick, bool PauseTick);
+        bool HasPendingStartupCollisionAssets() const;
 
         /**
          * @brief 컨테이너 변경에 영향받지 않는 액터 핸들 스냅샷을 만듭니다.
@@ -647,11 +651,13 @@ namespace Engine {
          * @brief 컨텍스트 생성 시 지정하는 월드의 용도입니다.
          */
         Engine::EWorldType mWorldType{Engine::EWorldType::Editor};
+        Engine::ENetMode mNetMode{Engine::ENetMode::Standalone};
 
         /**
          * @brief 월드가 관리하는 현재 게임 실행 상태입니다.
          */
         Engine::EWorldPlayState mPlayState{Engine::EWorldPlayState::Stopped};
+        bool mWaitingForStartupCollision{};
 
         std::unique_ptr<Engine::FLuaRuntime> mLuaRuntime{};
 

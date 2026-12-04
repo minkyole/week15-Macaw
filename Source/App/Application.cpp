@@ -69,7 +69,8 @@ namespace App {
         }
 
         while (mPlatform.PumpMessages() && !mEngine.WantsExit()) {
-            if (mPlatform.IsMinimized() && !mEngine.GetPlaySession()->IsPlayingInNewWindow()) {
+            if (mPlatform.IsMinimized() && !mEngine.GetPlaySession()->IsPlayingInNewWindow() && !mEngine.GetPlaySession()->IsListenServerActive()) {
+                mEngine.GetPlaySession()->UpdateMultiplayer();
                 mPlatform.WaitForMessages(static_cast<Uint32>((16ms).count()));
 
                 continue;

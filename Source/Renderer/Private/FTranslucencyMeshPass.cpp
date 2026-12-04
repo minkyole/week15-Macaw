@@ -270,6 +270,7 @@ namespace Renderer {
     void Renderer::FTranslucencyMeshPass::AddCommands(const Renderer::FScenePrimitive& Primitive, Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family, Core::TArray<Renderer::FMeshDrawCommand>& Commands, const Engine::FParticleMeshBatch* ParticleBatch) {
         const Engine::EVertexFactoryType FactoryType{ParticleBatch != nullptr ? Engine::EVertexFactoryType::Particle : Primitive.GetVertexFactoryType()};
         const bool ReceiveShadows{Family.mShowFlags.mShadows && (ParticleBatch != nullptr || Primitive.mProxy->mReceiveShadow)};
+        const float TexturePixels{GetTextureScreenSize(Family, Primitive.mProxy->mBounds)};
 
         const auto& SubMeshes{Mesh.GetMeshData().GetSubMeshes()};
         // 파티클 메시는 인스턴스마다 거리가 달라 원본으로 그립니다.
@@ -279,7 +280,7 @@ namespace Renderer {
             const Asset::FSubMesh& SubMesh{SubMeshes[SubMeshIndex]};
             Asset::UMaterial* Material{ResolveMaterial(Primitive, SubMesh.GetMaterialIndex(), mRenderer->GetDefaultMaterial(), ParticleBatch)};
 
-            if (Material == nullptr || Material->GetBlendMode() == Asset::EBlendMode::Opaque || !Material->CreateResources(mDevice, mContext)) {
+            if (Material == nullptr || Material->GetBlendMode() == Asset::EBlendMode::Opaque || !Material->CreateResources(mDevice, mContext, TexturePixels)) {
                 continue;
             }
 

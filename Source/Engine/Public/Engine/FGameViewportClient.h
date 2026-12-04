@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Engine/FViewportClient.h"
+#include "Core/FEditorPlayChannel.h"
 #include "Core/Input.h"
 #include "Engine/FWorldHandle.h"
 #include "Engine/FSceneView.h"
@@ -53,6 +54,7 @@ namespace Engine {
         void SetDepthOfFieldShowFlag(bool Enabled);
         void SetMovementPathsShowFlag(bool Enabled, float LineThickness);
         void SetPhysicsBodiesView(bool Enabled, float LineThickness);
+        void SetServerDebugSnapshot(const Core::FEditorPlayChannel::FWorldSnapshot* Snapshot);
 
 		// 게임 뷰포트에서 월드 파티션 셀 시각화 모드 활성 여부를 설정
 		void SetWorldPartitionCellsView(bool Enabled);
@@ -83,6 +85,7 @@ namespace Engine {
         bool mShowDepthOfField{true};
         float mMovementPathLineThickness{};
         float mPhysicsBodyLineThickness{};
+		const Core::FEditorPlayChannel::FWorldSnapshot* mServerDebugSnapshot{};
 		bool mShowWorldPartitionCells{};
 		FVector2 mLastViewportSize{};
 		Engine::FWidgetDrawList mWidgetDrawList{};

@@ -3,7 +3,7 @@
 #include "Core/ReflectionMacros.h"
 #include "Core/Types.h"
 #include "Engine/Component/UPawnMovementComponent.h"
-#include "Engine/EMovementMode.h"
+#include "Engine/FCharacterMoveState.h"
 #include "UCharacterMovementComponent.generated.h"
 
 namespace Engine {
@@ -27,6 +27,12 @@ namespace Engine {
 		void AddWalkingInput(const FVector& Input);
 		void ClearWalkingInput();
 
+		void SetNetworkDriven(bool Enabled);
+		void SimulateNetworkMove(float DeltaTime, const FVector& InputVector);
+		Engine::FCharacterMoveState GetMoveState() const;
+		bool ApplyMoveState(const Engine::FCharacterMoveState& State);
+		bool ApplyReplicatedMovement(const FVector& Velocity, Engine::EMovementMode Mode);
+
 		Engine::EMovementMode GetMovementMode() const;
 		bool SetMovementMode(Engine::EMovementMode Mode);
 
@@ -39,6 +45,8 @@ namespace Engine {
 
 		float GetMaxWalkSpeed() const;
 		bool SetMaxWalkSpeed(float Speed);
+		bool SetMaxSprintSpeed(float Speed);
+		void SetSprinting(bool Sprinting);
 
 		float GetMaxAcceleration() const;
 		bool SetMaxAcceleration(float Acceleration);
@@ -68,6 +76,8 @@ namespace Engine {
 		bool CanUseUpdatedComponent(const Engine::USceneComponent& Component) const override;
 
 	private:
+		float GetMaxGroundSpeed() const;
+		void SimulateMove(float DeltaTime, const FVector& InputVector);
 		FQuat ComputeNextRotation(const FQuat& CurrentRotation, const FVector& HorizontalVelocity, float DeltaTime) const;
 		void SimulateWalking(float DeltaTime, const FVector& InputVector);
 		void SimulateFalling(float DeltaTime, const FVector& InputVector);
@@ -107,6 +117,9 @@ namespace Engine {
 		FVector mWalkingFloorNormal{0.0f, 0.0f, 1.0f};
 		FVector mActorWalkingInput{};
 		bool mAllowActorRootMovement{};
+		float mMaxSprintSpeed{};
+		bool mNetworkDriven{};
+		bool mSprinting{};
 	};
 
 }

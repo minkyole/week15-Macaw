@@ -29,7 +29,7 @@ end
 
 workspace "Macaw"
     location "."
-    configurations { "Debug", "Release", "ObjViewerDebug", "ObjViewerRelease" }
+    configurations { "Debug", "Release", "ObjViewerDebug", "ObjViewerRelease", "ServerDebug", "ServerRelease" }
     platforms { "x64" }
     defaultplatform "x64"
     startproject "Macaw"
@@ -55,6 +55,7 @@ filter "configurations:ObjViewer*"
 filter {}
 
 local Modules = json.decode(io.readfile("ModuleDependencies.json"))
+local DesktopProjects = { Editor = true, Macaw = true, MacawGame = true, NativeIDE = true, Platform = true, Renderer = true, Shaders = true, TGL = true, Viewer = true }
 
 --[[!
 @brief 모듈과 공개 의존 모듈의 공개·생성 헤더 경로를 중복 없이 추가합니다.
@@ -98,6 +99,14 @@ local function Configure(Name, Kind)
         buildoptions { "/utf-8", "/Zc:preprocessor", "/permissive-" }
         multiprocessorcompile "On"
         warnings "Extra"
+
+    if DesktopProjects[Name] then
+        filter "configurations:Server*"
+            excludefrombuild "On"
+        filter {}
+    else
+        configmap { ServerDebug = "Debug", ServerRelease = "Release" }
+    end
 end
 
 Configure("MacawHeaderTool", "ConsoleApp")
@@ -139,6 +148,8 @@ for _, Name in ipairs(ModuleNames) do
     end
 
     if Name == "Editor" then
+        includedirs { "Source/Game/Shared" }
+        links { "GameRuntime" }
         local ImageEditor = "Source/Editor/ThirdParty/ImGuiImageEditor"
         local TextureInspector = "Source/Editor/ThirdParty/ImGuiTexInspect"
         files { ImageEditor .. "/**.h", ImageEditor .. "/addons/imguiyesaddons/imguiimageeditor.cpp", TextureInspector .. "/**.h", TextureInspector .. "/**.cpp" }
@@ -218,14 +229,32 @@ local function ConfigureRuntimeExecutable(Name, Kind, Directory)
     debugdir "%{wks.location}"
 end
 
-ConfigureRuntimeExecutable("MacawGame", "WindowedApp", "Source/Game")
+Configure("GameRuntime", "StaticLib")
+    files { "Source/Game/Shared/**.h", "Source/Game/Shared/**.cpp" }
     files { GetGeneratedDirectory("Game") .. "/GameReflection.cpp" }
-    includedirs { GetGeneratedDirectory("Game") }
+    includedirs { "Source/Game/Shared", GetGeneratedDirectory("Game") }
+    AddIncludes("Engine", {})
     UseHeaderTool("Game")
+    links { "Engine" }
+
+ConfigureRuntimeExecutable("MacawGame", "WindowedApp", "Source/Game")
+    removefiles { "Source/Game/Shared/**" }
+    includedirs { "Source/Game/Shared", GetGeneratedDirectory("Game") }
+    links { "GameRuntime", "ws2_32" }
     targetdir "Binaries/%{cfg.buildcfg}/GameRuntime"
     files { "Source/App/**.rc", "Macaw.ico" }
     resincludedirs { "." }
     postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageRuntimeContent.ps1" -RuntimeDirectory "%{cfg.targetdir}" -WorkspaceRoot "%{wks.location}."' }
+    postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageGameRuntime.ps1" -RuntimeDirectory "%{cfg.targetdir}" -RedistDirectory "$(VCToolsRedistInstallDir)." -Configuration "%{cfg.buildcfg}"' }
+
+Configure("MacawServer", "ConsoleApp")
+    files { "Source/Server/**.h", "Source/Server/**.cpp" }
+    includedirs { "Source/Game/Shared" }
+    AddIncludes("Engine", {})
+    links { "GameRuntime", "Engine", "Asset", "Serialization", "RenderCore", "PhysicsRuntime", "CoreUObject", "Core", "lua51", "bcrypt", "ole32", "windowscodecs", "ws2_32" }
+    targetdir "Binaries/%{cfg.buildcfg}/ServerRuntime"
+    debugdir "%{wks.location}"
+    postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageRuntimeContent.ps1" -RuntimeDirectory "%{cfg.targetdir}" -WorkspaceRoot "%{wks.location}." -SkipShaders' }
     postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageGameRuntime.ps1" -RuntimeDirectory "%{cfg.targetdir}" -RedistDirectory "$(VCToolsRedistInstallDir)." -Configuration "%{cfg.buildcfg}"' }
 
 ConfigureRuntimeExecutable("Macaw", "WindowedApp", "Source/App")
@@ -237,8 +266,8 @@ ConfigureRuntimeExecutable("Macaw", "WindowedApp", "Source/App")
     files { GetGeneratedDirectory("App") .. "/AppReflection.cpp" }
     includedirs { GetGeneratedDirectory("App") }
     UseHeaderTool("App")
-    links { "Editor", "oleaut32" }
-    dependson { "MacawGame" }
+    links { "Editor", "GameRuntime", "oleaut32", "ws2_32" }
+    dependson { "MacawGame", "MacawServer" }
     files { "Source/App/**.rc", "Resources/Editor.rc", "Macaw.ico" }
     resincludedirs { "." }
     postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageRuntimeContent.ps1" -RuntimeDirectory "%{cfg.targetdir}" -WorkspaceRoot "%{wks.location}." -IncludeTemplates' }

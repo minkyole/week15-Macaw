@@ -1,5 +1,22 @@
 {
     "Version": 4,
     "Name": "CrowdGame",
-    "StartupScene": "Maps/Village120.masset"
+    "StartupScene": "Maps/Village120.masset",
+    "MultiplayerStartupScene": "Maps/NetworkMain.masset",
+    "DefaultPlayerCharacter": {
+        "SkeletalMesh": "Characters/Ch38_nonPBR/Ch38_nonPBR.masset",
+        "Skeleton": "Characters/Ch38_nonPBR/Ch38_nonPBR_Skeleton.masset",
+        "AnimGraph": "Animation/AG_NetworkPlayer.masset",
+        "MeshTransform": {
+            "Location": { "X": 0, "Y": 0, "Z": -0.9 },
+            "Rotation": { "Pitch": 0, "Yaw": -90, "Roll": 0 },
+            "Scale": { "X": 1, "Y": 1, "Z": 1 }
+        },
+        "WalkSpeed": 1.55,
+        "SprintSpeed": 4.07,
+        "Acceleration": 12,
+        "JumpSpeed": 5,
+        "GravityScale": 1.52905199,
+        "MouseLook": true
+    }
 }

@@ -11,6 +11,7 @@
 #include "Core/FilePath.h"
 #include "Serialization/JsonArchive.h"
 
+#include <cmath>
 #include <string>
 
 namespace Engine {
@@ -19,6 +20,49 @@ namespace Engine {
      * @brief 프로젝트 설정 파일, 시작 장면과 에셋 관리를 담당하는 파일 내부 보조 구현입니다.
      */
     namespace {
+
+        void SerializeDefaultPlayerCharacter(Core::FArchive& Archive, std::optional<Engine::FPlayerCharacterDefaults>& Defaults) {
+            if (Archive.IsLoading()) {
+                if (!Archive.HasField("DefaultPlayerCharacter")) {
+                    return;
+                }
+                Defaults.emplace();
+            }
+            if (!Defaults || !Archive.BeginObject("DefaultPlayerCharacter")) {
+                return;
+            }
+
+            auto& Character{*Defaults};
+            const auto SerializeOptional{[&Archive](std::string_view Name, auto& Value) {
+                if (!Archive.IsLoading() || Archive.HasField(Name)) {
+                    Archive.Serialize(Name, Value);
+                }
+            }};
+            Archive.Serialize("SkeletalMesh", Character.mMesh);
+            Archive.Serialize("Skeleton", Character.mSkeleton);
+            Archive.Serialize("AnimGraph", Character.mAnimGraph);
+            SerializeOptional("MeshTransform", Character.mMeshTransform);
+            SerializeOptional("WalkSpeed", Character.mWalkSpeed);
+            SerializeOptional("SprintSpeed", Character.mSprintSpeed);
+            SerializeOptional("Acceleration", Character.mAcceleration);
+            SerializeOptional("JumpSpeed", Character.mJumpSpeed);
+            SerializeOptional("GravityScale", Character.mGravityScale);
+            SerializeOptional("MouseLook", Character.mMouseLook);
+            Archive.EndObject();
+
+            for (const auto* Path : {&Character.mMesh, &Character.mSkeleton, &Character.mAnimGraph}) {
+                if (Path->empty() || Path->find('\0') != Core::FString::npos) {
+                    Archive.SetError("The default player character requires a mesh, skeleton and animation graph");
+                    return;
+                }
+            }
+            for (const float Value : {Character.mWalkSpeed, Character.mSprintSpeed, Character.mAcceleration, Character.mJumpSpeed, Character.mGravityScale}) {
+                if (!std::isfinite(Value) || Value < 0.0f) {
+                    Archive.SetError("Invalid default player character movement settings");
+                    return;
+                }
+            }
+        }
 
         /**
          * @brief 템플릿 상속 관계를 따라 적용할 원본 디렉터리들을 수집합니다.
@@ -193,7 +237,9 @@ namespace Engine {
         Uint32 Version{};
         Core::FString Name{};
         Core::FString StartupScene{};
+        Core::FString MultiplayerStartupScene{};
 		Core::FString DefaultGameMode{};
+        std::optional<Engine::FPlayerCharacterDefaults> DefaultPlayerCharacter{};
         bool ForwardShading{};
 
         Archive.Serialize("Version", Version);
@@ -215,6 +261,10 @@ namespace Engine {
         Archive.Serialize("Name", Name);
         Archive.Serialize("StartupScene", StartupScene);
 
+        if (Archive.HasField("MultiplayerStartupScene")) {
+            Archive.Serialize("MultiplayerStartupScene", MultiplayerStartupScene);
+        }
+
         if (Archive.HasField("ForwardShading")) {
             Archive.Serialize("ForwardShading", ForwardShading);
         }
@@ -222,8 +272,9 @@ namespace Engine {
 		if (Archive.HasField("DefaultGameMode")) {
 			Archive.Serialize("DefaultGameMode", DefaultGameMode);
 		}
+        SerializeDefaultPlayerCharacter(Archive, DefaultPlayerCharacter);
 
-        if (Archive.HasError() || Name.empty() || Name.find('\0') != Core::FString::npos || StartupScene.empty() || StartupScene.find('\0') != Core::FString::npos || DefaultGameMode.find('\0') != Core::FString::npos) {
+        if (Archive.HasError() || Name.empty() || Name.find('\0') != Core::FString::npos || StartupScene.empty() || StartupScene.find('\0') != Core::FString::npos || MultiplayerStartupScene.find('\0') != Core::FString::npos || DefaultGameMode.find('\0') != Core::FString::npos) {
             Error = Archive.HasError() ? Archive.GetError() : "Unsupported or invalid project settings";
 
             return false;
@@ -249,11 +300,26 @@ namespace Engine {
             return false;
         }
 
+        if (!MultiplayerStartupScene.empty()) {
+            const auto RelativeMultiplayerScene{Core::FilePath::FromUtf8(MultiplayerStartupScene)};
+            if (Core::FilePath::GetContentMount(RelativeMultiplayerScene) != Core::FilePath::EContentMount::Game) {
+                Error = "The multiplayer startup scene must use a Content relative path";
+                return false;
+            }
+
+            MultiplayerStartupScene = Assets->GetRelativePath(RelativeMultiplayerScene, Error);
+            if (MultiplayerStartupScene.empty()) {
+                return false;
+            }
+        }
+
         mVersion = Version;
         mFilePath = File;
         mName = std::move(Name);
         mStartupScene = RelativePath;
+        mMultiplayerStartupScene = std::move(MultiplayerStartupScene);
 		mDefaultGameMode = std::move(DefaultGameMode);
+        mDefaultPlayerCharacter = std::move(DefaultPlayerCharacter);
         mForwardShading = ForwardShading;
         mAssets = std::move(Assets);
 
@@ -276,13 +342,20 @@ namespace Engine {
         Uint32 Version{mVersion};
         Core::FString Name{mName};
         Core::FString StartupScene{mStartupScene};
+        Core::FString MultiplayerStartupScene{mMultiplayerStartupScene};
 		Core::FString DefaultGameMode{mDefaultGameMode};
+        auto DefaultPlayerCharacter{mDefaultPlayerCharacter};
         bool ForwardShading{mForwardShading};
 
         Archive.Serialize("Version", Version);
         Archive.Serialize("Name", Name);
         Archive.Serialize("StartupScene", StartupScene);
+        if (!MultiplayerStartupScene.empty()) {
+            Archive.Serialize("MultiplayerStartupScene", MultiplayerStartupScene);
+        }
+
 		Archive.Serialize("DefaultGameMode", DefaultGameMode);
+        SerializeDefaultPlayerCharacter(Archive, DefaultPlayerCharacter);
         Archive.Serialize("ForwardShading", ForwardShading);
 
         const bool Saved{!Archive.HasError() && Archive.Save(mFilePath)};
@@ -344,6 +417,10 @@ namespace Engine {
 		return mDefaultGameMode;
 	}
 
+const Engine::FPlayerCharacterDefaults* Engine::FProject::GetDefaultPlayerCharacter() const {
+    return mDefaultPlayerCharacter ? &*mDefaultPlayerCharacter : nullptr;
+}
+
 	bool Engine::FProject::SetDefaultGameMode(const Core::FString& ClassName, Core::FString& Error) {
 		if (ClassName.find('\0') != Core::FString::npos) {
 			Error = "Invalid default game mode class name";
@@ -383,6 +460,14 @@ namespace Engine {
      */
     const Core::FString& Engine::FProject::GetStartupScene() const {
         return mStartupScene;
+    }
+
+    Core::FString Engine::FProject::ResolveMultiplayerScene(const Core::FString& Scene) const {
+        if (!mMultiplayerStartupScene.empty() && (Scene.empty() || Scene == mStartupScene)) {
+            return mMultiplayerStartupScene;
+        }
+
+        return Scene.empty() ? mStartupScene : Scene;
     }
 
     /**

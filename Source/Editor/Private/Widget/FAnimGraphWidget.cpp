@@ -425,25 +425,25 @@ namespace Editor {
             HasVariables = true;
 
             ImGui::PushID(Variable.mName.c_str());
+            const auto Source{Graph != nullptr ? Graph->GetVariableSource(Variable.mName) : Asset::EAnimGraphVariableSource::Manual};
+            const bool Manual{Source == Asset::EAnimGraphVariableSource::Manual};
 
             if (const Engine::FAnimNodeFloatValue* Float{std::get_if<Engine::FAnimNodeFloatValue>(&Variable.mValue)}; Float != nullptr && Float->mValue != nullptr) {
-                const bool OwnerSpeed{Graph != nullptr && Graph->GetVariableSource(Variable.mName) == Asset::EAnimGraphVariableSource::OwnerSpeed};
-
-                if (Playing && !OwnerSpeed) {
+                if (Playing && Manual) {
                     ImGui::SetNextItemWidth(-1.0f);
                     ImGui::DragFloat("##Value", Float->mValue, 0.01f, 0.0f, 0.0f, (Variable.mName + ": %.3f").c_str());
                 } else {
                     ImGui::Text("%s: %.3f", Variable.mName.c_str(), *Float->mValue);
 
-                    if (OwnerSpeed) {
+                    if (!Manual) {
                         ImGui::SameLine();
-                        ImGui::TextDisabled("<- Owner Speed");
+                        ImGui::TextDisabled("<- %s", Source == Asset::EAnimGraphVariableSource::OwnerSpeed ? "Owner Speed" : "Character Speed");
                     }
                 }
             }
 
             if (bool* const* Bool{std::get_if<bool*>(&Variable.mValue)}; Bool != nullptr && *Bool != nullptr) {
-                ImGui::BeginDisabled(!Playing);
+                ImGui::BeginDisabled(!Playing || !Manual);
                 ImGui::Checkbox(Variable.mName.c_str(), *Bool);
                 ImGui::EndDisabled();
             }
