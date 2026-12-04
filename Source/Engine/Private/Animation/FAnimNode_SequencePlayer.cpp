@@ -8,11 +8,25 @@
 #include "Asset/Animation/UAnimSequence.h"
 #include "Engine/Animation/UAnimInstance.h"
 
+#include <utility>
+
 namespace Engine {
+
+    FAnimNode_SequencePlayer::FAnimNode_SequencePlayer(Core::FString Path)
+        : mSequencePath{std::move(Path)} {
+    }
 
     void FAnimNode_SequencePlayer::Update(const Engine::FAnimationUpdateContext& Context) {
         SetRootMotionDelta({});
         mPlayRate = mPlayRateInput.Evaluate(Context, mPlayRate);
+
+        if (mSequence == nullptr && !mSequencePath.IsNull()) {
+            mSequence = mAssetLoad.Resolve<const Asset::UAnimSequence>(Context.GetAnimInstance().GetAssetManager(), mSequencePath.GetPath());
+
+            if (mSequence != nullptr) {
+                Restart();
+            }
+        }
 
         if (!mPaused) {
             AdvanceTime(Context.GetDeltaTime(), GetCurrentAssetLength());
@@ -46,7 +60,7 @@ namespace Engine {
         Engine::FAnimNodeValue Sequence{};
 
         Sequence.mName = "Sequence";
-        Sequence.mValue = mSequence != nullptr ? mSequence->GetName() : "(없음)";
+        Sequence.mValue = mSequence != nullptr ? mSequence->GetName() : mSequencePath.IsNull() ? "(없음)" : mSequencePath.GetPath();
         OutValues.push_back(std::move(Sequence));
 
         GetPlayerDebugValues(OutValues);

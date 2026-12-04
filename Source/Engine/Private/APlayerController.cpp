@@ -2,15 +2,20 @@
 #include "Core/Input.h"
 #include "Core/Math/FVector2.h"
 #include "CoreUObject/Reflection/Cast.h"
+#include "Engine/ACameraActor.h"
 #include "Engine/ACharacter.h"
 #include "Engine/AHUD.h"
 #include "Engine/APawn.h"
 #include "Engine/APlayerCameraManager.h"
+#include "Engine/APlayerStart.h"
 #include "Engine/Component/UCameraComponent.h"
+#include "Engine/FProject.h"
+#include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace Engine {
 
@@ -22,7 +27,7 @@ namespace Engine {
 		Engine::AActor::BeginPlay();
 
 		if (Engine::UWorld* World{GetWorld()}) {
-			if (mPlayerCameraManager.Get() == nullptr) {
+			if (mPlayerCameraManager.Get() == nullptr && (World->GetNetMode() != Engine::ENetMode::ListenServer || World->GetFirstPlayerController() == this)) {
 				mPlayerCameraManager = World->GetPlayerCameraManager();
 			}
 		}
@@ -76,7 +81,12 @@ namespace Engine {
 		mControlRotation = FRotator{InPawn->GetActorTransform().mRotation};
 
 		if (World != nullptr) {
+			const bool StartingLocalPlayer{World->GetPlayState() == Engine::EWorldPlayState::Starting && mPlayerCameraManager.Get() != nullptr};
+			if (World->GetNetMode() == Engine::ENetMode::DedicatedServer || (World->GetNetMode() == Engine::ENetMode::ListenServer && World->GetFirstPlayerController() != this && !StartingLocalPlayer)) {
+				return true;
+			}
 			World->SetInputTarget(InPawn);
+			ApplyPlayerViewDefaults(*InPawn);
 		}
 
 		// 빙의한 폰에 카메라 컴포넌트가 있으면 뷰 타깃으로 자동 연결
@@ -216,6 +226,129 @@ namespace Engine {
 		Engine::APlayerCameraManager* Manager{GetPlayerCameraManager()};
 
 		return Manager != nullptr && Manager->SetViewTarget(NewViewTarget);
+	}
+
+	bool APlayerController::InitializeOwningClient() {
+		auto* World{GetWorld()};
+		if (World == nullptr || World->GetNetMode() != Engine::ENetMode::Client || World->GetFirstPlayerController() != this || mClientCamera.IsValid()) {
+			return false;
+		}
+		const auto* Level{World->GetPersistentLevel()};
+		if (Level == nullptr) {
+			return false;
+		}
+
+		auto* Camera{CoreUObject::Cast<Engine::ACameraActor>(World->SpawnActor(Engine::ACameraActor::StaticClass()))};
+		if (Camera == nullptr) {
+			return false;
+		}
+
+		FVector Focus{};
+		for (const auto& Actor : Level->GetActors()) {
+			if (const auto* Start{CoreUObject::Cast<Engine::APlayerStart>(Actor.get())}) {
+				Focus = Start->GetActorLocation();
+				break;
+			}
+		}
+		const FTransform View{Focus + FVector{-8.0f, 0.0f, 5.0f}, FQuat{FRotator{-28.0f, 0.0f, 0.0f}}, FVector{1.0f, 1.0f, 1.0f}};
+		if (!Camera->SetActorTransform(View) || !World->SetInputTarget(nullptr) || !World->SetActiveCamera(Camera->GetCameraComponent())) {
+			World->DestroyActor(CoreUObject::MakeObjectRef<Engine::AActor>(Camera));
+			return false;
+		}
+
+		mClientCamera = Camera;
+		return true;
+	}
+
+	bool APlayerController::ApplyReplicatedPawn(Engine::APawn* Pawn) {
+		auto* World{GetWorld()};
+		if (World == nullptr || World->GetNetMode() != Engine::ENetMode::Client || World->GetFirstPlayerController() != this || !mClientCamera.IsValid() || (Pawn != nullptr && Pawn->IsPendingDestroy()) || !World->SetInputTarget(Pawn)) {
+			return false;
+		}
+
+		mPawn = Pawn;
+		mClientMoveDirection = {};
+		mClientPendingJump = false;
+		mClientSprinting = false;
+		mUseCharacterCamera = false;
+		if (Pawn != nullptr && !mClientHasPossessedPawn) {
+			SetControlRotation(FRotator{-18.0f, FRotator{Pawn->GetActorTransform().mRotation}.yaw, 0.0f});
+			mClientHasPossessedPawn = true;
+		}
+		if (Pawn != nullptr) {
+			ApplyPlayerViewDefaults(*Pawn);
+		}
+		auto* Character{GetCharacter()};
+		auto* Camera{mUseCharacterCamera && Character != nullptr ? Character->GetFollowCamera() : mClientCamera->GetCameraComponent()};
+		if (!World->SetActiveCamera(Camera)) {
+			return false;
+		}
+		UpdateOwningClientCamera();
+		return true;
+	}
+
+	const FVector& APlayerController::GetClientMoveDirection() const {
+		return mClientMoveDirection;
+	}
+
+	bool APlayerController::ConsumeClientJumpInput() {
+		return std::exchange(mClientPendingJump, false);
+	}
+
+	bool APlayerController::IsClientSprinting() const {
+		return mClientSprinting;
+	}
+
+	void APlayerController::ApplyPlayerViewDefaults(const Engine::APawn& Pawn) {
+		const auto* World{GetWorld()};
+		const auto* Project{World != nullptr ? World->GetProject() : nullptr};
+		const auto* Defaults{Project != nullptr ? Project->GetDefaultPlayerCharacter() : nullptr};
+		const auto* Character{CoreUObject::Cast<Engine::ACharacter>(&Pawn)};
+		if (Defaults == nullptr || Character == nullptr) {
+			return;
+		}
+
+		SetUseMouseLook(Defaults->mMouseLook);
+		mUseCharacterCamera = Character->GetFollowCamera() != nullptr;
+		SetControlRotation(FRotator{-12.0f, Pawn.GetActorTransform().GetRotator().yaw, 0.0f});
+	}
+
+	void APlayerController::ProcessOwningClientInput(const Core::FInput& Input) {
+		mClientMoveDirection = {};
+		mClientSprinting = false;
+		if (GetPawn() == nullptr || !Input.IsGameInputEnabled() || GetInputMode() == Engine::EPlayerInputMode::UIOnly) {
+			mClientPendingJump = false;
+			UpdateOwningClientCamera();
+			return;
+		}
+
+		if ((mUseCharacterCamera && ShouldUseMouseLook()) || Input.IsDown(Core::EKey::MouseRight, Core::EInputRoute::Game)) {
+			const float ClientLookSensitivity{mUseCharacterCamera ? GetMouseLookSensitivity() : 0.2f};
+			const auto Delta{Input.GetMouseDelta(Core::EInputRoute::Game)};
+			const float Yaw{std::remainder(mControlRotation.yaw + Delta.x * ClientLookSensitivity, 360.0f)};
+			const float Pitch{std::clamp(mControlRotation.pitch - Delta.y * ClientLookSensitivity, -65.0f, 30.0f)};
+			SetControlRotation(FRotator{Pitch, Yaw, 0.0f});
+		}
+
+		const float Forward{static_cast<float>(Input.IsDown(Core::EKey::W, Core::EInputRoute::Game)) - static_cast<float>(Input.IsDown(Core::EKey::S, Core::EInputRoute::Game))};
+		const float Right{static_cast<float>(Input.IsDown(Core::EKey::D, Core::EInputRoute::Game)) - static_cast<float>(Input.IsDown(Core::EKey::A, Core::EInputRoute::Game))};
+		mClientMoveDirection = FQuat{FRotator{0.0f, mControlRotation.yaw, 0.0f}}.RotateVector(FVector{Forward, Right, 0.0f}.ClampedLength(1.0f));
+		mClientPendingJump |= Input.WasPressed(Core::EKey::Space, Core::EInputRoute::Game);
+		mClientSprinting = Input.IsDown(Core::EKey::Shift, Core::EInputRoute::Game);
+		UpdateOwningClientCamera();
+	}
+
+	void APlayerController::UpdateOwningClientCamera(const FVector& PresentationOffset) {
+		const auto* Pawn{GetPawn()};
+		auto* Camera{mClientCamera.Get()};
+		if (Pawn == nullptr || Camera == nullptr || mUseCharacterCamera) {
+			return;
+		}
+
+		const FQuat Rotation{mControlRotation};
+		const FVector Focus{Pawn->GetActorLocation() + FVector{0.0f, 0.0f, 0.65f} + PresentationOffset};
+		const FTransform View{Focus + Rotation.RotateVector(FVector{-5.0f, 0.0f, 0.0f}), Rotation, FVector{1.0f, 1.0f, 1.0f}};
+		Camera->SetActorTransform(View);
 	}
 
 }

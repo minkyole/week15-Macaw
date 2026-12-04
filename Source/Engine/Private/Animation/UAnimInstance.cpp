@@ -10,7 +10,6 @@
 #include "Asset/USkeleton.h"
 #include "Asset/Animation/UAnimSequence.h"
 #include "Asset/Animation/UBlendSpace.h"
-#include "Core/FilePath.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Engine/UWorld.h"
 #include "Engine/Animation/FAnimNode_Base.h"
@@ -421,38 +420,8 @@ namespace Engine {
         return mOwner != nullptr ? mOwner->GetSkeleton() : nullptr;
     }
 
-    const Asset::UAnimSequence* UAnimInstance::LoadAnimSequence(const Core::FString& Path) const {
-        Asset::FAssetManager* Assets{mOwner != nullptr && mOwner->GetWorld() != nullptr ? mOwner->GetWorld()->GetAssets() : nullptr};
-
-        if (Assets == nullptr || Path.empty()) {
-            return nullptr;
-        }
-
-        Core::FString Error{};
-        const Asset::UAnimSequence* Sequence{Assets->LoadAnimSequence(Core::FilePath::FromUtf8(Path), Error)};
-
-        if (Sequence == nullptr) {
-            Core::ErrorHandler::Report("Animation", "Cannot load animation '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return Sequence;
-    }
-
-    const Asset::UBlendSpace* UAnimInstance::LoadBlendSpace(const Core::FString& Path) const {
-        Asset::FAssetManager* Assets{mOwner != nullptr && mOwner->GetWorld() != nullptr ? mOwner->GetWorld()->GetAssets() : nullptr};
-
-        if (Assets == nullptr || Path.empty()) {
-            return nullptr;
-        }
-
-        Core::FString Error{};
-        const Asset::UBlendSpace* BlendSpace{Assets->LoadBlendSpace(Core::FilePath::FromUtf8(Path), Error)};
-
-        if (BlendSpace == nullptr) {
-            Core::ErrorHandler::Report("Animation", "Cannot load blend space '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return BlendSpace;
+    Asset::FAssetManager* UAnimInstance::GetAssetManager() const {
+        return mOwner != nullptr && mOwner->GetWorld() != nullptr ? mOwner->GetWorld()->GetAssets() : nullptr;
     }
 
 }

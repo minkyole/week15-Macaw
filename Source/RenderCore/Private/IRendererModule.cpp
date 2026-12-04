@@ -38,6 +38,58 @@ namespace RenderCore {
     }
 
     /**
+     * @brief 불투명 패스 앞에 깊이 프리패스를 그리는지 반환합니다.
+     */
+    bool RenderCore::IRendererModule::IsDepthPrepassEnabled() const {
+        return false;
+    }
+
+    /**
+     * @brief 불투명 패스 앞에 깊이 프리패스를 그릴지 정합니다.
+     */
+    void RenderCore::IRendererModule::SetDepthPrepassEnabled(bool) {
+    }
+
+    /**
+     * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형하는지 반환합니다.
+     */
+    bool RenderCore::IRendererModule::IsSkinCacheEnabled() const {
+        return false;
+    }
+
+    /**
+     * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형할지 정합니다.
+     */
+    void RenderCore::IRendererModule::SetSkinCacheEnabled(bool) {
+    }
+
+    /**
+     * @brief 거리에 따라 단순화한 메시 LOD를 고르는지 반환합니다.
+     */
+    bool RenderCore::IRendererModule::IsMeshLodEnabled() const {
+        return false;
+    }
+
+    /**
+     * @brief 거리에 따라 단순화한 메시 LOD를 고를지 정합니다.
+     */
+    void RenderCore::IRendererModule::SetMeshLodEnabled(bool) {
+    }
+
+    /**
+     * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 빼는지 반환합니다.
+     */
+    bool RenderCore::IRendererModule::IsHzbOcclusionEnabled() const {
+        return false;
+    }
+
+    /**
+     * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 뺄지 정합니다.
+     */
+    void RenderCore::IRendererModule::SetHzbOcclusionEnabled(bool) {
+    }
+
+    /**
      * @brief 폰트 메트릭으로 텍스트의 로컬 평면 경계를 계산합니다.
      */
     bool RenderCore::IRendererModule::GetTextBounds(const Core::FString&, FVector2&, FVector2&) const {

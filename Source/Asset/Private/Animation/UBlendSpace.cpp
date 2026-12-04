@@ -13,6 +13,7 @@
 #include "Core/FilePath.h"
 
 #include <algorithm>
+#include <unordered_set>
 #include <cmath>
 #include <iterator>
 #include <string>
@@ -90,6 +91,7 @@ namespace Asset {
         }
 
         mSamples[Index].mAnimation = Animation;
+        mSamples[Index].mAnimationPath.clear();
 
         return true;
     }
@@ -159,7 +161,7 @@ namespace Asset {
         }
     }
 
-    void UBlendSpace::Serialize(Core::FArchive& Archive, Asset::FAssetManager& Assets) {
+    void UBlendSpace::SerializeBlendSpace(Core::FArchive& Archive) {
         Uint32 Version{BlendSpaceFormatVersion};
 
         Archive.Serialize("FormatVersion", Version);
@@ -248,7 +250,7 @@ namespace Asset {
 
             Asset::FBlendSample& Sample{Samples[Index]};
 
-            Core::FString AnimationPath{Sample.mAnimation != nullptr ? Sample.mAnimation->GetAssetPath() : Core::FString{}};
+            Core::FString AnimationPath{Sample.mAnimation != nullptr ? Sample.mAnimation->GetAssetPath() : Sample.mAnimationPath};
             Archive.Serialize("Animation", AnimationPath);
             Archive.Serialize("X", Sample.mSampleValue.x);
             Archive.Serialize("Y", Sample.mSampleValue.y);
@@ -257,13 +259,8 @@ namespace Asset {
             if (Archive.IsLoading() && !Archive.HasError()) {
                 if (!Sample.mSampleValue.IsFinite()) {
                     Archive.SetError("Invalid blend space sample value");
-                } else if (!AnimationPath.empty()) {
-                    Core::FString AnimationError{};
-                    Sample.mAnimation = Assets.LoadAnimSequence(Core::FilePath::FromUtf8(AnimationPath), AnimationError);
-
-                    if (Sample.mAnimation == nullptr) {
-                        Core::ErrorHandler::Report("BlendSpace", "Cannot load sample animation '" + AnimationPath + "' of blend space '" + GetName() + "': " + AnimationError, Core::ErrorHandler::EErrorLevel::Warning);
-                    }
+                } else {
+                    Sample.mAnimationPath = std::move(AnimationPath);
                 }
             }
 
@@ -275,6 +272,48 @@ namespace Asset {
         if (Archive.IsLoading() && !Archive.HasError()) {
             mSamples = std::move(LoadedSamples);
             RebuildSampleOrder();
+        }
+    }
+
+    void UBlendSpace::ResolveSampleAnimations(Asset::FAssetManager& Assets, bool Async) {
+        std::unordered_set<Core::FString> Requested{};
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
+
+        for (auto& Sample : mSamples) {
+            if (Sample.mAnimation != nullptr || Sample.mAnimationPath.empty()) {
+                continue;
+            }
+
+            const CoreUObject::TSoftObjectPtr<const Asset::UAnimSequence> Animation{Sample.mAnimationPath};
+
+            if (!Async) {
+                Core::FString Error{};
+                Sample.mAnimation = Assets.LoadSynchronous(Animation, Error);
+
+                if (Sample.mAnimation == nullptr) {
+                    Core::ErrorHandler::Report("BlendSpace", "Cannot load sample animation '" + Sample.mAnimationPath + "' of blend space '" + GetName() + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
+                }
+            } else if (const auto* Loaded{Assets.FindLoadedAsset(Animation)}) {
+                Sample.mAnimation = Loaded;
+            } else if (Requested.insert(Sample.mAnimationPath).second) {
+                Assets.RequestAsyncLoad(Animation, [Weak, Path = Sample.mAnimationPath](const Asset::FAssetLoadHandle& Load) {
+                    if (auto* BlendSpace{Weak.Get()}) {
+                        const auto* Sequence{static_cast<const Asset::UAnimSequence*>(Load.GetAsset())};
+
+                        if (Sequence == nullptr) {
+                            Core::ErrorHandler::Report("BlendSpace", "Cannot load sample animation '" + Path + "' of blend space '" + BlendSpace->GetName() + "': " + Load.GetError(), Core::ErrorHandler::EErrorLevel::Warning);
+
+                            return;
+                        }
+
+                        for (auto& Candidate : BlendSpace->mSamples) {
+                            if (Candidate.mAnimation == nullptr && Candidate.mAnimationPath == Path) {
+                                Candidate.mAnimation = Sequence;
+                            }
+                        }
+                    }
+                });
+            }
         }
     }
 

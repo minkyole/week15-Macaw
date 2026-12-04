@@ -77,10 +77,10 @@ namespace Asset {
     /**
      * @brief 단일 머티리얼 설정과 텍스처 참조를 읽고 검증합니다.
      */
-    bool Asset::FMaterialFile::Load(const std::filesystem::path& Path, Asset::FAssetManager& Assets, Asset::UMaterial& Material, Core::FString& Error) {
+    bool Asset::FMaterialFile::Load(const std::filesystem::path& Path, Asset::FAssetManager& Assets, Asset::UMaterial& Material, Core::FString& Error, bool DeferTextures) {
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(Path, Asset::EAssetType::Material, Payload, Error)) {
+        if (!Assets.ReadAssetPayload(Path, Asset::EAssetType::Material, Payload, Error)) {
             return false;
         }
 
@@ -101,7 +101,7 @@ namespace Asset {
             return false;
         }
 
-        return Data.ValidateReferences(Assets, Error) && Data.ApplyTo(Material, Error, &Assets) && Material.ResolveTexture(Assets, Error);
+        return Data.ValidateReferences(Assets, Error) && Data.ApplyTo(Material, Error, &Assets, DeferTextures) && (DeferTextures || Material.ResolveTexture(Assets, Error));
     }
 
     /**
@@ -130,9 +130,9 @@ namespace Asset {
         return Asset::FAssetFile::Save(Path, Asset::EAssetType::Material, Payload, Error, Material.GetGuid());
     }
 
-    bool Asset::FMaterialFile::LoadInstance(const std::filesystem::path& Path, Asset::FAssetManager& Assets, Asset::UMaterialInstance& Instance, Core::FString& Error) {
+    bool Asset::FMaterialFile::LoadInstance(const std::filesystem::path& Path, Asset::FAssetManager& Assets, Asset::UMaterialInstance& Instance, Core::FString& Error, bool DeferTextures) {
         Core::TArray<Uint8> Payload{};
-        if (!Asset::FAssetFile::Load(Path, Asset::EAssetType::MaterialInstance, Payload, Error)) {
+        if (!Assets.ReadAssetPayload(Path, Asset::EAssetType::MaterialInstance, Payload, Error)) {
             return false;
         }
 
@@ -167,7 +167,7 @@ namespace Asset {
             return false;
         }
 
-        if (!Instance.SetName(Core::FilePath::ToUtf8(Path.stem())) || !Instance.SetParent(*Parent, Error) || !Instance.SetOverrides(std::move(Overrides), Error, &Assets)) {
+        if (!Instance.SetName(Core::FilePath::ToUtf8(Path.stem())) || !Instance.SetParent(*Parent, Error) || !Instance.SetOverrides(std::move(Overrides), Error, &Assets, DeferTextures)) {
             return false;
         }
 

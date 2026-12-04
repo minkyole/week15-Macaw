@@ -10,6 +10,7 @@
 #include "Core/Math/FMatrix.h"
 #include "EMeshPass.h"
 #include "FMeshDrawCommand.h"
+#include "FMeshPassParameters.h"
 #include "Core/Types.h"
 
 #include <memory>
@@ -50,6 +51,15 @@ namespace Renderer {
         static bool IsVisible(const FMatrix& ViewProjection, const FBox& Bounds);
 
         /**
+         * @brief 경계 중심의 뷰 깊이(클립 w)를 계산합니다.
+         * @param[in] ViewProjection 월드 좌표를 클립 공간으로 변환하는 행렬입니다.
+         * @param[in] Bounds 깊이를 잴 월드 경계 상자입니다.
+         * @return 카메라 앞쪽 거리이며, 가까울수록 작습니다.
+         */
+        static float GetViewDepth(const FMatrix& ViewProjection, const FBox& Bounds);
+        static float GetTextureScreenSize(const Engine::FSceneViewFamily& Family, const FBox& Bounds);
+
+        /**
          * @brief 파이프라인 조회와 메시 자원 생성에 사용할 렌더러 의존성을 보관합니다.
          * @param[in] Renderer 파이프라인과 기본 머티리얼을 조회할 렌더러입니다.
          * @param[in] Device 메시·머티리얼 GPU 자원 생성에 사용할 Direct3D 장치의 비소유 주소입니다.
@@ -88,9 +98,10 @@ namespace Renderer {
          * @param[in] ViewProjection 프러스텀 컬링에 사용할 월드→클립 행렬입니다.
          * @param[out] Commands 정렬된 드로 목록을 받습니다.
          * @param[out] Primitives 드로 목록에 포함된 프리미티브 수를 받습니다.
+         * @param[in] CasterMobility 그림자 깊이 패스에서 정적·움직이는 캐스터 중 그릴 쪽입니다.
          * @return 패스에 필요한 기본 파이프라인을 준비하면 true입니다.
          */
-        bool BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives);
+        bool BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives, Renderer::EShadowCasterMobility CasterMobility = Renderer::EShadowCasterMobility::All);
 
     protected:
         /**
@@ -127,6 +138,17 @@ namespace Renderer {
          * @return 천 섹션이고 메시의 천 정점 버퍼와 입자 버퍼가 준비되어 있으면 그 천 에셋 번호, 아니면 InvalidIndex입니다.
          */
         static Index_t GetClothAssetIndex(const Renderer::FScenePrimitive& Primitive, Index_t SubMeshIndex);
+
+        /**
+         * @brief 단순화 오차가 카메라 화면에서 1픽셀 이하인 가장 거친 LOD를 고릅니다.
+         * @details 언리얼은 LOD 오차(MaxDeviation)가 허용 픽셀 오차가 되는 거리로 화면 크기 기준을 정합니다(StaticMesh.cpp:3064, SceneManagement.cpp:966).
+         *          그림자 패스도 카메라 기준으로 고르므로 표면과 그림자가 같은 LOD를 씁니다.
+         * @param[in] Primitive 그릴 프리미티브입니다.
+         * @param[in] Mesh 그릴 메시입니다.
+         * @param[in] Family 카메라 뷰가 있는 뷰 패밀리입니다.
+         * @return 사용할 LOD 번호입니다.
+         */
+        Index_t SelectLod(const Renderer::FScenePrimitive& Primitive, const Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family) const;
 
     private:
         void AddParticleCommands(const Renderer::FScenePrimitive& Primitive, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives);

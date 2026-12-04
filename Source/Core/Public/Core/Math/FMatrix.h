@@ -278,6 +278,15 @@ public:
     bool TryInverse(FMatrix& Result) const;
 
     /**
+     * @brief 법선 변환에 쓰는 위쪽 3×3 부분의 역전치 행렬을 구합니다.
+     * @details 3×3 여인수 행렬을 행렬식으로 나누어 구하며, 4번째 행과 열은 항등 행렬 값으로 채웁니다.
+     *          아핀 행렬이면 TryInverse 결과를 전치한 행렬의 위쪽 3×3과 같습니다.
+     * @param[out] Result 역전치 행렬을 받을 출력 값입니다.
+     * @return 3×3 부분이 유한하고 역행렬을 가지면 true입니다.
+     */
+    bool TryGetNormalTransform(FMatrix& Result) const;
+
+    /**
      * @brief 행과 열을 교환한 전치행렬을 반환합니다.
      * @return 연산을 적용한 새 값입니다.
      */

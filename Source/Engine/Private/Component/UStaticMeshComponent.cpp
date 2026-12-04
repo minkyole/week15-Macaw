@@ -84,22 +84,20 @@ namespace Engine {
             return true;
         }
 
-        Asset::UStaticMesh* Mesh{LoadMesh(Path)};
+        const bool Changed{mMeshPath != Path};
+        const auto* Previous{mStaticMesh.Get()};
 
-        if (!Path.empty() && GetWorld() != nullptr && GetWorld()->GetAssets() != nullptr && Mesh == nullptr) {
-            return false;
+        if (Changed) {
+            ClearMaterialOverrides();
+            mPrimitiveBodySetup.reset();
+            mMeshLoad.Reset();
+            mMeshPath = Path;
+            MarkRenderStateDirty();
         }
 
-        if (mMeshPath != Path || mStaticMesh != Mesh) {
-            if (mMeshPath != Path) {
-                ClearMaterialOverrides();
-                mPrimitiveBodySetup.reset();
-            }
+        ResolveMesh();
 
-            mMeshPath = Path;
-            mStaticMesh = Mesh;
-
-            MarkRenderStateDirty();
+        if (Changed && Previous == mStaticMesh.Get()) {
             RecreatePhysicsState();
         }
 
@@ -138,6 +136,7 @@ namespace Engine {
 
         Engine::UMeshComponent::UnregisterComponent();
 
+        mMeshLoad.Reset();
         mStaticMesh = nullptr;
     }
 
@@ -155,6 +154,10 @@ namespace Engine {
         }
 
         return mMeshPath.empty() || mStaticMesh != nullptr;
+    }
+
+    bool Engine::UStaticMeshComponent::IsCollisionAssetPending() const {
+        return mCollisionEnabled && mMeshLoad.IsPending();
     }
 
     /**
@@ -197,21 +200,15 @@ namespace Engine {
     /**
      * @brief Content 상대 경로의 메시를 에셋 관리자에서 조회합니다.
      */
-    Asset::UStaticMesh* Engine::UStaticMeshComponent::LoadMesh(const Core::FString& Path) const {
+    Asset::UStaticMesh* Engine::UStaticMeshComponent::LoadMesh(const Core::FString& Path) {
         Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
 
-        if (Assets == nullptr || Path.empty()) {
-            return nullptr;
-        }
-
-        Core::FString Error{};
-        Asset::UStaticMesh* Mesh{Assets->LoadMesh(Core::FilePath::FromUtf8(Path), Error)};
-
-        if (Mesh == nullptr) {
-            Core::ErrorHandler::Report("StaticMesh", "Cannot load mesh '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return Mesh;
+        return mMeshLoad.Resolve<Asset::UStaticMesh>(Assets, Path, [Weak] {
+            if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                Component->ResolveMesh();
+            }
+        });
     }
 
 }

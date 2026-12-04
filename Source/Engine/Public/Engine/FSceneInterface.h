@@ -8,7 +8,9 @@
 
 #include "Core/ReflectionMacros.h"
 #include "Core/Guid.h"
+#include "Core/FRevision.h"
 #include <memory>
+#include <span>
 
 struct FMatrix;
 struct FBox;
@@ -91,6 +93,16 @@ namespace Engine {
          * @param[in] Bounds 프리미티브의 새 월드 경계 상자입니다.
          */
         virtual void UpdatePrimitiveTransform(const Core::FGuid& Id, const FMatrix& World, const FBox& Bounds) = 0;
+
+        /**
+         * @brief 이미 등록된 스키닝 프리미티브의 포즈만 프록시를 다시 만들지 않고 갱신합니다.
+         * @param[in] Id 장면 프리미티브의 식별자입니다.
+         * @param[in] SkinMatrices 본 인덱스 순서의 스키닝 행렬입니다.
+         * @param[in] PoseRevision 포즈 개정이며 같으면 GPU 업로드를 건너뜁니다.
+         * @param[in] Bounds 새 포즈를 감싸는 월드 경계 상자입니다.
+         * @return 반영했으면 true이며, 등록된 프록시가 스키닝 프록시가 아니거나 행렬이 맞지 않으면 false입니다.
+         */
+        virtual bool UpdateSkinnedPose(const Core::FGuid& Id, std::span<const FMatrix> SkinMatrices, Core::FRevision PoseRevision, const FBox& Bounds) = 0;
 
         /**
          * @brief 식별자에 해당하는 프리미티브와 관련 GPU 리소스를 제거합니다.

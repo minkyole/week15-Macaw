@@ -6,11 +6,14 @@
 
 #pragma once
 
+#include "FClientSession.h"
+#include "Core/FEditorPlayChannel.h"
 #include "Core/FrameTimer.h"
 #include "Engine/Engine.h"
 #include "Engine/FGameViewportClient.h"
 #include "Engine/FProject.h"
 #include "Engine/FSceneViewport.h"
+#include "Network/NetTransport.h"
 #include "Platform/Window.h"
 #include "Renderer/Renderer.h"
 
@@ -18,6 +21,8 @@
 #include <string>
 
 namespace Game {
+
+    struct FLaunchOptions;
 
     /**
      * @brief 프로젝트를 열고 시작 장면을 Game 월드로 불러와 창, 입력, 렌더링 루프를 실행합니다.
@@ -49,10 +54,10 @@ namespace Game {
     public:
         /**
          * @brief 프로젝트를 초기화하고 창이 닫히거나 월드가 정지할 때까지 프레임 루프를 실행합니다.
-         * @param[in] ProjectFile 실행할 프로젝트(.mproject) 파일 경로입니다.
+         * @param[in] Options 프로젝트 경로와 서버 접속 옵션입니다.
          * @return 정상 종료하면 0, 초기화나 프레임 처리에 실패하면 1입니다.
          */
-        int Run(const std::filesystem::path& ProjectFile);
+        int Run(const Game::FLaunchOptions& Options);
 
         /**
          * @brief 다음 Run을 오프스크린 캡처 모드로 실행합니다.
@@ -89,12 +94,13 @@ namespace Game {
     private:
         /**
          * @brief 프로젝트를 열고 창, 렌더러, 엔진을 초기화한 뒤 시작 장면으로 게임 월드를 시작합니다.
-         * @param[in] ProjectFile 열 프로젝트(.mproject) 파일 경로입니다.
+         * @param[in] Options 프로젝트 경로와 서버 접속 옵션입니다.
          * @param[out] Error 실패 원인을 받을 문자열입니다.
          * @return 시작 장면의 BeginPlay까지 성공하면 true, 실패하면 false입니다.
-         * @note 시작 장면에 활성 카메라가 없으면 실패합니다.
+         * @note 단독 실행 장면에는 활성 카메라가 있어야 합니다.
          */
-        bool Initialize(const std::filesystem::path& ProjectFile, Core::FString& Error);
+        bool Initialize(const Game::FLaunchOptions& Options, Core::FString& Error);
+        bool LoadNetworkWorld(const Game::FLaunchOptions& Options, Core::FString& Scene, Core::FString& Error);
 
         /**
          * @brief 오류를 기록하고 오류 대화상자를 표시합니다.
@@ -143,6 +149,12 @@ namespace Game {
          * @brief 프레임 경과 시간 측정기입니다.
          */
         Core::FFrameTimer mTimer{};
+
+        Game::FNetDriver mNetDriver{};
+        std::unique_ptr<Game::FNetConnection> mServerConnection{};
+        Game::FClientSession mClientSession{};
+        Core::FEditorPlayChannel mEditorChannel{};
+        Core::FEditorPlayChannel::FWorldSnapshot mServerWorld{};
     };
 
 }

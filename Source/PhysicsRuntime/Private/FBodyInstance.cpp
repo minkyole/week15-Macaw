@@ -929,6 +929,11 @@ namespace PhysicsRuntime {
         Dynamic->setRigidBodyFlag(physx::PxRigidBodyFlag::eKINEMATIC, !Simulate);
         Dynamic->setRigidBodyFlag(physx::PxRigidBodyFlag::eENABLE_CCD, mUseCCD && Simulate);
 
+        // 장면이 키네마틱 쌍을 브로드페이즈에서 버리므로, 종류가 바뀌면 버렸던 쌍을 다시 만들도록 필터링을 다시 계산합니다.
+        if (physx::PxScene* Scene{Dynamic->getScene()}) {
+            Scene->resetFiltering(*Dynamic);
+        }
+
         // 키네마틱에서 풀려난 강체가 잠든 채로 멈춰 있지 않게 깨웁니다.
         if (Simulate && Dynamic->getScene() != nullptr) {
             Dynamic->wakeUp();

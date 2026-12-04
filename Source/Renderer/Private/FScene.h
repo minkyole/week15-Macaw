@@ -125,6 +125,11 @@ namespace Renderer {
         void UpdatePrimitiveTransform(const Core::FGuid& Id, const FMatrix& World, const FBox& Bounds) override;
 
         /**
+         * @copydoc Engine::FSceneInterface::UpdateSkinnedPose
+         */
+        bool UpdateSkinnedPose(const Core::FGuid& Id, std::span<const FMatrix> SkinMatrices, Core::FRevision PoseRevision, const FBox& Bounds) override;
+
+        /**
          * @brief 식별자에 해당하는 프리미티브와 관련 GPU 리소스를 제거합니다.
          * @param[in] Id 장면 프리미티브의 식별자입니다.
          */
@@ -162,6 +167,34 @@ namespace Renderer {
          * @return 캐스터 상태가 바뀔 때마다 커지는 리비전입니다.
          */
         Core::FRevision GetCasterRevision() const;
+
+        /**
+         * @brief 그림자 깊이 패스가 그리는 캐스터인지 검사합니다. 파티클은 깊이 패스에서 빠지므로 제외합니다.
+         * @param[in] Primitive 검사할 장면 프리미티브입니다.
+         * @return 그림자 깊이 패스에 그려지면 true입니다.
+         */
+        static bool IsShadowDepthCaster(const Renderer::FScenePrimitive& Primitive);
+
+        /**
+         * @brief 그림자 캐시에 넣지 않고 매 프레임 그려야 하는 캐스터인지 검사합니다.
+         * @details 포즈가 프레임마다 바뀌는 스키닝 메시와, 등록 뒤 한 번이라도 움직인 프리미티브입니다.
+         */
+        static bool IsMovableCaster(const Renderer::FScenePrimitive& Primitive);
+
+        /**
+         * @brief 정적 캐스터(IsMovableCaster가 false인 캐스터)의 추가·제거·교체·머티리얼 블렌드 변경을 반영한 리비전입니다.
+         * @details 움직이는 캐릭터의 포즈·위치 변화로는 바뀌지 않으므로, 정적 캐스터만 그린 그림자 깊이를 재사용할지 판단하는 데 씁니다.
+         * @param[out] StaticCasterCount nullptr가 아니면 정적 캐스터 개수를 받습니다.
+         */
+        Core::FRevision GetStaticCasterRevision(Uint32* StaticCasterCount = nullptr) const;
+
+        /**
+         * @brief 프리미티브 하나의 그림자 깊이 상태 개정을 반환합니다.
+         * @details 프리미티브 자체의 개정과 머티리얼 블렌드 모드 개정 중 큰 값입니다.
+         * @param[in] Primitive 조회할 장면 프리미티브입니다.
+         * @return 그림자 깊이에 영향을 주는 상태가 바뀔 때마다 커지는 값입니다.
+         */
+        static Uint64 GetShadowStateRevision(const Renderer::FScenePrimitive& Primitive);
 
     private:
 
@@ -213,6 +246,11 @@ namespace Renderer {
         Core::TArray<Engine::FDecalSceneProxy> mDecals{};
 
         /**
+         * @brief 본 팔레트를 GPU에 올리기 전에 위치·법선 행렬을 모아 두는 재사용 배열입니다.
+         */
+        Core::TArray<Core::TStaticArray<FMatrix, 2>> mSkinUploadScratch{};
+
+        /**
          * @brief 광원 GUID를 조밀한 광원 배열의 인덱스에 연결합니다.
          */
         Core::TMap<Core::FGuid, Index_t, Core::FGuidHash> mLightIndices{};
@@ -251,6 +289,11 @@ namespace Renderer {
          * @brief 그림자 캐스터 프리미티브가 추가·제거·변경될 때 새로 받는 리비전입니다.
          */
         Core::FRevision mCasterRevision{Core::FRevision::Next()};
+
+        /**
+         * @brief 정적 캐스터가 추가·제거·교체되거나 처음 움직여 동적으로 바뀔 때 새로 받는 리비전입니다.
+         */
+        Core::FRevision mStaticCasterRevision{Core::FRevision::Next()};
     };
 
 }

@@ -432,6 +432,94 @@ namespace Editor {
                 return std::to_string(static_cast<Uint32>(Current));
             }, std::move(Alias));
         }};
+        mConsoleCommands.Register({"r.DepthPrepass", "[0/1]", {"0", "1"}, [this](const Editor::FConsoleInvocation& Invocation) {
+            const std::optional<Core::FString> Value{ReadConsoleValue(Invocation.mArguments)};
+            RenderCore::IRendererModule* Renderer{GetRenderer()};
+
+            if (!Value || (!Value->empty() && *Value != "0" && *Value != "1")) {
+                AddLog(MakeUsage(Invocation));
+
+                return;
+            }
+
+            if (Renderer == nullptr) {
+                AddLog("r.depthprepass: renderer is unavailable.");
+
+                return;
+            }
+
+            if (!Value->empty()) {
+                Renderer->SetDepthPrepassEnabled(*Value == "1");
+            }
+
+            AddLog(Core::FString{"r.depthprepass = "} + (Renderer->IsDepthPrepassEnabled() ? "1" : "0"));
+        }});
+        mConsoleCommands.Register({"r.SkinCache", "[0/1]", {"0", "1"}, [this](const Editor::FConsoleInvocation& Invocation) {
+            const std::optional<Core::FString> Value{ReadConsoleValue(Invocation.mArguments)};
+            RenderCore::IRendererModule* Renderer{GetRenderer()};
+
+            if (!Value || (!Value->empty() && *Value != "0" && *Value != "1")) {
+                AddLog(MakeUsage(Invocation));
+
+                return;
+            }
+
+            if (Renderer == nullptr) {
+                AddLog("r.skincache: renderer is unavailable.");
+
+                return;
+            }
+
+            if (!Value->empty()) {
+                Renderer->SetSkinCacheEnabled(*Value == "1");
+            }
+
+            AddLog(Core::FString{"r.skincache = "} + (Renderer->IsSkinCacheEnabled() ? "1" : "0"));
+        }});
+        mConsoleCommands.Register({"r.MeshLOD", "[0/1]", {"0", "1"}, [this](const Editor::FConsoleInvocation& Invocation) {
+            const std::optional<Core::FString> Value{ReadConsoleValue(Invocation.mArguments)};
+            RenderCore::IRendererModule* Renderer{GetRenderer()};
+
+            if (!Value || (!Value->empty() && *Value != "0" && *Value != "1")) {
+                AddLog(MakeUsage(Invocation));
+
+                return;
+            }
+
+            if (Renderer == nullptr) {
+                AddLog("r.meshlod: renderer is unavailable.");
+
+                return;
+            }
+
+            if (!Value->empty()) {
+                Renderer->SetMeshLodEnabled(*Value == "1");
+            }
+
+            AddLog(Core::FString{"r.meshlod = "} + (Renderer->IsMeshLodEnabled() ? "1" : "0"));
+        }});
+        mConsoleCommands.Register({"r.HZBOcclusion", "[0/1]", {"0", "1"}, [this](const Editor::FConsoleInvocation& Invocation) {
+            const std::optional<Core::FString> Value{ReadConsoleValue(Invocation.mArguments)};
+            RenderCore::IRendererModule* Renderer{GetRenderer()};
+
+            if (!Value || (!Value->empty() && *Value != "0" && *Value != "1")) {
+                AddLog(MakeUsage(Invocation));
+
+                return;
+            }
+
+            if (Renderer == nullptr) {
+                AddLog("r.hzbocclusion: renderer is unavailable.");
+
+                return;
+            }
+
+            if (!Value->empty()) {
+                Renderer->SetHzbOcclusionEnabled(*Value == "1");
+            }
+
+            AddLog(Core::FString{"r.hzbocclusion = "} + (Renderer->IsHzbOcclusionEnabled() ? "1" : "0"));
+        }});
         RegisterShadowNumber("r.shadow.CacheWholeSceneShadows", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mCacheWholeSceneShadows, 0, 1, 1, "r.shadow.CWSS");
         RegisterShadowNumber("r.shadow.CSM.Count", "[0-10] (0 uses the light's CascadeCount)", {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}, &RenderCore::FShadowSettings::mCascadeOverride, 0, 10);
         RegisterShadowNumber("r.shadow.PCF.Size", "[3/5/7]", {"3", "5", "7"}, &RenderCore::FShadowSettings::mPCFSize, 3, 7, 2);
@@ -440,6 +528,7 @@ namespace Editor {
         RegisterShadowNumber("r.Shadow.CSMReceiverBias", "[0-1]", {}, &RenderCore::FShadowSettings::mCSMReceiverBias, 0, 1);
         RegisterShadowNumber("r.shadow.PCSS.MaxFilter", "[1-64]", {}, &RenderCore::FShadowSettings::mPCSSMaxFilterTexels, 1, 64);
         RegisterShadowNumber("r.shadow.SkipUnseenLights", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mSkipUnseenLights, 0, 1);
+        RegisterShadowNumber("r.shadow.CSM.ThrottleFarCascades", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mThrottleFarCascades, 0, 1);
         RegisterShadow("r.shadow.Filter", "[hard/pcf/pcss]", {"hard", "pcf", "pcss"}, [](RenderCore::FShadowSettings& Settings, std::string_view Value) -> std::optional<Core::FString> {
             if (Value == "hard" || Value == "0") {
                 Settings.mFilter = RenderCore::EShadowFilter::Hard;

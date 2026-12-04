@@ -46,6 +46,9 @@ namespace Renderer {
     class FMaterialPipeline;
     class FShaderInstance;
     class FLightingResources;
+    class FGpuSkinCache;
+    class FHzbOcclusion;
+    class FViewVisibility;
     class FShadowResources;
     class FPostProcessResources;
     class FSkyResources;
@@ -64,6 +67,7 @@ namespace Renderer {
     class FTranslucencyMeshPass;
     class FDecalPass;
     class FDeferredLightingPass;
+    class FGpuProfiler;
 
     enum class EMeshPass : Uint8;
 
@@ -276,6 +280,28 @@ namespace Renderer {
          */
         void SetShadowSettings(const RenderCore::FShadowSettings& Settings) override;
 
+        bool IsDepthPrepassEnabled() const override;
+
+        void SetDepthPrepassEnabled(bool Enabled) override;
+
+        bool IsSkinCacheEnabled() const override;
+
+        void SetSkinCacheEnabled(bool Enabled) override;
+
+        bool IsMeshLodEnabled() const override;
+
+        void SetMeshLodEnabled(bool Enabled) override;
+
+        bool IsHzbOcclusionEnabled() const override;
+
+        void SetHzbOcclusionEnabled(bool Enabled) override;
+
+        /**
+         * @brief 지금 그리는 카메라 뷰의 절두체·가림 판정 결과를 반환합니다.
+         * @return 그림자 준비와 불투명·반투명 패스를 그리는 동안만 유효하며, 없으면 nullptr입니다.
+         */
+        const Renderer::FViewVisibility* GetActiveVisibility() const;
+
         /**
          * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
          * @return 요청한 처리를 완료하면 true, 실패하면 false입니다.
@@ -416,6 +442,11 @@ namespace Renderer {
          * @param[in] Color 색상 뷰를 지울 RGBA 값이며, nullptr이면 색상은 유지합니다.
          */
         void ClearTarget(const Renderer::FPassTarget& Target, const float* Color);
+
+        /**
+         * @brief 깊이 텍스처를 타깃의 시저 영역에 그대로 복사합니다. 원본 크기와 타깃 뷰포트 크기가 같아야 합니다.
+         */
+        void CopyDepth(const Renderer::FPassTarget& Target, ID3D11ShaderResourceView* Source);
         bool CopyCheckerboardBackground(Asset::UTexture2D& Target);
 
         /**
@@ -445,6 +476,37 @@ namespace Renderer {
         };
 
         Renderer::FMaterialPipeline* GetDepthPipeline(Engine::EVertexFactoryType FactoryType, bool Cloth, bool LandscapeHoles, ELandscapeDebugMode DebugMode, bool TwoSided);
+
+        /**
+         * @brief 셰이더 경로·이름으로 문자열 키를 만들어 파이프라인을 찾고, 없으면 컴파일합니다. GetMaterialPipeline이 프레임 캐시에 없을 때만 부릅니다.
+         */
+        Renderer::FMaterialPipeline* FindMaterialPipeline(const Asset::UMaterial& Material, Engine::EViewMode Mode, Engine::EVertexFactoryType FactoryType, bool ReceiveShadows, bool Cloth, bool LandscapeHoles, Core::FString* Error);
+
+        /**
+         * @brief 깊이 파이프라인을 문자열 키로 찾고, 없으면 컴파일합니다. GetDepthPipeline이 프레임 캐시에 없을 때만 부릅니다.
+         */
+        Renderer::FMaterialPipeline* FindDepthPipeline(Engine::EVertexFactoryType FactoryType, bool Cloth, bool LandscapeHoles, ELandscapeDebugMode DebugMode, bool TwoSided);
+
+        /**
+         * @brief 파이프라인 조회 인자를 그대로 묶은 키입니다. 문자열을 만들지 않고 비교·해시합니다.
+         * @details 머티리얼이 nullptr이면 깊이 파이프라인이며, 이때 mMode는 지형 디버그 모드입니다.
+         *          셰이더·노멀 맵·블렌드 모드처럼 에디터가 프레임 중간에 바꿀 수 있는 값도 넣어 바뀌면 다른 키가 되게 합니다.
+         */
+        struct FPipelineLookupKey {
+            const void* mMaterial{};
+            const void* mShader{};
+            const void* mNormalMap{};
+            Uint8 mMode{};
+            Uint8 mFactoryType{};
+            Uint8 mBlendMode{};
+            Uint8 mFlags{};
+
+            bool operator==(const FPipelineLookupKey&) const = default;
+        };
+
+        struct FPipelineLookupKeyHash {
+            std::size_t operator()(const FPipelineLookupKey& Key) const noexcept;
+        };
         Renderer::FMaterialPipeline* GetLandscapeDebugPipeline(ELandscapeDebugMode Mode, bool HasHoles, bool TwoSided);
         Uint32 DrawLandscapeDebugPass(const Renderer::FPassTarget& Target, std::span<const Renderer::FMeshDrawCommand> Commands, ELandscapeDebugMode Mode, const Engine::FLandscapeBrushPreview* Brush = nullptr);
 
@@ -456,7 +518,22 @@ namespace Renderer {
          * @param MarkDecalReceivers 명령의 데칼 수신 여부를 스텐실에 기록할지 여부입니다.
          * @return 제출한 드로 호출 수입니다.
          */
-        Uint32 SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush = nullptr);
+        Uint32 SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush = nullptr, bool UploadInstances = true);
+
+        /**
+         * @brief 화면에서 크게 보이는 정적 메시(가림막)만 픽셀 셰이더 없이 깊이를 먼저 기록합니다.
+         * @details 베이스 패스와 같은 파이프라인의 정점 셰이더를 쓰므로 위치가 비트 단위로 같고, 베이스 패스는 LESS_EQUAL로 가장 앞 픽셀만 셰이딩합니다.
+         *          스킨·천·파티클·지형과 작은 메시는 빼며, 이들은 베이스 패스에서 평소처럼 깊이를 씁니다.
+         * @param[in] Rasterizer 베이스 패스와 같은 래스터 상태입니다.
+         * @param[in] Commands 불투명 패스가 만든 정렬된 드로 목록이며, 인스턴스 데이터를 이 함수가 올립니다.
+         * @return 제출한 드로 호출 수입니다.
+         */
+        Uint32 SubmitDepthPrepass(ID3D11RasterizerState* Rasterizer, std::span<const Renderer::FMeshDrawCommand> Commands);
+
+        /**
+         * @brief 드로 목록의 인스턴스 데이터를 인스턴스 버퍼에 올리고 바인딩합니다. 인스턴스 파이프라인이 없으면 아무것도 하지 않습니다.
+         */
+        void UploadMeshInstances(std::span<const Renderer::FMeshDrawCommand> Commands);
         ID3D11BlendState* GetTranslucencyBlendState(const Asset::UMaterial* Material) const;
 
     private:
@@ -465,6 +542,26 @@ namespace Renderer {
          * @brief 프레임 광원 버퍼와 타일 컬링 자원입니다.
          */
         std::unique_ptr<Renderer::FLightingResources> mLightingResources{};
+
+        /**
+         * @brief 포즈가 바뀐 스켈레탈 메시를 프레임 시작에 한 번 스키닝하는 컴퓨트 자원입니다.
+         */
+        std::unique_ptr<Renderer::FGpuSkinCache> mGpuSkinCache{};
+
+        /**
+         * @brief 조명 패스 뒤 불투명 깊이로 HZB를 만들어 CPU로 회수하는 컴퓨트 자원입니다.
+         */
+        std::unique_ptr<Renderer::FHzbOcclusion> mHzbOcclusion{};
+
+        /**
+         * @brief 뷰마다 다시 채우는 절두체·가림 판정 결과입니다.
+         */
+        std::unique_ptr<Renderer::FViewVisibility> mViewVisibility{};
+
+        /**
+         * @brief 지금 그리는 뷰의 판정 결과이며, 메시 패스와 그림자 준비가 읽습니다.
+         */
+        const Renderer::FViewVisibility* mActiveVisibility{};
 
         /**
          * @brief 장면 컬러·깊이를 읽는 후처리 셰이더와 GPU 상태의 소유 객체입니다.
@@ -490,6 +587,29 @@ namespace Renderer {
          * @brief 콘솔에서 조절하는 그림자 렌더링 옵션입니다.
          */
         RenderCore::FShadowSettings mShadowSettings{};
+
+        /**
+         * @brief 불투명 패스 앞에 깊이 프리패스를 그려 G-buffer 오버드로를 없앨지 여부이며, 콘솔 r.DepthPrepass로 바꿉니다.
+         */
+        bool mDepthPrepass{true};
+
+        /**
+         * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형할지 여부이며, 콘솔 r.SkinCache로 바꿉니다.
+         * @details 언리얼 r.SkinCache.CompileShaders(GPUSkinCache.cpp:93)처럼 기본은 끕니다. 캐시는 정점마다 72바이트를 읽고 40바이트를 써야 하므로
+         *          같은 정점을 여러 패스가 다시 그릴 때만 이득이며, 캐릭터 24개 장면에서는 디스패치(1.6ms)가 절감(0.2ms)보다 컸습니다.
+         */
+        bool mSkinCache{false};
+
+        /**
+         * @brief 거리에 따라 단순화한 메시 LOD를 고를지 여부이며, 콘솔 r.MeshLOD로 바꿉니다.
+         */
+        bool mMeshLod{true};
+
+        /**
+         * @brief 앞 프레임 불투명 깊이의 HZB로 가려진 프리미티브를 뺄지 여부이며, 콘솔 r.HZBOcclusion으로 바꿉니다.
+         * @details 언리얼은 기본으로 가림 컬링을 켜고(r.AllowOcclusionQueries), r.HZBOcclusion(SceneVisibility.cpp:123)이 HZB 방식을 고릅니다.
+         */
+        bool mHzbOcclusionCulling{true};
 
         /**
          * @brief 그림자 아틀라스 타일마다 그림자 생성 메시의 깊이를 기록하는 메시 패스입니다.
@@ -539,6 +659,13 @@ namespace Renderer {
          * @brief 셰이더와 양면 정책별 파이프라인 캐시입니다.
          */
         Core::TMap<Core::FString, std::unique_ptr<Renderer::FMaterialPipeline>> mMaterialPipelines{};
+
+        /**
+         * @brief 이번 프레임에 찾은 파이프라인을 조회 인자로 다시 찾는 캐시입니다.
+         * @details 같은 머티리얼·변형을 드로마다 다시 찾을 때 문자열 키를 만들지 않습니다. 머티리얼 내용이 프레임 사이에 바뀔 수 있어 BeginFrame마다 비우고,
+         *          mMaterialPipelines에서 항목을 지울 때도 비워 지운 파이프라인 주소가 남지 않게 합니다.
+         */
+        Core::TMap<FPipelineLookupKey, Renderer::FMaterialPipeline*, FPipelineLookupKeyHash> mPipelineLookup{};
 
         /**
          * @brief 코드·패스·인스턴싱·스키닝별 GPU 셰이더 캐시입니다.
@@ -737,6 +864,16 @@ namespace Renderer {
         RenderCore::FRenderStats mStats{};
 
         /**
+         * @brief 패스별 GPU 실행 시간을 타임스탬프 쿼리로 재서 "gpu" 통계 그룹에 기록합니다.
+         */
+        std::unique_ptr<Renderer::FGpuProfiler> mGpuProfiler{};
+
+        /**
+         * @brief BeginUiRender에서 열어 PresentFrame에서 닫는 ImGui 구간의 번호입니다.
+         */
+        Index_t mUiGpuScope{InvalidIndex};
+
+        /**
          * @brief 고정 에디터 메시의 로컬 정점에 월드 행렬과 뷰·투영 행렬을 적용하는 기즈모 정점 셰이더입니다.
          */
         Microsoft::WRL::ComPtr<ID3D11VertexShader> mGizmoVertexShader{};
@@ -750,6 +887,13 @@ namespace Renderer {
          * @brief 뷰포트를 덮는 삼각형을 최대 깊이에 그려 시저 영역의 깊이를 지우는 정점 셰이더입니다.
          */
         Microsoft::WRL::ComPtr<ID3D11VertexShader> mDepthClearVertexShader{};
+
+        /**
+         * @brief 캐시한 정적 캐스터 그림자 깊이를 아틀라스 블록에 텍셀 그대로 옮기는 전체 화면 삼각형 셰이더입니다.
+         * @details D3D11은 깊이 리소스의 일부 영역 복사(CopySubresourceRegion)를 허용하지 않아 픽셀 셰이더가 SV_DEPTH로 씁니다.
+         */
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> mDepthCopyVertexShader{};
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> mDepthCopyPixelShader{};
 
         /**
          * @brief 고정 에디터 메시의 로컬 위치를 읽는 입력 레이아웃입니다.

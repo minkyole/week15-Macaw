@@ -35,6 +35,7 @@ namespace Engine {
     class UVehicleMovementComponent;
     struct FHitResult;
     struct FPrimitiveSceneProxy;
+    class FSceneInterface;
 
     /**
      * @brief 렌더링과 충돌에 쓰이는 기하 형태를 가진 컴포넌트의 기반 클래스입니다.
@@ -106,6 +107,8 @@ namespace Engine {
          */
         bool SetTransform(const FTransform& Transform) override;
 
+        void SetRenderTransformOffset(const FTransform& Offset);
+
         /**
          * @brief 프리미티브 프록시 재생성이 필요함을 표시하고 갱신을 예약합니다.
          */
@@ -115,6 +118,11 @@ namespace Engine {
          * @brief 변환 업로드가 필요함을 표시하고 프레임 말 갱신을 예약합니다.
          */
         void MarkRenderTransformDirty();
+
+        /**
+         * @brief 프록시는 그대로 두고 포즈처럼 매 프레임 바뀌는 데이터만 보내야 함을 표시하고 갱신을 예약합니다.
+         */
+        void MarkRenderDynamicDataDirty();
 
         /**
          * @brief 누적된 렌더 상태 또는 변환 변경을 연결된 장면에 반영합니다.
@@ -144,6 +152,13 @@ namespace Engine {
          * @return 현재 상태를 담은 프록시입니다.
          */
         virtual std::unique_ptr<Engine::FPrimitiveSceneProxy> CreateSceneProxy() const;
+
+        /**
+         * @brief 등록된 프록시에 매 프레임 바뀌는 데이터만 보냅니다.
+         * @param[in] Scene 프록시가 등록된 장면입니다.
+         * @return 반영했으면 true이며, false이면 호출자가 프록시를 다시 만듭니다.
+         */
+        virtual bool SendRenderDynamicData(Engine::FSceneInterface& Scene) const;
 
         /**
          * @brief 월드 공간의 축 정렬 경계 상자를 반환합니다.
@@ -460,6 +475,7 @@ namespace Engine {
         friend class UVehicleMovementComponent;
 
         bool MoveComponentSwept(const FVector& Delta, const FQuat& NewRotation, EInitialPenetrationMode PenetrationMode, Engine::FHitResult& OutHit);
+        void ResolveRenderTransform(FMatrix& World, FBox& Bounds) const;
 
     private:
         /**
@@ -498,6 +514,13 @@ namespace Engine {
          * @brief 변환 업로드가 필요한지 여부입니다.
          */
         bool mRenderTransformDirty{};
+
+        FTransform mRenderTransformOffset{};
+
+        /**
+         * @brief 프록시를 유지한 채 동적 데이터만 보내야 하는지 여부입니다.
+         */
+        bool mRenderDynamicDataDirty{};
 
         /**
          * @brief 월드 갱신 큐에 이미 등록되었는지 여부입니다.
