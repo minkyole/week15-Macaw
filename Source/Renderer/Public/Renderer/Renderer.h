@@ -277,6 +277,10 @@ namespace Renderer {
          */
         void SetShadowSettings(const RenderCore::FShadowSettings& Settings) override;
 
+        bool IsDepthPrepassEnabled() const override;
+
+        void SetDepthPrepassEnabled(bool Enabled) override;
+
         /**
          * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
          * @return 요청한 처리를 완료하면 true, 실패하면 false입니다.
@@ -457,7 +461,22 @@ namespace Renderer {
          * @param MarkDecalReceivers 명령의 데칼 수신 여부를 스텐실에 기록할지 여부입니다.
          * @return 제출한 드로 호출 수입니다.
          */
-        Uint32 SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush = nullptr);
+        Uint32 SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush = nullptr, bool UploadInstances = true);
+
+        /**
+         * @brief 화면에서 크게 보이는 정적 메시(가림막)만 픽셀 셰이더 없이 깊이를 먼저 기록합니다.
+         * @details 베이스 패스와 같은 파이프라인의 정점 셰이더를 쓰므로 위치가 비트 단위로 같고, 베이스 패스는 LESS_EQUAL로 가장 앞 픽셀만 셰이딩합니다.
+         *          스킨·천·파티클·지형과 작은 메시는 빼며, 이들은 베이스 패스에서 평소처럼 깊이를 씁니다.
+         * @param[in] Rasterizer 베이스 패스와 같은 래스터 상태입니다.
+         * @param[in] Commands 불투명 패스가 만든 정렬된 드로 목록이며, 인스턴스 데이터를 이 함수가 올립니다.
+         * @return 제출한 드로 호출 수입니다.
+         */
+        Uint32 SubmitDepthPrepass(ID3D11RasterizerState* Rasterizer, std::span<const Renderer::FMeshDrawCommand> Commands);
+
+        /**
+         * @brief 드로 목록의 인스턴스 데이터를 인스턴스 버퍼에 올리고 바인딩합니다. 인스턴스 파이프라인이 없으면 아무것도 하지 않습니다.
+         */
+        void UploadMeshInstances(std::span<const Renderer::FMeshDrawCommand> Commands);
         ID3D11BlendState* GetTranslucencyBlendState(const Asset::UMaterial* Material) const;
 
     private:
@@ -491,6 +510,11 @@ namespace Renderer {
          * @brief 콘솔에서 조절하는 그림자 렌더링 옵션입니다.
          */
         RenderCore::FShadowSettings mShadowSettings{};
+
+        /**
+         * @brief 불투명 패스 앞에 깊이 프리패스를 그려 G-buffer 오버드로를 없앨지 여부이며, 콘솔 r.DepthPrepass로 바꿉니다.
+         */
+        bool mDepthPrepass{true};
 
         /**
          * @brief 그림자 아틀라스 타일마다 그림자 생성 메시의 깊이를 기록하는 메시 패스입니다.

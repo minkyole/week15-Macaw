@@ -66,6 +66,15 @@ namespace Renderer {
     }
 
     /**
+     * @brief 경계 중심을 클립 공간으로 옮긴 w, 즉 카메라 앞쪽 거리입니다. 직교 투영에서는 모두 1이라 정렬에 영향을 주지 않습니다.
+     */
+    float Renderer::FMeshPass::GetViewDepth(const FMatrix& ViewProjection, const FBox& Bounds) {
+        const FVector Center{(Bounds.mMinimum + Bounds.mMaximum) * 0.5f};
+
+        return (FVector4{Center, 1.0f} * ViewProjection).w;
+    }
+
+    /**
      * @brief SubMesh가 이번 프레임에 천 결과로 그려야 하는 천 섹션인지 검사합니다.
      */
     Index_t Renderer::FMeshPass::GetClothAssetIndex(const Renderer::FScenePrimitive& Primitive, Index_t SubMeshIndex) {
@@ -140,10 +149,11 @@ namespace Renderer {
             const auto PreviousCount{Commands.size()};
             AddCommands(Primitive, *Mesh, Family, Commands, nullptr);
 
-            if (TileLod != nullptr) {
-                for (Index_t CommandIndex{PreviousCount}; CommandIndex < Commands.size(); ++CommandIndex) {
-                    Commands[CommandIndex].mLandscapeLod = TileLod;
-                }
+            const float ViewDepth{GetViewDepth(ViewProjection, Bounds)};
+
+            for (Index_t CommandIndex{PreviousCount}; CommandIndex < Commands.size(); ++CommandIndex) {
+                Commands[CommandIndex].mLandscapeLod = TileLod;
+                Commands[CommandIndex].mViewDepth = ViewDepth;
             }
 
             if (Commands.size() != PreviousCount) {
@@ -186,7 +196,12 @@ namespace Renderer {
                 return First.mFirstIndex < Second.mFirstIndex;
             }
 
-            return First.mIndexCount < Second.mIndexCount;
+            if (First.mIndexCount != Second.mIndexCount) {
+                return First.mIndexCount < Second.mIndexCount;
+            }
+
+            // 상태가 같아 한 번의 인스턴스 드로로 묶이는 구간 안에서는 가까운 것부터 그려 깊이 테스트로 가려진 픽셀을 버리게 합니다.
+            return First.mViewDepth < Second.mViewDepth;
         });
 
         return true;
@@ -229,9 +244,12 @@ namespace Renderer {
                     continue;
                 }
 
+                const float ViewDepth{GetViewDepth(ViewProjection, Instance->mBounds)};
+
                 for (const Renderer::FMeshDrawCommand& Section : Sections) {
                     Commands.push_back(Section);
                     Commands.back().mParticleInstance = &*Instance;
+                    Commands.back().mViewDepth = ViewDepth;
                 }
 
                 ++Primitives;

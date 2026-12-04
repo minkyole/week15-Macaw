@@ -38,6 +38,19 @@ namespace RenderCore {
     }
 
     /**
+     * @brief 불투명 패스 앞에 깊이 프리패스를 그리는지 반환합니다.
+     */
+    bool RenderCore::IRendererModule::IsDepthPrepassEnabled() const {
+        return false;
+    }
+
+    /**
+     * @brief 불투명 패스 앞에 깊이 프리패스를 그릴지 정합니다.
+     */
+    void RenderCore::IRendererModule::SetDepthPrepassEnabled(bool) {
+    }
+
+    /**
      * @brief 폰트 메트릭으로 텍스트의 로컬 평면 경계를 계산합니다.
      */
     bool RenderCore::IRendererModule::GetTextBounds(const Core::FString&, FVector2&, FVector2&) const {
