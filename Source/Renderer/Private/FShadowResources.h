@@ -121,35 +121,30 @@ namespace Renderer {
             Uint64 mCasterSignature{};
 
             /**
-             * @brief 방향광 캐스케이드가 이번 프레임에 쉬어서, 마지막에 그린 깊이와 행렬을 그대로 쓰는지 여부입니다.
+             * @brief 이 캐스케이드를 정적 캐스터 깊이(캐시)와 움직이는 캐스터(매 프레임)로 나눠 그리는지 여부입니다.
              */
-            bool mReuseCascade{};
+            bool mSplitCasters{};
 
             /**
-             * @brief 이 캐스케이드를 그릴 때 컬링 볼륨 안 캐스터들의 해시와 그때의 장면 캐스터 개정입니다. 쉬는 프레임에 캐스터가 움직였는지 비교합니다.
+             * @brief 쉬는 차례라서 정적 캐스터 깊이를 예전 행렬 그대로 다시 쓰는지 여부입니다. 이때 움직이는 캐스터도 예전 행렬로 그립니다.
              */
-            Uint64 mCascadeCasters{};
-            Core::FRevision mCascadeSceneCasters{};
+            bool mReuseStatic{};
         };
 
         /**
-         * @brief 방향광 캐스케이드마다 마지막으로 그린 타일의 블록·행렬·깊이 상수입니다.
-         * @details 갱신을 쉬는 프레임에는 이 행렬로 예전 깊이를 샘플링합니다. 행렬은 월드 공간 기준이므로 카메라 구간이 이 투영 안에 있으면 그대로 맞습니다.
+         * @brief 방향광 캐스케이드마다 정적 캐스터만 그려 둔 깊이 텍스처와, 그 깊이를 만든 입력입니다.
+         * @details 언리얼의 캐시 그림자처럼(ShadowRendering.h의 SDCM_MovablePrimitivesOnly) 정적 캐스터 깊이는 쉬는 차례에 다시 쓰고, 움직이는 캐스터는 매 프레임 그 위에 그립니다.
+         *          텍스처 크기는 아틀라스 블록(보호 여백 포함)과 같아서 블록에 텍셀 하나씩 그대로 복사합니다.
          */
         struct FCascadeCache {
             bool mValid{};
             Core::FGuid mLightId{};
-            Renderer::FShadowAtlasBlock mBlock{};
-            Renderer::FGpuShadow mMap{};
+            FMatrix mViewProjection{};
             Core::TStaticArray<FVector4, 2> mDepthConstants{};
-
-            /**
-             * @brief 예전 깊이를 그린 컬링 볼륨과 그 안 캐스터들의 해시·장면 캐스터 개정입니다.
-             * @details 장면 개정이 그대로면 아무 캐스터도 바뀌지 않았고, 달라졌으면 같은 볼륨으로 해시를 다시 구해 예전 깊이가 지금 캐스터와 같은지 확인합니다.
-             */
-            std::optional<FDirectionalShadowCull> mCull{};
-            Uint64 mCasters{};
-            Core::FRevision mSceneCasters{};
+            Core::FRevision mStaticCasters{};
+            Uint64 mDepthShaderRevision{};
+            Core::FRevision mLandscapeRevision{};
+            std::unique_ptr<Asset::UTexture2D> mDepth{};
         };
 
         /**
@@ -266,6 +261,34 @@ namespace Renderer {
 
         const FDirectionalShadowCull* GetDirectionalShadowCull(Index_t Index) const;
         void BindDepth(ID3D11DeviceContext* Context, Index_t Index) const;
+
+        /**
+         * @brief 이 그림자 맵이 정적 캐스터 깊이 캐시와 움직이는 캐스터로 나눠 그리는 캐스케이드인지 반환합니다.
+         */
+        bool UsesStaticCache(Index_t Index) const;
+
+        /**
+         * @brief 정적 캐스터 깊이를 이번 프레임에 다시 그려야 하는지 반환합니다.
+         * @param[in] DepthShaderRevision 깊이 셰이더 리비전이며 바뀌면 예전 깊이를 쓰지 않습니다.
+         * @param[in] LandscapeRevision 지형 그림자 LOD 리비전이며 바뀌면 예전 깊이를 쓰지 않습니다.
+         */
+        bool NeedsStaticRedraw(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision) const;
+
+        /**
+         * @brief 정적 캐스터 깊이 텍스처를 필요하면 만들고, 그 안의 타일 영역 타깃을 반환합니다.
+         * @return 텍스처를 만들지 못하면 깊이 뷰가 nullptr인 타깃입니다.
+         */
+        Renderer::FPassTarget GetStaticTarget(ID3D11Device* Device, Index_t Index);
+
+        /**
+         * @brief 정적 캐스터 깊이를 다시 그렸음을 기록합니다.
+         */
+        void CommitStaticCascade(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision);
+
+        /**
+         * @brief 아틀라스 블록에 복사할 정적 캐스터 깊이의 셰이더 리소스 뷰입니다.
+         */
+        ID3D11ShaderResourceView* GetStaticDepth(Index_t Index) const;
         void UnbindDepth(ID3D11DeviceContext* Context) const;
         Uint32 GetDirectionalShadowStart() const;
         Uint32 GetDirectionalShadowCount() const;
@@ -376,6 +399,16 @@ namespace Renderer {
          * @brief 방향광 캐스케이드 번호별로 마지막에 그린 상태입니다.
          */
         Core::TArray<FCascadeCache> mCascadeCache{};
+
+        /**
+         * @brief 이번 Build에서 읽은 장면의 정적 캐스터 개정입니다.
+         */
+        Core::FRevision mStaticCasterRevision{};
+
+        /**
+         * @brief 이번 Build에서 0번 외 캐스케이드를 정적·움직이는 캐스터로 나눠 그리는지 여부입니다.
+         */
+        bool mSplitStaticCasters{};
 
         /**
          * @brief BeginFrame마다 1씩 늘어 캐스케이드 갱신 차례를 정하는 프레임 번호입니다.

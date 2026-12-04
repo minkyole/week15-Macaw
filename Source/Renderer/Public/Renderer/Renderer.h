@@ -442,6 +442,11 @@ namespace Renderer {
          * @param[in] Color 색상 뷰를 지울 RGBA 값이며, nullptr이면 색상은 유지합니다.
          */
         void ClearTarget(const Renderer::FPassTarget& Target, const float* Color);
+
+        /**
+         * @brief 깊이 텍스처를 타깃의 시저 영역에 그대로 복사합니다. 원본 크기와 타깃 뷰포트 크기가 같아야 합니다.
+         */
+        void CopyDepth(const Renderer::FPassTarget& Target, ID3D11ShaderResourceView* Source);
         bool CopyCheckerboardBackground(Asset::UTexture2D& Target);
 
         /**
@@ -844,6 +849,13 @@ namespace Renderer {
          * @brief 뷰포트를 덮는 삼각형을 최대 깊이에 그려 시저 영역의 깊이를 지우는 정점 셰이더입니다.
          */
         Microsoft::WRL::ComPtr<ID3D11VertexShader> mDepthClearVertexShader{};
+
+        /**
+         * @brief 캐시한 정적 캐스터 그림자 깊이를 아틀라스 블록에 텍셀 그대로 옮기는 전체 화면 삼각형 셰이더입니다.
+         * @details D3D11은 깊이 리소스의 일부 영역 복사(CopySubresourceRegion)를 허용하지 않아 픽셀 셰이더가 SV_DEPTH로 씁니다.
+         */
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> mDepthCopyVertexShader{};
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> mDepthCopyPixelShader{};
 
         /**
          * @brief 고정 에디터 메시의 로컬 위치를 읽는 입력 레이아웃입니다.

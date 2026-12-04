@@ -112,3 +112,35 @@ float4 ClearMain(uint Index : SV_VertexID) : SV_POSITION {
 
     return float4(UV * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 1.0f, 1.0f);
 }
+
+/**
+ * @brief 정적 캐스터만 그려 둔 캐스케이드 깊이이며, 아틀라스 블록과 같은 크기·배치입니다.
+ */
+Texture2D<float> CachedShadowDepth : register(t0);
+
+struct FCopyVertexOutput {
+    float4 mPosition : SV_POSITION;
+    float2 mUV : TEXCOORD0;
+};
+
+/**
+ * @brief 뷰포트(아틀라스 블록) 전체를 덮는 삼각형과 블록 안 0~1 좌표를 만듭니다.
+ */
+FCopyVertexOutput CopyVertexMain(uint Index : SV_VertexID) {
+    FCopyVertexOutput Output = {(FCopyVertexOutput)0};
+    Output.mUV = float2((Index << 1) & 2, Index & 2);
+    Output.mPosition = float4(Output.mUV * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return Output;
+}
+
+/**
+ * @brief 캐시한 정적 깊이를 아틀라스 블록에 그대로 씁니다. 깊이 버퍼는 영역 복사가 막혀 있어 픽셀 셰이더로 옮깁니다.
+ * @details 픽셀 중심의 UV × 크기를 내림하면 블록 안 픽셀 번호와 같습니다.
+ */
+float CopyPixelMain(FCopyVertexOutput Input) : SV_DEPTH {
+    uint Width = {0};
+    uint Height = {0};
+    CachedShadowDepth.GetDimensions(Width, Height);
+    const uint2 Pixel = {min(uint2(Input.mUV * float2(Width, Height)), uint2(Width - 1, Height - 1))};
+    return CachedShadowDepth.Load(int3(Pixel, 0));
+}

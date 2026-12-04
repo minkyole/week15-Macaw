@@ -133,6 +133,11 @@ namespace Renderer {
          * @details 그림자 타일은 자기 절두체 안 캐스터들의 이 값만 비교하므로, 먼 곳의 캐스터가 움직여도 무효가 되지 않습니다.
          */
         Core::FRevision mShadowRevision{Core::FRevision::Next()};
+
+        /**
+         * @brief 처음 등록된 뒤 월드 행렬이 바뀐 적이 있으면 true입니다. 언리얼의 Movable처럼 그림자 캐시에 넣지 않고 매 프레임 그립니다.
+         */
+        bool mMoved{};
     };
 
 }

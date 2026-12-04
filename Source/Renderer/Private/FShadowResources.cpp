@@ -254,27 +254,6 @@ namespace Renderer {
          * @details 0번은 매 프레임, 1번은 짝수 프레임, 2번 이후는 4프레임마다 그리되 짝·홀 번호를 1·3번째 프레임에 엇갈려 놓아
          *          한 프레임에 0번 외 캐스케이드가 하나만 그려지게 합니다.
          */
-        /**
-         * @brief 캐스케이드 컬링 볼륨 안 그림자 캐스터의 식별자와 그림자 개정(위치·포즈·머티리얼)을 섞은 해시입니다.
-         * @details 합은 순서와 무관하므로 장면 배열 순서가 바뀌어도 같은 값이 나옵니다.
-         */
-        Uint64 GetCascadeCasterSignature(const Renderer::FScene& Scene, const FDirectionalShadowCull& Cull) {
-            Uint64 Sum{};
-            Uint64 Count{};
-
-            for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
-                if (!Renderer::FScene::IsShadowDepthCaster(Primitive) || !Cull.Intersects(Primitive.mProxy->mBounds, Primitive.mProxy->mCastFarShadow)) {
-                    continue;
-                }
-
-                const Uint64 Identity{static_cast<Uint64>(Core::FGuidHash{}(Primitive.mProxy->mId))};
-                Sum += MixBits(Identity ^ MixBits(Renderer::FScene::GetShadowStateRevision(Primitive)));
-                ++Count;
-            }
-
-            return MixBits(Sum + MixBits(Count + 1));
-        }
-
         bool IsCascadeDue(Index_t Cascade, Uint64 Frame) {
             if (Cascade == 0) {
                 return true;
@@ -285,13 +264,6 @@ namespace Renderer {
             }
 
             return Frame % 4 == (Cascade % 2 == 0 ? 1u : 3u);
-        }
-
-        /**
-         * @brief 깊이 내용과 관계없는 샘플링 값까지 같아 예전 타일을 그대로 쓸 수 있는지 검사합니다. 행렬과 캐스케이드 거리는 비교하지 않습니다.
-         */
-        bool HasSameSampling(const Renderer::FGpuShadow& First, const Renderer::FGpuShadow& Second) {
-            return First.mAtlasRectangle == Second.mAtlasRectangle && First.mSharpen == Second.mSharpen && First.mInverseAtlasSize == Second.mInverseAtlasSize && First.mReceiverTransition == Second.mReceiverTransition && First.mReceiverBias == Second.mReceiverBias && First.mSoftness == Second.mSoftness;
         }
 
         /**
@@ -480,6 +452,17 @@ namespace Renderer {
         Core::TArray<FBox> CasterBounds{};
         Core::TArray<FBox> ReceiverBounds{};
 
+        // 정적 캐스터가 적으면 다시 그리는 비용보다 블록 복사 비용이 커서 나누지 않습니다.
+        // CascadeBench(정적 1·스키닝 24)는 CSM이 0.36 → 0.54ms로 늘었고 VillageFull(정적 11,879·스키닝 49)은 2.12 → 1.46ms로 줄었습니다.
+        constexpr Uint32 MinimumStaticCasters{256};
+        Uint32 StaticCasters{};
+        mSplitStaticCasters = false;
+
+        if (mSettings.mThrottleFarCascades) {
+            mStaticCasterRevision = Scene.GetStaticCasterRevision(&StaticCasters);
+            mSplitStaticCasters = StaticCasters >= MinimumStaticCasters;
+        }
+
         const auto& Primitives{Scene.GetPrimitives()};
         if (Visibility != nullptr && !Visibility->Matches(Family.mView.mViewProjection)) {
             Visibility = nullptr;
@@ -631,23 +614,18 @@ namespace Renderer {
                         mCascadeCache.resize(Face + 1);
                     }
 
-                    // 쉬는 차례이고 입력이 같으며 지금 카메라 구간이 예전 투영 안에 있으면, 예전 행렬로 예전 깊이를 샘플링합니다.
+                    // 0번 외 캐스케이드는 정적 캐스터 깊이를 따로 캐시하고 움직이는 캐스터는 매 프레임 그 위에 그립니다.
+                    // 쉬는 차례이고 정적 캐스터·깊이 상수가 같으며 지금 카메라 구간이 예전 투영 안에 있으면 예전 행렬을 그대로 써서 정적 깊이를 다시 그리지 않습니다.
                     // 캐스케이드 거리(mCascade)는 지금 카메라 기준 값을 그대로 써서 어느 캐스케이드를 고를지는 매 프레임 정확하게 둡니다.
-                    const FCascadeCache& Cached{mCascadeCache[Face]};
-                    const bool SameInputs{Cached.mValid && Cached.mLightId == Light.mId && Cached.mBlock == Block && Cached.mDepthConstants == Tile.mDepthConstants && HasSameSampling(Cached.mMap, Map)};
+                    Tile.mSplitCasters = mSplitStaticCasters && Face > 0;
 
-                    // 예전 깊이 안의 캐스터가 움직였거나 포즈가 바뀌었으면 쉬는 차례라도 다시 그립니다. 예전 깊이를 쓰면 움직이는 캐릭터의 그림자가 프레임마다 지금 위치와 예전 위치를 오갑니다.
-                    // 언리얼도 캐시한 그림자에는 정적 프리미티브만 두고 움직이는 프리미티브는 매 프레임 그립니다(ShadowRendering.h의 SDCM_MovablePrimitivesOnly).
-                    const auto CastersUnchanged{[&] {
-                        return Cached.mCull.has_value() && (Cached.mSceneCasters == Scene.GetCasterRevision() || GetCascadeCasterSignature(Scene, *Cached.mCull) == Cached.mCasters);
-                    }};
+                    if (Tile.mSplitCasters) {
+                        const FCascadeCache& Cached{mCascadeCache[Face]};
 
-                    if (mSettings.mThrottleFarCascades && !IsCascadeDue(Face, mFrameNumber) && SameInputs && CascadeCovers(Cached.mMap.mViewProjection, View, SplitNear, ProjectionFar, Resolution) && CastersUnchanged()) {
-                        Map.mViewProjection = Cached.mMap.mViewProjection;
-                        Tile.mReuseCascade = true;
-                    } else if (mSettings.mThrottleFarCascades && Face > 0) {
-                        Tile.mCascadeCasters = GetCascadeCasterSignature(Scene, *Tile.mDirectionalCull);
-                        Tile.mCascadeSceneCasters = Scene.GetCasterRevision();
+                        if (!IsCascadeDue(Face, mFrameNumber) && Cached.mValid && Cached.mLightId == Light.mId && Cached.mDepth != nullptr && Cached.mDepth->GetSizeX() == Block.mSize && Cached.mDepthConstants == Tile.mDepthConstants && Cached.mStaticCasters == mStaticCasterRevision && CascadeCovers(Cached.mViewProjection, View, SplitNear, ProjectionFar, Resolution)) {
+                            Map.mViewProjection = Cached.mViewProjection;
+                            Tile.mReuseStatic = true;
+                        }
                     }
                 } else {
                     const Core::TStaticArray<FVector, 6> Directions{{{1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}}};
@@ -768,6 +746,11 @@ namespace Renderer {
         }
 
         Stats.mShadowAtlasBytes = mAtlas->GetResourceBytes() + mPreview->GetResourceBytes();
+
+        // 캐스케이드마다 따로 둔 정적 캐스터 깊이도 그림자 메모리에 넣습니다.
+        for (const FCascadeCache& Cached : mCascadeCache) {
+            Stats.mShadowAtlasBytes += Cached.mDepth != nullptr ? Cached.mDepth->GetResourceBytes() : 0;
+        }
         mSceneIdentity = Scene.GetIdentity();
         mCasterRevision = Scene.GetCasterRevision();
         UpdateCasterSignatures(Scene);
@@ -875,6 +858,63 @@ namespace Renderer {
         mDepthBuffer.Bind(Context, RenderCore::EShaderStage::Vertex, 4);
     }
 
+    bool FShadowResources::UsesStaticCache(Index_t Index) const {
+        return mTileDepths[Index].mSplitCasters;
+    }
+
+    bool FShadowResources::NeedsStaticRedraw(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision) const {
+        if (!mTileDepths[Index].mReuseStatic) {
+            return true;
+        }
+
+        const FCascadeCache& Cached{mCascadeCache[Index - mDirectionalShadowStart]};
+
+        return Cached.mDepthShaderRevision != DepthShaderRevision || Cached.mLandscapeRevision != LandscapeRevision;
+    }
+
+    Renderer::FPassTarget FShadowResources::GetStaticTarget(ID3D11Device* Device, Index_t Index) {
+        const Renderer::FShadowAtlasBlock& Block{mTileDepths[Index].mBlock};
+        FCascadeCache& Cached{mCascadeCache[Index - mDirectionalShadowStart]};
+
+        if (Cached.mDepth == nullptr || Cached.mDepth->GetSizeX() != Block.mSize) {
+            auto Depth{CoreUObject::NewObject<Asset::UTexture2D>()};
+            Cached.mValid = false;
+            Cached.mDepth.reset();
+
+            if (!Depth->Configure(Block.mSize, Block.mSize, Asset::ETextureFormat::D24S8, Asset::ETextureUsage::DepthStencil | Asset::ETextureUsage::ShaderResource) || !Depth->CreateResources(Device)) {
+                return {};
+            }
+
+            Cached.mDepth = std::move(Depth);
+        }
+
+        // 아틀라스 타일과 같은 자리(블록 안 보호 여백 안쪽)에 그려 블록째로 복사합니다.
+        Renderer::FPassTarget Target{GetTarget(Index)};
+        Target.mDepth = Cached.mDepth->GetDepthStencilView();
+        Target.mViewport.TopLeftX -= static_cast<float>(Block.mX);
+        Target.mViewport.TopLeftY -= static_cast<float>(Block.mY);
+        Target.mScissor = D3D11_RECT{static_cast<LONG>(Target.mViewport.TopLeftX), static_cast<LONG>(Target.mViewport.TopLeftY), static_cast<LONG>(Target.mViewport.TopLeftX + Target.mViewport.Width), static_cast<LONG>(Target.mViewport.TopLeftY + Target.mViewport.Height)};
+
+        return Target;
+    }
+
+    void FShadowResources::CommitStaticCascade(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision) {
+        FCascadeCache& Cached{mCascadeCache[Index - mDirectionalShadowStart]};
+        Cached.mValid = true;
+        Cached.mLightId = mTiles[Index].mLightId;
+        Cached.mViewProjection = mMaps[Index].mViewProjection;
+        Cached.mDepthConstants = mTileDepths[Index].mDepthConstants;
+        Cached.mStaticCasters = mStaticCasterRevision;
+        Cached.mDepthShaderRevision = DepthShaderRevision;
+        Cached.mLandscapeRevision = LandscapeRevision;
+    }
+
+    ID3D11ShaderResourceView* FShadowResources::GetStaticDepth(Index_t Index) const {
+        const FCascadeCache& Cached{mCascadeCache[Index - mDirectionalShadowStart]};
+
+        return Cached.mDepth != nullptr ? Cached.mDepth->GetShaderResourceView() : nullptr;
+    }
+
     void FShadowResources::UnbindDepth(ID3D11DeviceContext* Context) const {
         mDepthBuffer.Unbind(Context, RenderCore::EShaderStage::Vertex, 4);
     }
@@ -905,7 +945,7 @@ namespace Renderer {
      */
     bool Renderer::FShadowResources::IsTileCurrent(Index_t Index, const Renderer::FShadowTileStamp& Stamp) {
         if (mTileDepths[Index].mDirectionalCull.has_value()) {
-            return mTileDepths[Index].mReuseCascade;
+            return false;
         }
 
         return mSettings.mCacheWholeSceneShadows && mTileCache.Find(MakeTileKey(Index), Stamp) != nullptr;
@@ -919,24 +959,8 @@ namespace Renderer {
         mTileCache.InvalidateIf([&Block](const Renderer::FShadowTileKey&, const Renderer::FShadowTileStamp& Cached) {
             return Cached.mBlock.Overlaps(Block);
         });
-        const bool Directional{mTileDepths[Index].mDirectionalCull.has_value()};
-        const Index_t Cascade{Directional ? Index - mDirectionalShadowStart : InvalidIndex};
-
-        // 이 블록에 겹쳐 있던 다른 캐스케이드의 깊이는 방금 덮어썼으므로 재사용하지 못하게 합니다.
-        for (Index_t Other{}; Other < mCascadeCache.size(); ++Other) {
-            if (Other != Cascade && mCascadeCache[Other].mValid && mCascadeCache[Other].mBlock.Overlaps(Block)) {
-                mCascadeCache[Other].mValid = false;
-            }
-        }
-
-        if (Directional) {
-            if (mCascadeCache.size() <= Cascade) {
-                mCascadeCache.resize(Cascade + 1);
-            }
-
-            const FTileDepth& Tile{mTileDepths[Index]};
-            mCascadeCache[Cascade] = {true, mTiles[Index].mLightId, Block, mMaps[Index], Tile.mDepthConstants, Tile.mDirectionalCull, Tile.mCascadeCasters, Tile.mCascadeSceneCasters};
-        } else {
+        // 방향광 캐스케이드는 매 프레임 아틀라스에 다시 쓰므로 타일 캐시에 넣지 않습니다.
+        if (!mTileDepths[Index].mDirectionalCull.has_value()) {
             mTileCache.Commit(MakeTileKey(Index), Stamp, {});
         }
 
