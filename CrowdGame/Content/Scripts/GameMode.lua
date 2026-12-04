@@ -14,7 +14,7 @@ local Anim = {
     GetUp = "Animations/ActionAdventure/cover to stand.masset",
     Slap = "Animations/Capoeira/martelo 2.masset",
     SlapReact = "Animations/ActionAdventure/stand to cover.masset",
-    Taunt = "Animations/Capoeira/chapaeu de couro.masset",
+    Taunt = "Animations/Taunt/OldJumpWalk.masset",
 }
 
 -- 농사일 시설 자리: 시설 앞(+X 쪽 소품을 바라봄)에 1.4m 간격으로 두 자리. 첫 자리는 일꾼 NPC 자리입니다.
