@@ -116,6 +116,12 @@ namespace PhysicsRuntime {
         Desc.filterCallback = this;
         Desc.flags |= physx::PxSceneFlag::eENABLE_ACTIVE_ACTORS;
 
+        // 키네마틱끼리, 키네마틱과 정적 바디는 접촉을 풀지 않으므로 브로드페이즈 쌍을 아예 만들지 않습니다.
+        // 기본값(eSUPPRESS)도 필터 셰이더를 부르지 않지만 겹친 쌍마다 상호작용 표시를 만들어 매 스텝 추적하므로,
+        // 매 프레임 옮기는 본 바디가 많으면 그 비용이 커집니다. 키네마틱이 동적으로 바뀔 때는 FBodyInstance가 필터링을 다시 계산합니다.
+        Desc.kineKineFilteringMode = physx::PxPairFilteringMode::eKILL;
+        Desc.staticKineFilteringMode = physx::PxPairFilteringMode::eKILL;
+
         if (Settings.mEnableCCD) {
             Desc.flags |= physx::PxSceneFlag::eENABLE_CCD;
         }
