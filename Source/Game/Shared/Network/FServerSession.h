@@ -62,7 +62,7 @@ namespace Game {
 
     private:
         bool RefreshMap(Core::FString& Error);
-        bool ReplicatePeerPawns(Game::FServerSession::FPeer& Peer, std::span<const Game::FPawnState> Pawns, Core::FString& Error);
+        bool ReplicatePeerPawns(Game::FServerSession::FPeer& Peer, std::span<const Game::FPawnState> Pawns, Uint64 ServerTimeMicroseconds, Core::FString& Error);
         bool PollPeer(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
         bool CompleteLogin(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
@@ -76,6 +76,8 @@ namespace Game {
         const Engine::FProject& mProject;
         Game::FNetDriver mDriver{};
         std::vector<Game::FServerSession::FPeer> mPeers{};
+        std::chrono::steady_clock::time_point mPawnSnapshotOrigin{};
+        std::chrono::steady_clock::time_point mNextPawnSnapshot{};
         Core::FString mMapOffer{};
         Uint64 mGeneration{};
         Uint64 mLastPlayerId{};

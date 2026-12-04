@@ -95,16 +95,10 @@ namespace Game {
     }
 
     bool FNetConnection::Poll() {
-        const SOCKET Socket{static_cast<SOCKET>(mSocket)};
-        if (!mSend.empty()) {
-            const int Sent{send(Socket, mSend.data(), static_cast<int>(mSend.size()), 0)};
-            if (Sent > 0) {
-                mSend.erase(0, static_cast<std::size_t>(Sent));
-            } else if (Sent == 0 || WSAGetLastError() != WSAEWOULDBLOCK) {
-                return false;
-            }
+        if (!Flush()) {
+            return false;
         }
-
+        const SOCKET Socket{static_cast<SOCKET>(mSocket)};
         std::array<char, 4096> Buffer{};
         const int Received{recv(Socket, Buffer.data(), static_cast<int>(Buffer.size()), 0)};
         if (Received == SOCKET_ERROR) {
@@ -116,6 +110,20 @@ namespace Game {
 
         mReceive.append(Buffer.data(), static_cast<std::size_t>(Received));
         return true;
+    }
+
+    bool FNetConnection::Flush() {
+        if (mSend.empty()) {
+            return true;
+        }
+
+        const SOCKET Socket{static_cast<SOCKET>(mSocket)};
+        const int Sent{send(Socket, mSend.data(), static_cast<int>(mSend.size()), 0)};
+        if (Sent > 0) {
+            mSend.erase(0, static_cast<std::size_t>(Sent));
+            return true;
+        }
+        return Sent == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK;
     }
 
     bool FNetConnection::Queue(Game::ENetMessage Type, std::string_view Payload) {

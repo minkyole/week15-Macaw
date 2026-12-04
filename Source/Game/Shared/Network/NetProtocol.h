@@ -4,6 +4,7 @@
 #include "Core/Math/FTransform.h"
 #include "Core/Types.h"
 
+#include <chrono>
 #include <span>
 #include <string_view>
 
@@ -13,8 +14,10 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/5"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/6"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
+    inline constexpr int PawnSnapshotRate{60};
+    inline constexpr std::chrono::duration<double> PawnSnapshotInterval{1.0 / PawnSnapshotRate};
 
     struct FPlayerMove {
         Uint32 mPawnChannelId{};
@@ -52,7 +55,7 @@ namespace Game {
     bool DecodePlayerMove(std::string_view Payload, Game::FPlayerMove& Move);
     Core::FString EncodePlayerControllerState(const Game::FPlayerControllerState& State);
     bool DecodePlayerControllerState(std::string_view Payload, Game::FPlayerControllerState& State);
-    Core::FString EncodePawnBunches(std::span<const Game::FPawnBunch> Bunches);
-    bool DecodePawnBunches(std::string_view Payload, Core::TArray<Game::FPawnBunch>& Bunches);
+    Core::FString EncodePawnBunches(Uint64 ServerTimeMicroseconds, std::span<const Game::FPawnBunch> Bunches);
+    bool DecodePawnBunches(std::string_view Payload, Uint64& ServerTimeMicroseconds, Core::TArray<Game::FPawnBunch>& Bunches);
 
 }

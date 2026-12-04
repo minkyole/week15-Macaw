@@ -4,6 +4,7 @@
 #include "Network/NetProtocol.h"
 
 #include <chrono>
+#include <optional>
 #include <unordered_map>
 
 namespace Core {
@@ -44,6 +45,7 @@ namespace Game {
         std::unordered_map<Uint32, Game::FClientSession::FPawnChannel> mPawnChannels{};
         CoreUObject::TObjectRef<Engine::APlayerController> mLocalPlayerController{};
         std::chrono::steady_clock::time_point mNextMoveTime{};
+        std::optional<Uint64> mLastSnapshotTime{};
         Core::FGuid mServerControllerId{Core::FGuid::Null()};
         Uint32 mOwnedPawnChannelId{};
         Uint32 mLastPawnChannelId{};
