@@ -590,9 +590,10 @@ namespace Asset {
         CoreUObject::UObject* LoadAssetFile(const std::filesystem::path& Path, Asset::EAssetType Type, Core::FString& Error, const CoreUObject::UClass* ExpectedClass);
         const CoreUObject::UClass* GetAssetClass(Asset::EAssetType Type) const;
         bool ReadAssetPayload(const std::filesystem::path& Path, Asset::EAssetType Type, Core::TArray<Uint8>& Payload, Core::FString& Error);
-        std::shared_ptr<Asset::FAssetLoadHandle> RequestAsyncAsset(const Core::FString& Path, const CoreUObject::UClass* ExpectedClass, Asset::FAssetLoadHandle::FCompletion Completion, bool Linear = false);
+        std::shared_ptr<Asset::FAssetLoadHandle> RequestAsyncAsset(const Core::FString& Path, const CoreUObject::UClass* ExpectedClass, Asset::FAssetLoadHandle::FCompletion Completion, bool Linear = false, bool StreamMips = false);
         std::shared_ptr<Asset::FAssetLoadHandle> RequestAsyncTexture(const Core::FGuid& Guid);
         void StartNextAsyncLoad();
+        void UpdateTextureStreaming();
         void CancelAsyncLoads();
 
         std::filesystem::path ResolveContentPath(const std::filesystem::path& Path, std::filesystem::path& ReferencePath, Core::FString& Error) const;

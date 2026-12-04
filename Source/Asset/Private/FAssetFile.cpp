@@ -237,9 +237,8 @@ namespace Asset {
     bool Asset::FAssetFile::ReadPayload(const std::filesystem::path& Path, Asset::EAssetType& Type, Core::FGuid& Guid, Core::TArray<Uint8>& Payload, Core::FString& Error, const Asset::EAssetType* ExpectedType) {
         std::ifstream Input{};
         Uint64 Size{};
-        Uint32 ThumbnailSize{};
 
-        if (!ReadHeader(Path, Input, Type, Size, Guid, ThumbnailSize, Error)) {
+        if (!OpenPayload(Path, Input, Type, Guid, Size, Error)) {
             return false;
         }
 
@@ -262,6 +261,12 @@ namespace Asset {
         Payload = std::move(Candidate);
 
         return true;
+    }
+
+    bool FAssetFile::OpenPayload(const std::filesystem::path& Path, std::ifstream& Input, Asset::EAssetType& Type, Core::FGuid& Guid, Uint64& Size, Core::FString& Error) {
+        Uint32 ThumbnailSize{};
+
+        return ReadHeader(Path, Input, Type, Size, Guid, ThumbnailSize, Error);
     }
 
     bool FAssetFile::Migrate(const std::filesystem::path& Path, Asset::EAssetType& Type, bool& Migrated, Core::FString& Error) {

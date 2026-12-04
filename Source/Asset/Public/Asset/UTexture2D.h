@@ -26,6 +26,7 @@ namespace DirectX {
 namespace Asset {
     class FAssetManager;
     class FTextureAssetData;
+    struct FTextureMipStreaming;
 
     enum class ETextureAddressMode : Uint32 {
         Wrap,
@@ -199,7 +200,7 @@ namespace Asset {
          * @param[in] Device GPU 리소스를 생성할 Direct3D 장치의 비소유 주소입니다.
          * @return 요청한 처리를 완료하면 true, 실패하면 false입니다.
          */
-        bool CreateResources(ID3D11Device* Device);
+        bool CreateResources(ID3D11Device* Device, float RequestedPixels = 0.0f);
 
         /**
          * @brief 외부 Direct3D 텍스처에 COM 참조를 유지하고 지정 용도의 뷰를 생성합니다.
@@ -265,6 +266,9 @@ namespace Asset {
         static bool DecodeImageData(std::span<const Uint8> Data, const std::filesystem::path& ImagePath, bool SRGB, Asset::ETextureUsage Usage, Asset::UTexture2D::FImageData& Image);
         static bool BuildImageData(DirectX::ScratchImage& SourceImage, bool SRGB, Asset::ETextureUsage Usage, Asset::UTexture2D::FImageData& Image);
         void ApplyImageData(Asset::UTexture2D::FImageData Image);
+        bool EnsureCpuImage() const;
+        bool FinishStreaming();
+        void RequestMipResolution(float RequestedPixels);
 
         /**
          * @brief 가로·세로 크기가 Direct3D 텍스처의 허용 범위에 있는지 검사합니다.
@@ -365,12 +369,13 @@ namespace Asset {
         /**
          * @brief CPU에서 보관하는 텍스처 픽셀 바이트 배열입니다.
          */
-        Core::TArray<Uint8> mPixels{};
+        mutable Core::TArray<Uint8> mPixels{};
 
         /**
          * @brief 밉 레벨과 형식을 유지하기 위해 보존한 DDS 이미지 바이트입니다.
          */
-        Core::TArray<Uint8> mDDSData{};
+        mutable Core::TArray<Uint8> mDDSData{};
+        std::unique_ptr<Asset::FTextureMipStreaming> mMipStreaming{};
         Core::FString mEditorLayerData{};
 
         /**

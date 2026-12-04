@@ -7,8 +7,12 @@
 #include "Asset/UTexture2D.h"
 #include "Core/FilePath.h"
 #include "Core/LoadingStatus.h"
+#include "FTextureMipStreaming.h"
 
 #include <DirectXTex.h>
+#include <algorithm>
+#include <bit>
+#include <cmath>
 #include <fstream>
 #include <limits>
 #include <utility>
@@ -43,7 +47,47 @@ namespace Asset {
      * @brief 보존 중인 DDS 형식의 이미지 바이트 배열을 반환합니다.
      */
     const Core::TArray<Uint8>& Asset::UTexture2D::GetDDSData() const {
+        EnsureCpuImage();
+
         return mDDSData;
+    }
+
+    bool Asset::UTexture2D::EnsureCpuImage() const {
+        if (mMipStreaming == nullptr || !mDDSData.empty()) {
+            return true;
+        }
+
+        const auto& Source{*mMipStreaming->mSource};
+        Core::TArray<Uint8> Data{};
+
+        if (!Source.ReadDDS(Data)) {
+            return false;
+        }
+
+        if (mFormat != Asset::ETextureFormat::BC7) {
+            const auto& Top{Source.mRanges.front()};
+            const auto Begin{Data.begin() + static_cast<std::ptrdiff_t>(Top.mOffset - Source.mDDSOffset)};
+            mPixels.assign(Begin, Begin + Top.mSize);
+        }
+
+        mDDSData = std::move(Data);
+
+        return true;
+    }
+
+    bool Asset::UTexture2D::FinishStreaming() {
+        if (mMipStreaming == nullptr) {
+            return true;
+        }
+
+        if (!EnsureCpuImage()) {
+            return false;
+        }
+
+        mMipStreaming.reset();
+        ReleaseResources();
+
+        return true;
     }
 
     const Core::FString& Asset::UTexture2D::GetEditorLayerData() const {
@@ -129,11 +173,12 @@ namespace Asset {
             return false;
         }
 
-        if (mSizeX == SizeX && mSizeY == SizeY && mFormat == Format && mUsage == Usage && mSRGB == SRGB && mPixels.empty() && !mExternalResource) {
+        if (mSizeX == SizeX && mSizeY == SizeY && mFormat == Format && mUsage == Usage && mSRGB == SRGB && mPixels.empty() && mDDSData.empty() && mMipStreaming == nullptr && !mExternalResource) {
             return true;
         }
 
         ReleaseResources();
+        mMipStreaming.reset();
 
         mSizeX = SizeX;
         mSizeY = SizeY;
@@ -171,6 +216,7 @@ namespace Asset {
         mMipLevels = 1;
         mFormat = Format;
         mPixels = std::move(Pixels);
+        mMipStreaming.reset();
         mDDSData = Core::TArray<Uint8>{};
         mEditorLayerData.clear();
         mSRGB = SRGB;
@@ -188,6 +234,7 @@ namespace Asset {
         std::swap(mFormat, Other.mFormat);
         mPixels.swap(Other.mPixels);
         mDDSData.swap(Other.mDDSData);
+        mMipStreaming.swap(Other.mMipStreaming);
         mEditorLayerData.swap(Other.mEditorLayerData);
         std::swap(mSRGB, Other.mSRGB);
         std::swap(mUsage, Other.mUsage);
@@ -231,6 +278,8 @@ namespace Asset {
      * @brief CPU 메모리에 보관한 픽셀 바이트 배열을 반환합니다.
      */
     const Core::TArray<Uint8>& Asset::UTexture2D::GetPixels() const {
+        EnsureCpuImage();
+
         return mPixels;
     }
 
@@ -299,6 +348,10 @@ namespace Asset {
         }
 
         if (mSRGB != SRGB) {
+            if (!FinishStreaming()) {
+                return false;
+            }
+
             if (!mDDSData.empty()) {
                 DirectX::ScratchImage SourceImage{};
 
@@ -329,6 +382,10 @@ namespace Asset {
         }
 
         if (mUsage != Usage) {
+            if (!FinishStreaming()) {
+                return false;
+            }
+
             mUsage = Usage;
 
             ReleaseResources();
@@ -344,20 +401,38 @@ namespace Asset {
         return IsValidSize(mSizeX, mSizeY) && ValidateUsage(mFormat, mUsage, mSRGB);
     }
 
+    void Asset::UTexture2D::RequestMipResolution(float RequestedPixels) {
+        if (mMipStreaming == nullptr) {
+            return;
+        }
+
+        auto& Streaming{*mMipStreaming};
+        const Uint32 MaxSize{std::max(mSizeX, mSizeY)};
+        const Uint32 Pixels{std::isfinite(RequestedPixels) && RequestedPixels > 0.0f ? static_cast<Uint32>(std::clamp(std::ceil(RequestedPixels), 1.0f, static_cast<float>(MaxSize))) : MaxSize};
+        const Uint32 Mip{Streaming.mSource->GetValidFirstMip(std::bit_width(MaxSize / Pixels) - 1)};
+        Streaming.mRequestedMip = std::min(Mip, Streaming.mRequestedMip);
+        Streaming.mLastUse = std::chrono::steady_clock::now();
+    }
+
     /**
      * @brief 현재 CPU 데이터를 사용하여 Direct3D 리소스를 생성합니다.
      */
-    bool Asset::UTexture2D::CreateResources(ID3D11Device* Device) {
+    bool Asset::UTexture2D::CreateResources(ID3D11Device* Device, float RequestedPixels) {
         if (Device == nullptr || !IsValid()) {
             return false;
         }
+
+        RequestMipResolution(RequestedPixels);
+        bool SameDevice{};
 
         if (HasResources()) {
             Microsoft::WRL::ComPtr<ID3D11Device> ResourceDevice{};
 
             mTexture->GetDevice(ResourceDevice.GetAddressOf());
 
-            if (ResourceDevice.Get() == Device) {
+            SameDevice = ResourceDevice.Get() == Device;
+
+            if (SameDevice && (mMipStreaming == nullptr || mMipStreaming->mGPUMip == mMipStreaming->mResidentMip)) {
                 return true;
             }
         }
@@ -380,7 +455,21 @@ namespace Asset {
         Core::TArray<D3D11_SUBRESOURCE_DATA> InitialData{};
         std::size_t ResourceBytes{static_cast<std::size_t>(mSizeX) * mSizeY * GetBytesPerPixel(mFormat)};
 
-        if (!mDDSData.empty()) {
+        if (mMipStreaming != nullptr) {
+            const auto& Streaming{*mMipStreaming};
+            const auto FirstMip{Streaming.mResidentMip};
+            Description.Width = std::max(mSizeX >> FirstMip, 1u);
+            Description.Height = std::max(mSizeY >> FirstMip, 1u);
+            Description.MipLevels = mMipLevels - FirstMip;
+            Description.Usage = D3D11_USAGE_IMMUTABLE;
+            ResourceBytes = static_cast<std::size_t>(Streaming.mSource->GetBytes(FirstMip, mMipLevels));
+            InitialData.reserve(Description.MipLevels);
+
+            for (Uint32 Mip{FirstMip}; Mip < mMipLevels; ++Mip) {
+                const auto& Range{Streaming.mSource->mRanges[Mip]};
+                InitialData.push_back({Streaming.mLevels[Mip].data(), Range.mRowPitch, Range.mSize});
+            }
+        } else if (!mDDSData.empty()) {
             if (FAILED(DirectX::LoadFromDDSMemory(mDDSData.data(), mDDSData.size(), DirectX::DDS_FLAGS_NONE, nullptr, SourceImage))) {
                 return false;
             }
@@ -408,7 +497,7 @@ namespace Asset {
         Microsoft::WRL::ComPtr<ID3D11DepthStencilView> DepthStencilView{};
 
         if (FAILED(Device->CreateTexture2D(&Description, InitialData.empty() ? nullptr : InitialData.data(), Texture.GetAddressOf())) || !CreateViews(Device, Texture.Get(), mFormat, mUsage, mSRGB, ShaderResourceView, RenderTargetView, DepthStencilView)) {
-            return false;
+            return mMipStreaming != nullptr && SameDevice;
         }
 
         mTexture = std::move(Texture);
@@ -416,6 +505,10 @@ namespace Asset {
         mRenderTargetView = std::move(RenderTargetView);
         mDepthStencilView = std::move(DepthStencilView);
         mResourceBytes = ResourceBytes;
+
+        if (mMipStreaming != nullptr) {
+            mMipStreaming->mGPUMip = mMipStreaming->mResidentMip;
+        }
 
         return true;
     }
@@ -515,6 +608,7 @@ namespace Asset {
         mShaderResourceView = std::move(ShaderResourceView);
         mRenderTargetView = std::move(RenderTargetView);
         mDepthStencilView = std::move(DepthStencilView);
+        mMipStreaming.reset();
         mSizeX = Description.Width;
         mSizeY = Description.Height;
         mMipLevels = Description.MipLevels;
@@ -734,6 +828,7 @@ namespace Asset {
 
     void Asset::UTexture2D::ApplyImageData(Asset::UTexture2D::FImageData Image) {
         ReleaseResources();
+        mMipStreaming.reset();
         mSizeX = Image.mSizeX;
         mSizeY = Image.mSizeY;
         mMipLevels = Image.mMipLevels;

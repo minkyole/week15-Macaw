@@ -893,6 +893,7 @@ namespace Asset {
             std::filesystem::path mPath{};
             Core::FString mKey{};
             bool mLinear{};
+            bool mStreamMips{};
             Core::TArray<FSubscriber> mSubscribers{};
         };
 
@@ -912,6 +913,15 @@ namespace Asset {
             Core::FString mError{};
         };
 
+        struct FPreparedMips {
+            CoreUObject::TObjectRef<Asset::UTexture2D> mTexture{};
+            std::shared_ptr<const Asset::FTextureMipSource> mSource{};
+            Core::TArray<Core::TArray<Uint8>> mLevels{};
+            Uint32 mFirstMip{};
+            Uint32 mEndMip{};
+            bool mLoaded{};
+        };
+
         struct FApplyScope {
             FApplyScope(FAsyncLoading& Loading, FPrepared& Prepared);
             ~FApplyScope();
@@ -919,11 +929,14 @@ namespace Asset {
             FAsyncLoading& mLoading;
         };
 
-        static FPrepared Prepare(std::filesystem::path Path, bool Linear);
+        static FPrepared Prepare(std::filesystem::path Path, bool Linear, bool StreamMips);
+        static FPreparedMips PrepareMips(FPreparedMips Request);
 
         std::deque<FRequest> mQueued{};
         std::optional<FRequest> mActive{};
         std::future<FPrepared> mWorker{};
+        std::future<FPreparedMips> mMipWorker{};
+        Core::TArray<CoreUObject::TObjectRef<Asset::UTexture2D>> mStreamedTextures{};
         Core::TArray<FCompletion> mReady{};
         FPrepared* mApplying{};
         Uint64 mGeneration{};
@@ -1045,7 +1058,17 @@ namespace Asset {
         mLoading.mApplying = nullptr;
     }
 
-    FAssetManager::FAsyncLoading::FPrepared FAssetManager::FAsyncLoading::Prepare(std::filesystem::path Path, bool Linear) {
+    FAssetManager::FAsyncLoading::FPreparedMips FAssetManager::FAsyncLoading::PrepareMips(FPreparedMips Request) {
+        try {
+            Request.mLoaded = Request.mSource->ReadMips(Request.mFirstMip, Request.mEndMip, Request.mLevels);
+        } catch (const std::exception&) {
+            Request.mLoaded = false;
+        }
+
+        return Request;
+    }
+
+    FAssetManager::FAsyncLoading::FPrepared FAssetManager::FAsyncLoading::Prepare(std::filesystem::path Path, bool Linear, bool StreamMips) {
         FPrepared Prepared{};
         Prepared.mPath = std::move(Path);
         std::error_code Code{};
@@ -1055,6 +1078,16 @@ namespace Asset {
             Prepared.mError = "Cannot read asset modification time";
 
             return Prepared;
+        }
+
+        if (StreamMips) {
+            if (Asset::FTextureAssetData::PrepareStream(Prepared.mPath, Prepared.mWriteTime, Linear, Prepared.mTexture.emplace(), Prepared.mGuid)) {
+                Prepared.mType = Asset::EAssetType::Texture;
+
+                return Prepared;
+            }
+
+            Prepared.mTexture.reset();
         }
 
         if (FAssetManager::IsTextureSource(Prepared.mPath)) {
@@ -1209,35 +1242,41 @@ namespace Asset {
             return nullptr;
         }
 
-        if (auto* Loaded{FindLoadedAsset(RequestedPath, ExpectedClass)}) {
-            return Loaded;
-        }
-
-        Core::FString ResolvedKey{};
-        const auto ResolvedPath{ResolveAssetLoadPath(RequestedPath, ResolvedKey, Error)};
-
-        if (ResolvedPath.empty()) {
-            return nullptr;
-        }
-
-        auto* Object{FindLoadedAssetByKey(ResolvedKey, ExpectedClass)};
+        auto* Object{FindLoadedAsset(RequestedPath, ExpectedClass)};
 
         if (Object == nullptr) {
-            Asset::EAssetType Type{};
+            Core::FString ResolvedKey{};
+            const auto ResolvedPath{ResolveAssetLoadPath(RequestedPath, ResolvedKey, Error)};
 
-            if (IsTextureSource(ResolvedPath)) {
-                Type = Asset::EAssetType::Texture;
-            } else if (!Asset::FAssetFile::GetType(ResolvedPath, Type, Error)) {
+            if (ResolvedPath.empty()) {
                 return nullptr;
             }
 
-            Object = LoadAssetFile(ResolvedPath, Type, Error, ExpectedClass);
+            Object = FindLoadedAssetByKey(ResolvedKey, ExpectedClass);
+
+            if (Object == nullptr) {
+                Asset::EAssetType Type{};
+
+                if (IsTextureSource(ResolvedPath)) {
+                    Type = Asset::EAssetType::Texture;
+                } else if (!Asset::FAssetFile::GetType(ResolvedPath, Type, Error)) {
+                    return nullptr;
+                }
+
+                Object = LoadAssetFile(ResolvedPath, Type, Error, ExpectedClass);
+            }
+        }
+
+        if (auto* Texture{CoreUObject::Cast<Asset::UTexture2D>(Object)}; Texture != nullptr && !Texture->FinishStreaming()) {
+            Error = "Cannot read the full texture image";
+
+            return nullptr;
         }
 
         return Object;
     }
 
-    std::shared_ptr<Asset::FAssetLoadHandle> FAssetManager::RequestAsyncAsset(const Core::FString& Path, const CoreUObject::UClass* ExpectedClass, Asset::FAssetLoadHandle::FCompletion Completion, bool Linear) {
+    std::shared_ptr<Asset::FAssetLoadHandle> FAssetManager::RequestAsyncAsset(const Core::FString& Path, const CoreUObject::UClass* ExpectedClass, Asset::FAssetLoadHandle::FCompletion Completion, bool Linear, bool StreamMips) {
         auto Handle{std::make_shared<Asset::FAssetLoadHandle>(std::move(Completion))};
 
         if (mAsyncLoading == nullptr) {
@@ -1293,8 +1332,9 @@ namespace Asset {
             Loading.mActive->mSubscribers.push_back({Handle, ExpectedClass});
         } else if (const auto Pending{std::ranges::find_if(Loading.mQueued, Matches)}; Pending != Loading.mQueued.end()) {
             Pending->mSubscribers.push_back({Handle, ExpectedClass});
+            Pending->mStreamMips = Pending->mStreamMips || StreamMips;
         } else {
-            Loading.mQueued.push_back({std::move(Resolved), std::move(Key), Linear, {{Handle, ExpectedClass}}});
+            Loading.mQueued.push_back({std::move(Resolved), std::move(Key), Linear, StreamMips, {{Handle, ExpectedClass}}});
         }
 
         StartNextAsyncLoad();
@@ -1321,7 +1361,7 @@ namespace Asset {
         Core::FString Error{};
         const auto Path{FindAssetPath(Guid, Error)};
 
-        return RequestAsyncAsset(Core::FilePath::ToGenericUtf8(Path), Asset::UTexture2D::StaticClass(), {});
+        return RequestAsyncAsset(Core::FilePath::ToGenericUtf8(Path), Asset::UTexture2D::StaticClass(), {}, false, true);
     }
 
     void FAssetManager::StartNextAsyncLoad() {
@@ -1342,7 +1382,7 @@ namespace Asset {
             }
 
             try {
-                Loading.mWorker = std::async(std::launch::async, &FAsyncLoading::Prepare, Request.mPath, Request.mLinear);
+                Loading.mWorker = std::async(std::launch::async, &FAsyncLoading::Prepare, Request.mPath, Request.mLinear, Request.mStreamMips);
                 Loading.mActive = std::move(Request);
             } catch (const std::system_error& Failure) {
                 for (const auto& Subscriber : Request.mSubscribers) {
@@ -1405,6 +1445,11 @@ namespace Asset {
                                 Prepared.mError = "Invalid texture asset identity";
                             } else {
                                 Asset::FTextureAssetData::ApplyPrepared(*Texture, std::move(*Prepared.mTexture));
+
+                                if (Texture->mMipStreaming != nullptr) {
+                                    Loading.mStreamedTextures.emplace_back(Texture.get());
+                                }
+
                                 Object = Texture.get();
                                 auto& Cache{Request.mLinear ? mNormalMaps : mTextures};
                                 Cache.emplace(Request.mKey, std::move(Texture));
@@ -1433,6 +1478,7 @@ namespace Asset {
             }
         }
 
+        UpdateTextureStreaming();
         StartNextAsyncLoad();
         auto Ready{std::exchange(Loading.mReady, {})};
         const Uint64 Generation{Loading.mGeneration};
@@ -1455,6 +1501,94 @@ namespace Asset {
         }
 
         Loading.mDispatching = false;
+    }
+
+    void FAssetManager::UpdateTextureStreaming() {
+        constexpr Uint64 StreamingBudget{256ULL * 1024 * 1024};
+        constexpr std::chrono::milliseconds DowngradeDelay{500};
+        constexpr std::chrono::seconds IdleDelay{2};
+        auto& Loading{*mAsyncLoading};
+
+        if (Loading.mMipWorker.valid() && Loading.mMipWorker.wait_for(std::chrono::seconds{}) == std::future_status::ready) {
+            auto Ready{Loading.mMipWorker.get()};
+            auto* Texture{Ready.mTexture.Get()};
+            auto* Streaming{Texture != nullptr ? Texture->mMipStreaming.get() : nullptr};
+
+            if (Streaming != nullptr && Streaming->mSource == Ready.mSource && Streaming->mResidentMip == Ready.mEndMip) {
+                if (Ready.mLoaded && Ready.mSource->IsCurrent()) {
+                    std::move(Ready.mLevels.begin(), Ready.mLevels.end(), Streaming->mLevels.begin() + Ready.mFirstMip);
+                    Streaming->mResidentMip = Ready.mFirstMip;
+                } else {
+                    Streaming->mFailed = true;
+                    Core::ErrorHandler::Report("Texture", "Cannot stream mips from '" + Core::FilePath::ToGenericUtf8(Ready.mSource->mPath) + "'", Core::ErrorHandler::EErrorLevel::Warning);
+                }
+            }
+        }
+
+        std::erase_if(Loading.mStreamedTextures, [](const auto& Ref) {
+            const auto* Texture{Ref.Get()};
+
+            return Texture == nullptr || Texture->mMipStreaming == nullptr;
+        });
+
+        const auto Now{std::chrono::steady_clock::now()};
+        Uint64 UsedBytes{};
+
+        for (const auto& Ref : Loading.mStreamedTextures) {
+            auto* Texture{Ref.Get()};
+            auto& Streaming{*Texture->mMipStreaming};
+            const bool Idle{Now - Streaming.mLastUse >= IdleDelay};
+            const Uint32 Requested{std::exchange(Streaming.mRequestedMip, ~Uint32{})};
+            const Uint32 Wanted{Idle ? Streaming.mSource->mTailMip : std::min(Requested, Streaming.mSource->mTailMip)};
+
+            if ((Idle || Requested != ~Uint32{}) && Streaming.mWantedMip != Wanted) {
+                Streaming.mWantedMip = Wanted;
+                Streaming.mWantedSince = Now;
+            }
+
+            if (Streaming.mResidentMip < Streaming.mWantedMip && (Idle || Now - Streaming.mWantedSince >= DowngradeDelay)) {
+                for (Uint32 Mip{Streaming.mResidentMip}; Mip < Streaming.mWantedMip; ++Mip) {
+                    Core::TArray<Uint8>{}.swap(Streaming.mLevels[Mip]);
+                }
+
+                Streaming.mResidentMip = Streaming.mWantedMip;
+                Texture->ReleaseResources();
+            }
+
+            UsedBytes += Streaming.mSource->GetBytes(Streaming.mResidentMip, Texture->GetMipLevels());
+        }
+
+        if (Loading.mMipWorker.valid() || UsedBytes >= StreamingBudget) {
+            return;
+        }
+
+        FAsyncLoading::FPreparedMips Next{};
+        Uint32 BestDemand{~Uint32{}};
+
+        for (const auto& Ref : Loading.mStreamedTextures) {
+            const auto& Streaming{*Ref.Get()->mMipStreaming};
+
+            if (Streaming.mFailed || Streaming.mWantedMip >= Streaming.mResidentMip || Streaming.mWantedMip >= BestDemand) {
+                continue;
+            }
+
+            const Uint32 FirstMip{Streaming.mSource->GetValidFirstMip(Streaming.mResidentMip - 1)};
+            const Uint64 ReadBytes{Streaming.mSource->GetBytes(FirstMip, Streaming.mResidentMip)};
+
+            if (ReadBytes <= StreamingBudget - UsedBytes) {
+                BestDemand = Streaming.mWantedMip;
+                Next = {Ref, Streaming.mSource, {}, FirstMip, Streaming.mResidentMip, false};
+            }
+        }
+
+        if (auto* Texture{Next.mTexture.Get()}) {
+            try {
+                Loading.mMipWorker = std::async(std::launch::async, &FAsyncLoading::PrepareMips, std::move(Next));
+            } catch (const std::system_error& Failure) {
+                Texture->mMipStreaming->mFailed = true;
+                Core::ErrorHandler::Report("Texture", Failure.what(), Core::ErrorHandler::EErrorLevel::Warning);
+            }
+        }
     }
 
     void FAssetManager::CancelAsyncLoads() {
@@ -1485,6 +1619,7 @@ namespace Asset {
 
         Loading.mQueued.clear();
         Loading.mReady.clear();
+        Loading.mStreamedTextures.clear();
     }
 
     bool FAssetManager::ReadAssetPayload(const std::filesystem::path& Path, Asset::EAssetType Type, Core::TArray<Uint8>& Payload, Core::FString& Error) {
@@ -2375,6 +2510,12 @@ namespace Asset {
 
         if (Existing != mTextures.end()) {
             Asset::AssetStats::AssetCacheHits.Add();
+
+            if (!Existing->second->FinishStreaming()) {
+                Error = "Cannot read the full texture image";
+
+                return nullptr;
+            }
 
             return Existing->second.get();
         }
@@ -4198,6 +4339,12 @@ namespace Asset {
         const auto Existing{mNormalMaps.find(Key)};
 
         if (Existing != mNormalMaps.end()) {
+            if (!Existing->second->FinishStreaming()) {
+                Error = "Cannot read the full texture image";
+
+                return nullptr;
+            }
+
             return Existing->second.get();
         }
 

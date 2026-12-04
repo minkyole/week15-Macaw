@@ -124,6 +124,12 @@ UTexture2D* FAssetManager::LoadTextureByGuid(const Core::FGuid& Guid, Core::FStr
 
     for (const auto& Entry : mTextures) {
         if (Entry.second->GetGuid() == Guid) {
+            if (!Entry.second->FinishStreaming()) {
+                Error = "Cannot read the full texture image";
+
+                return nullptr;
+            }
+
             return Entry.second.get();
         }
     }

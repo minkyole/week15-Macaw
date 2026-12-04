@@ -441,7 +441,7 @@ namespace Asset {
             auto& Request{mPendingTextures[Slot]};
 
             if (Request == nullptr || Request->IsCanceled()) {
-                Request = Assets->RequestAsyncAsset(Path, Asset::UTexture2D::StaticClass(), {}, Linear);
+                Request = Assets->RequestAsyncAsset(Path, Asset::UTexture2D::StaticClass(), {}, Linear, true);
             }
 
             if (!Request->IsComplete()) {
@@ -474,18 +474,20 @@ namespace Asset {
     }
 
     Asset::UTexture2D* Asset::UMaterial::ResolveGraphTexture(const Asset::UMaterial::FTextureReference& Reference, bool LoadNow, bool& Pending) const {
-        if (auto* Object{Reference.mObject.Get()}) {
+        auto* Object{Reference.mObject.Get()};
+
+        if (Object != nullptr && !LoadNow) {
             return Object;
         }
 
         if (!Reference.mGuid.IsValid()) {
-            return nullptr;
+            return Object;
         }
 
         const auto Assets{mTextureAssets.lock()};
 
         if (Assets == nullptr) {
-            return nullptr;
+            return Object;
         }
 
         if (Reference.mPending != nullptr && (LoadNow || Reference.mPending->IsCanceled() || Reference.mLastAttempt != Assets->mAssetRevision)) {
@@ -612,7 +614,7 @@ namespace Asset {
     /**
      * @brief 필요한 GPU 자원을 생성하거나 변경된 상수를 업로드합니다.
      */
-    bool Asset::UMaterial::CreateResources(ID3D11Device* Device, ID3D11DeviceContext* Context) {
+    bool Asset::UMaterial::CreateResources(ID3D11Device* Device, ID3D11DeviceContext* Context, float RequestedTexturePixels) {
         if (Device == nullptr || Context == nullptr) {
             return false;
         }
@@ -625,7 +627,7 @@ namespace Asset {
         if (Source->mMaterialGraph) {
             for (Index_t Slot{}; Slot < Source->mMaterialGraphProgram.mTextures.size(); ++Slot) {
                 Asset::UTexture2D* Texture{GetEffectiveGraphTexture(Slot)};
-                if (Texture != nullptr && (!Texture->CreateResources(Device) || Texture->GetShaderResourceView() == nullptr || !Texture->CreateMaterialSampler(Device))) {
+                if (Texture != nullptr && (!Texture->CreateResources(Device, RequestedTexturePixels) || Texture->GetShaderResourceView() == nullptr || !Texture->CreateMaterialSampler(Device))) {
                     return false;
                 }
             }
@@ -655,13 +657,13 @@ namespace Asset {
         } else {
             ResolveDeferredTextures();
 
-            if ((mBaseColorTexture != nullptr && !mBaseColorTexture->CreateResources(Device)) || (mNormalMapTexture != nullptr && !mNormalMapTexture->CreateResources(Device))) {
+            if ((mBaseColorTexture != nullptr && !mBaseColorTexture->CreateResources(Device, RequestedTexturePixels)) || (mNormalMapTexture != nullptr && !mNormalMapTexture->CreateResources(Device, RequestedTexturePixels))) {
                 return false;
             }
 
             const Core::TStaticArray<Asset::UTexture2D*, 3> Textures{mSpecularTexture, mEmissiveTexture, mReflectionTexture};
             for (auto* Texture : Textures) {
-                if (Texture != nullptr && !Texture->CreateResources(Device)) {
+                if (Texture != nullptr && !Texture->CreateResources(Device, RequestedTexturePixels)) {
                     return false;
                 }
             }
@@ -669,7 +671,7 @@ namespace Asset {
 
         if (!mMaterialGraph && !mLandscapeLayers.empty()) {
             for (const auto& Texture : mLandscapeLayerTextures) {
-                if (Texture == nullptr || !Texture->CreateResources(Device) || Texture->GetShaderResourceView() == nullptr) {
+                if (Texture == nullptr || !Texture->CreateResources(Device, RequestedTexturePixels) || Texture->GetShaderResourceView() == nullptr) {
                     return false;
                 }
             }

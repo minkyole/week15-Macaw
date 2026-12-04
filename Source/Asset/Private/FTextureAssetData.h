@@ -9,6 +9,7 @@
 #include "Core/ReflectionMacros.h"
 #include "Core/Types.h"
 #include "Asset/UTexture2D.h"
+#include "FTextureMipStreaming.h"
 
 namespace Serialization {
     class FMemoryArchive;
@@ -28,6 +29,7 @@ namespace Asset {
             Core::FString mEditorLayerData{};
             Asset::ETextureAddressMode mAddressU{};
             Asset::ETextureAddressMode mAddressV{};
+            std::unique_ptr<Asset::FTextureMipStreaming> mStreaming{};
         };
 
     public:
@@ -59,6 +61,7 @@ namespace Asset {
 
         bool Prepare(Asset::FTextureAssetData::FPreparedTexture& Prepared, bool Linear, Core::FString& Error);
         static bool PrepareImage(std::span<const Uint8> Bytes, const std::filesystem::path& Path, bool Linear, Asset::FTextureAssetData::FPreparedTexture& Prepared, Core::FString& Error);
+        static bool PrepareStream(const std::filesystem::path& Path, std::filesystem::file_time_type WriteTime, bool Linear, Asset::FTextureAssetData::FPreparedTexture& Prepared, Core::FGuid& Guid);
         static void ApplyPrepared(Asset::UTexture2D& Texture, Asset::FTextureAssetData::FPreparedTexture Prepared);
 
     private:
