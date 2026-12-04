@@ -52,6 +52,7 @@
 #include "FPostProcessResources.h"
 #include "FSkyResources.h"
 #include "FGridResources.h"
+#include "FGpuProfiler.h"
 #include "FEditorMeshConstants.h"
 #include "FTextRenderer.h"
 #include "FSpriteRenderer.h"
@@ -66,6 +67,7 @@
 #include <span>
 #include <cmath>
 #include <cctype>
+#include <utility>
 
 namespace Renderer {
 
@@ -213,6 +215,14 @@ namespace Renderer {
             Factory->MakeWindowAssociation(Description.OutputWindow, DXGI_MWA_NO_ALT_ENTER);
         }
 
+        // GPU 시간 측정은 보조 기능이므로 쿼리를 만들지 못해도 렌더링은 계속합니다.
+        mGpuProfiler = std::make_unique<Renderer::FGpuProfiler>();
+
+        if (!mGpuProfiler->Initialize(mDevice.Get())) {
+            MACAW_LOG(LogRenderer, Warning, "Cannot create GPU timestamp queries; 'stat gpu' will stay empty.");
+            mGpuProfiler.reset();
+        }
+
         return CreateBackBuffer(Width, Height);
     }
 
@@ -225,6 +235,8 @@ namespace Renderer {
             mContext->Flush();
         }
 
+        mGpuProfiler.reset();
+        mUiGpuScope = InvalidIndex;
         mMeshes = {};
         mEditorMeshes = {};
         mLineVertices = Core::TArray<Renderer::FLineVertex>{};
@@ -422,6 +434,10 @@ namespace Renderer {
     void Renderer::FRenderer::BeginFrame(Uint32 Width, Uint32 Height) {
         mStats = {};
 
+        if (mGpuProfiler != nullptr) {
+            mGpuProfiler->BeginFrame(mContext.Get());
+        }
+
         if (mShadowResources != nullptr) {
             mShadowResources->BeginFrame();
         }
@@ -472,6 +488,17 @@ namespace Renderer {
             Core::ErrorHandler::Fatal("Renderer", "Invalid scene view family");
         }
 
+        static Core::FStat GpuView{"gpu", "Scene view total", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuShadows{"gpu", "Shadow depths", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuDecals{"gpu", "Decals", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuDeferredLighting{"gpu", "Deferred lighting", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuSky{"gpu", "Sky", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuGrid{"gpu", "Grid", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuTranslucency{"gpu", "Translucency and particles", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuPostProcess{"gpu", "Post process", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat GpuEditor{"gpu", "Editor overlay", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        const Renderer::FGpuScope ViewScope{mGpuProfiler.get(), mContext.Get(), GpuView};
+
         // 카메라 뷰로 한 번 결정한 LOD를 표면과 그림자 패스가 함께 사용합니다.
         const auto LandscapeLods{mLandscapeRenderSystem->PrepareView(*Scene, Family.mView, mDevice.Get())};
 
@@ -484,6 +511,8 @@ namespace Renderer {
         mContext->DSSetShader(nullptr, nullptr, 0);
 
         if (!PhysicsBodies && mShadowResources != nullptr) {
+            const Renderer::FGpuScope ShadowScope{mGpuProfiler.get(), mContext.Get(), GpuShadows};
+
             if (!mShadowResources->Prepare(mDevice.Get(), mContext.Get(), *Scene, Family, mShadowSettings, mStats)) {
                 Core::ErrorHandler::Report("Shadow", "Shadow atlas preparation failed", Core::ErrorHandler::EErrorLevel::Error);
             }
@@ -531,10 +560,12 @@ namespace Renderer {
             mViewBuffer.Update(mContext.Get(), Family.mView.mViewProjection);
         } else if ((!NeedsLighting || PrepareLighting(Family)) && DrawMeshPass(*mOpaqueMeshPass, *Scene, Family, OpaqueParameters, MarkDecalReceivers)) {
             if (DrawDecals) {
+                const Renderer::FGpuScope DecalScope{mGpuProfiler.get(), mContext.Get(), GpuDecals};
                 mStats.mDrawCalls += mDecalPass->Render(mDevice.Get(), mContext.Get(), *Target, Family, Scene->GetDecals());
             }
 
             if (mDeferredLightingPass != nullptr && !DepthVisualization) {
+                const Renderer::FGpuScope LightingScope{mGpuProfiler.get(), mContext.Get(), GpuDeferredLighting};
                 mStats.mDrawCalls += mDeferredLightingPass->Render(mContext.Get(), *Target, SceneTarget, Family, mRasterizer.Get(), mShadowResources.get());
             }
 
@@ -554,6 +585,7 @@ namespace Renderer {
         mContext->OMSetRenderTargets(1, &SceneTarget.mColor, SceneTarget.mDepth);
 
         if (Family.mShowFlags.mSky && !Family.mView.mOrthographic && Family.mViewMode != Engine::EViewMode::Wireframe && !Visualization) {
+            const Renderer::FGpuScope SkyScope{mGpuProfiler.get(), mContext.Get(), GpuSky};
             mStats.mDrawCalls += mSkyResources->Render(mDevice.Get(), mContext.Get(), SceneTarget, Family.mView, *Scene, Family.mPreviewSky);
         }
 
@@ -561,6 +593,7 @@ namespace Renderer {
         const bool DrawGrid{Family.mGridSpacing > 0.0f};
 
         if (DrawGrid && !DepthVisualization) {
+            const Renderer::FGpuScope GridScope{mGpuProfiler.get(), mContext.Get(), GpuGrid};
             mStats.mDrawCalls += mGridResources->Render(mContext.Get(), SceneTarget, Family.mView, Family.mGridSpacing);
         }
 
@@ -573,13 +606,19 @@ namespace Renderer {
         const Renderer::FTranslucencyMeshPass::FRenderParameters TranslucencyParameters{mSpriteRenderer.get(), mTextRenderer.get(), mParticleRenderer.get(), mOverlayBlend.Get(), mDepthReadOnly.Get(), mDepthDisabled.Get(), mRasterizer.Get(), mWireframeRasterizer.Get(), &LandscapeLods};
 
         if (!Visualization) {
+            const Renderer::FGpuScope TranslucencyScope{mGpuProfiler.get(), mContext.Get(), GpuTranslucency};
             const auto Translucency{mTranslucencyMeshPass->Render(Family, false, TranslucencyParameters)};
             mStats.mDrawCalls += Translucency.mDrawCalls;
             mStats.mVisiblePrimitives += Translucency.mVisiblePrimitives;
         }
 
         FinishLighting();
-        mStats.mDrawCalls += mPostProcessResources->Render(mContext.Get(), *Target, Family, Scene->GetHeightFogs());
+
+        {
+            const Renderer::FGpuScope PostProcessScope{mGpuProfiler.get(), mContext.Get(), GpuPostProcess};
+            mStats.mDrawCalls += mPostProcessResources->Render(mContext.Get(), *Target, Family, Scene->GetHeightFogs());
+        }
+
         RenderTarget = Target->GetRenderTargetView();
 
         if (DrawGrid && DepthVisualization) {
@@ -590,6 +629,7 @@ namespace Renderer {
 
         mContext->OMSetRenderTargets(1, &RenderTarget, Target->GetDepthView());
 
+        Renderer::FGpuScope EditorScope{mGpuProfiler.get(), mContext.Get(), GpuEditor};
         const auto Editor{mTranslucencyMeshPass->Render(Family, true, TranslucencyParameters)};
         mStats.mDrawCalls += Editor.mDrawCalls;
         mStats.mVisiblePrimitives += Editor.mVisiblePrimitives;
@@ -704,6 +744,8 @@ namespace Renderer {
 		mContext->PSSetShaderResources(0u, 8u, NullSRVs);
 		mContext->OMSetRenderTargets(1u, &RenderTarget, nullptr);
 
+		static Core::FStat GpuGameUi{"gpu", "Game UI", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+		const Renderer::FGpuScope GameUiScope{mGpuProfiler.get(), mContext.Get(), GpuGameUi};
 		const Uint32 UIDrawCalls{mGameUIRenderer->Render(mDevice.Get(), mContext.Get(), DrawList, ViewportSize, mTextRenderer.get(), mOverlayBlend.Get(), mDepthDisabled.Get())};
 		mStats.mDrawCalls += UIDrawCalls;
 
@@ -721,6 +763,13 @@ namespace Renderer {
      * @brief UI 렌더링에 사용할 백 버퍼와 뷰포트를 설정합니다.
      */
     void Renderer::FRenderer::BeginUiRender() {
+        static Core::FStat GpuUi{"gpu", "Editor UI (ImGui)", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+
+        // ImGui 드로는 이 함수가 끝난 뒤 호출자가 제출하므로 구간을 PresentFrame에서 닫습니다.
+        if (mGpuProfiler != nullptr && mUiGpuScope == InvalidIndex) {
+            mUiGpuScope = mGpuProfiler->BeginScope(mContext.Get(), GpuUi);
+        }
+
         if (mShadowResources != nullptr) {
             mShadowResources->UpdatePreview(mContext.Get());
         }
@@ -749,6 +798,11 @@ namespace Renderer {
 
         if (mSwapChain == nullptr) {
             return false;
+        }
+
+        if (mGpuProfiler != nullptr) {
+            mGpuProfiler->EndScope(mContext.Get(), std::exchange(mUiGpuScope, InvalidIndex));
+            mGpuProfiler->EndFrame(mContext.Get());
         }
 
         BOOL Fullscreen{FALSE};
@@ -1920,6 +1974,8 @@ namespace Renderer {
      * @brief 장면 패스의 타일 조명 자원과 그림자 아틀라스를 업로드·바인딩합니다.
      */
     bool Renderer::FRenderer::PrepareLighting(const Engine::FSceneViewFamily& Family) {
+        static Core::FStat GpuLightCulling{"gpu", "Light upload and tile culling", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        const Renderer::FGpuScope Scope{mGpuProfiler.get(), mContext.Get(), GpuLightCulling};
         const auto* Scene{static_cast<const Renderer::FScene*>(Family.mScene)};
 
         return mLightingResources != nullptr && mLightingResources->Upload(mDevice.Get(), mContext.Get(), Scene->GetLights(), Family.mView, mShadowResources != nullptr ? std::span<const Core::TStaticArray<Uint32, 2>>{mShadowResources->GetLightRanges()} : std::span<const Core::TStaticArray<Uint32, 2>>{});
@@ -2097,6 +2153,9 @@ namespace Renderer {
         static Core::FStat ShadowPassTime{"shadow", "Shadow depth pass CPU (inclusive)", Core::EStatUnit::Milliseconds};
         const bool OpaquePass{Pass.GetType() == Renderer::EMeshPass::OpaqueMeshPass};
         const Core::FScopedStatTimer StatTimer{OpaquePass ? OpaquePassTime : ShadowPassTime};
+        static Core::FStat GpuOpaque{"gpu", "Base pass (opaque)", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        // 그림자 깊이는 "Shadow depths" 구간이 감싸므로 여기서는 불투명 패스만 잽니다.
+        const Renderer::FGpuScope Scope{OpaquePass ? mGpuProfiler.get() : nullptr, mContext.Get(), GpuOpaque};
 
         const Renderer::FPassTarget& Target{Parameters.mTarget};
         mContext->OMSetRenderTargets(static_cast<UINT>(Parameters.mColorAttachments.size()), Parameters.mColorAttachments.data(), Target.mDepth);

@@ -64,6 +64,7 @@ namespace Renderer {
     class FTranslucencyMeshPass;
     class FDecalPass;
     class FDeferredLightingPass;
+    class FGpuProfiler;
 
     enum class EMeshPass : Uint8;
 
@@ -735,6 +736,16 @@ namespace Renderer {
          * @brief 프레임 렌더링 통계입니다.
          */
         RenderCore::FRenderStats mStats{};
+
+        /**
+         * @brief 패스별 GPU 실행 시간을 타임스탬프 쿼리로 재서 "gpu" 통계 그룹에 기록합니다.
+         */
+        std::unique_ptr<Renderer::FGpuProfiler> mGpuProfiler{};
+
+        /**
+         * @brief BeginUiRender에서 열어 PresentFrame에서 닫는 ImGui 구간의 번호입니다.
+         */
+        Index_t mUiGpuScope{InvalidIndex};
 
         /**
          * @brief 고정 에디터 메시의 로컬 정점에 월드 행렬과 뷰·투영 행렬을 적용하는 기즈모 정점 셰이더입니다.
