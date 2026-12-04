@@ -222,6 +222,16 @@ namespace Asset {
             mClothVertexBuffer.Reset();
         }
 
+        // LOD 단순화가 관절 주변에서 본 영향이 다른 정점끼리 합치지 않도록 가중치를 넘깁니다.
+        Core::TArray<Asset::FVertexInfluence> Influences(Weights.size());
+
+        for (Index_t Index{}; Index < Weights.size(); ++Index) {
+            Influences[Index].mBones = Weights[Index].mBoneIndices;
+            Influences[Index].mWeights = Weights[Index].mWeights;
+        }
+
+        mGeometry.SetLodInfluences(std::move(Influences));
+
         mGeometryWeldAttributesCurrent = true;
     }
 

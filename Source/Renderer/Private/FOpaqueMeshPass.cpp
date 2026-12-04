@@ -49,6 +49,8 @@ namespace Renderer {
         const bool LandscapeHoles{Primitive.mLandscapeHoleMask != nullptr};
 
         const auto& SubMeshes{Mesh.GetMeshData().GetSubMeshes()};
+        // 파티클 메시는 인스턴스마다 거리가 달라 원본으로 그립니다.
+        const Index_t Lod{ParticleBatch != nullptr ? 0 : SelectLod(Primitive, Mesh, Family)};
 
         for (Index_t SubMeshIndex{}; SubMeshIndex < SubMeshes.size(); ++SubMeshIndex) {
             const Asset::FSubMesh& SubMesh{SubMeshes[SubMeshIndex]};
@@ -74,7 +76,8 @@ namespace Renderer {
             }
 
             if (Pipeline != nullptr) {
-                Commands.emplace_back(Pipeline, Material, &Mesh, &Primitive, SubMesh.GetFirstIndex(), SubMesh.GetIndexCount(), ClothAssetIndex);
+                const Core::TStaticArray<Uint32, 2> Range{Mesh.GetLodSubMeshRange(ClothAssetIndex != InvalidIndex ? 0 : Lod, SubMeshIndex)};
+                Commands.emplace_back(Pipeline, Material, &Mesh, &Primitive, Range[0], Range[1], ClothAssetIndex);
             }
         }
     }

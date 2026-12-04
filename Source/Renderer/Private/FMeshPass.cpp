@@ -21,6 +21,7 @@
 #include "Engine/FSceneViewFamily.h"
 #include "Engine/Landscape/FLandscapeComponentSceneProxy.h"
 #include "Engine/Particles/FParticleRenderData.h"
+#include "Renderer/Renderer.h"
 
 #include <algorithm>
 #include <functional>
@@ -72,6 +73,45 @@ namespace Renderer {
         const FVector Center{(Bounds.mMinimum + Bounds.mMaximum) * 0.5f};
 
         return (FVector4{Center, 1.0f} * ViewProjection).w;
+    }
+
+    /**
+     * @brief 단순화 오차가 카메라 화면에서 1픽셀 이하인 가장 거친 LOD를 고릅니다.
+     */
+    Index_t Renderer::FMeshPass::SelectLod(const Renderer::FScenePrimitive& Primitive, const Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family) const {
+        // 언리얼 기본값(MeshReductionSettings.cpp:13의 PixelError 8, 1080p 기준)보다 엄격하게 실제 해상도에서 1픽셀만 허용해 화면 차이를 거의 없앱니다.
+        constexpr float AllowedPixelError{1.0f};
+
+        const Uint32 LodCount{Mesh.GetLodCount()};
+        if (LodCount <= 1 || mRenderer == nullptr || !mRenderer->IsMeshLodEnabled()) {
+            return 0;
+        }
+
+        const Engine::FSceneView& View{Family.mView};
+        const FBox& Bounds{Primitive.mProxy->mBounds};
+        const FVector Center{(Bounds.mMinimum + Bounds.mMaximum) * 0.5f};
+        const float Radius{(Bounds.mMaximum - Bounds.mMinimum).Length() * 0.5f};
+
+        // 투영 행렬 (1,1)은 cot(세로 시야각/2)이므로 거리 Distance에서 월드 1단위는 (1,1) × 화면 높이/2 ÷ Distance 픽셀입니다. 직교 투영은 거리와 무관합니다.
+        const bool Perspective{View.mProjection(2, 3) != 0.0f};
+        const float Distance{std::max((Center - View.mLocation).Length() - Radius, 0.01f)};
+        const float PixelsPerUnit{View.mProjection(1, 1) * 0.5f * View.mSize.y / (Perspective ? Distance : 1.0f)};
+
+        // 메시 오차는 로컬 단위이므로 월드 행렬의 가장 큰 축 배율을 곱합니다.
+        const FMatrix& World{Primitive.mObjectConstants.mWorld};
+        float Scale{};
+
+        for (Index_t Row{}; Row < 3; ++Row) {
+            Scale = std::max(Scale, FVector{World(Row, 0), World(Row, 1), World(Row, 2)}.Length());
+        }
+
+        for (Index_t Lod{LodCount - 1}; Lod > 0; --Lod) {
+            if (Mesh.GetLodError(Lod) * Scale * PixelsPerUnit <= AllowedPixelError) {
+                return Lod;
+            }
+        }
+
+        return 0;
     }
 
     /**

@@ -1034,6 +1034,20 @@ namespace Renderer {
     }
 
     /**
+     * @brief 거리에 따라 단순화한 메시 LOD를 고르는지 반환합니다.
+     */
+    bool Renderer::FRenderer::IsMeshLodEnabled() const {
+        return mMeshLod;
+    }
+
+    /**
+     * @brief 거리에 따라 단순화한 메시 LOD를 고를지 정합니다.
+     */
+    void Renderer::FRenderer::SetMeshLodEnabled(bool Enabled) {
+        mMeshLod = Enabled;
+    }
+
+    /**
      * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
      */
     bool Renderer::FRenderer::ReloadChangedShaders() {

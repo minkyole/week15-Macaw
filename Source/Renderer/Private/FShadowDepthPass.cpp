@@ -74,7 +74,7 @@ namespace Renderer {
     /**
      * @brief SubMesh마다 머티리얼 없이 깊이 전용 파이프라인 드로를 추가합니다.
      */
-    void Renderer::FShadowDepthPass::AddCommands(const Renderer::FScenePrimitive& Primitive, Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily&, Core::TArray<Renderer::FMeshDrawCommand>& Commands, const Engine::FParticleMeshBatch*) {
+    void Renderer::FShadowDepthPass::AddCommands(const Renderer::FScenePrimitive& Primitive, Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family, Core::TArray<Renderer::FMeshDrawCommand>& Commands, const Engine::FParticleMeshBatch*) {
         // 표면 패스와 같은 Vertex Factory를 사용해 그림자에 기록할 정점 위치를 맞춥니다.
         const Engine::EVertexFactoryType FactoryType{Primitive.GetVertexFactoryType()};
         Renderer::FMaterialPipeline* SurfacePipeline{FactoryType == Engine::EVertexFactoryType::Static ? mPipeline : mRenderer->GetDepthPipeline(FactoryType, false, Primitive.mLandscapeHoleMask != nullptr)};
@@ -84,6 +84,8 @@ namespace Renderer {
         }
 
         const auto& SubMeshes{Mesh.GetMeshData().GetSubMeshes()};
+        // 그림자도 카메라 기준 LOD를 써서 표면과 실루엣이 같게 합니다.
+        const Index_t Lod{SelectLod(Primitive, Mesh, Family)};
 
         for (Index_t SubMeshIndex{}; SubMeshIndex < SubMeshes.size(); ++SubMeshIndex) {
             const Asset::FSubMesh& SubMesh{SubMeshes[SubMeshIndex]};
@@ -101,7 +103,8 @@ namespace Renderer {
                 continue;
             }
 
-            Commands.emplace_back(Pipeline, nullptr, &Mesh, &Primitive, SubMesh.GetFirstIndex(), SubMesh.GetIndexCount(), ClothAssetIndex);
+            const Core::TStaticArray<Uint32, 2> Range{Mesh.GetLodSubMeshRange(ClothAssetIndex != InvalidIndex ? 0 : Lod, SubMeshIndex)};
+            Commands.emplace_back(Pipeline, nullptr, &Mesh, &Primitive, Range[0], Range[1], ClothAssetIndex);
         }
     }
 

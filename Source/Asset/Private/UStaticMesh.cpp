@@ -12,8 +12,10 @@
 #include "Asset/Import/FMeshImportResult.h"
 #include "PhysicsRuntime/UBodySetup.h"
 #include "CoreUObject/Reflection/NewObject.h"
+#include "Core/Stats.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -101,6 +103,7 @@ namespace Asset {
         mSimpleShapes = PhysicsRuntime::FKAggregateGeom{};
         mWeldAttributes.clear();
         mWeldAttributeStride = 0;
+        mLodInfluences.clear();
 
         ReleaseResources();
         RebuildBodySetup();
@@ -281,6 +284,136 @@ namespace Asset {
     }
 
     /**
+     * @brief GPU 인덱스 버퍼에 들어 있는 LOD 수를 반환합니다.
+     */
+    Uint32 Asset::UStaticMesh::GetLodCount() const {
+        return static_cast<Uint32>(std::max<std::size_t>(1, mLods.size()));
+    }
+
+    /**
+     * @brief LOD가 원래 표면에서 가장 멀리 벗어난 거리를 반환합니다.
+     */
+    float Asset::UStaticMesh::GetLodError(Index_t Lod) const {
+        return Lod < mLods.size() ? mLods[Lod].mError : 0.0f;
+    }
+
+    /**
+     * @brief LOD에서 서브메시가 그릴 인덱스 구간을 반환합니다.
+     */
+    Core::TStaticArray<Uint32, 2> Asset::UStaticMesh::GetLodSubMeshRange(Index_t Lod, Index_t SubMeshIndex) const {
+        if (Lod < mLods.size() && SubMeshIndex < mLods[Lod].mSubMeshRanges.size()) {
+            return mLods[Lod].mSubMeshRanges[SubMeshIndex];
+        }
+
+        const Asset::FSubMesh& SubMesh{mMeshData.GetSubMeshes()[SubMeshIndex]};
+
+        return {static_cast<Uint32>(SubMesh.GetFirstIndex()), SubMesh.GetIndexCount()};
+    }
+
+    /**
+     * @brief 단순화로 LOD를 만들지 정합니다.
+     */
+    void Asset::UStaticMesh::SetGeneratedLodsEnabled(bool Enabled) {
+        if (mGeneratedLodsEnabled != Enabled) {
+            mGeneratedLodsEnabled = Enabled;
+            ReleaseResources();
+        }
+    }
+
+    /**
+     * @brief 단순화할 때 서로 합쳐도 되는지 비교할 CPU 정점별 본 영향을 지정합니다.
+     */
+    void Asset::UStaticMesh::SetLodInfluences(Core::TArray<Asset::FVertexInfluence> Influences) {
+        mLodInfluences = std::move(Influences);
+        mLods.clear();
+        ReleaseResources();
+    }
+
+    /**
+     * @brief 원본(LOD 0) 인덱스 뒤에 단순화한 LOD 인덱스를 이어 붙입니다.
+     */
+    Core::TArray<Asset::UStaticMesh::FMeshLod> Asset::UStaticMesh::BuildLods(std::span<const Core::TStaticArray<float, 3>> Positions, std::span<const Uint32> Sources, Core::TArray<Uint32>& Indices) const {
+        // 이보다 삼각형이 적은 메시는 정점 처리 비용이 작아 LOD를 만들지 않습니다.
+        constexpr std::size_t MinLodTriangles{2048};
+        // 서브메시가 이보다 작으면 줄이지 않고 그대로 씁니다.
+        constexpr std::size_t MinSubMeshTriangles{64};
+        // 언리얼 자동 LOD처럼 단계마다 삼각형을 절반으로 줄이며 LOD 3까지 만듭니다.
+        constexpr Index_t MaxGeneratedLods{3};
+        // 메시 반지름의 이 비율보다 표면이 더 벗어나는 단순화는 하지 않습니다.
+        constexpr float MaxErrorFraction{0.05f};
+
+        static Core::FStat BuildTime{"assets", "Mesh LOD build CPU (total)", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static double TotalBuildMilliseconds{};
+        const auto Start{std::chrono::steady_clock::now()};
+
+        const auto& SubMeshes{mMeshData.GetSubMeshes()};
+        Core::TArray<FMeshLod> Lods(1);
+
+        for (const Asset::FSubMesh& SubMesh : SubMeshes) {
+            Lods[0].mSubMeshRanges.push_back({static_cast<Uint32>(SubMesh.GetFirstIndex()), SubMesh.GetIndexCount()});
+        }
+
+        if (!mGeneratedLodsEnabled || mMeshData.GetIndices().size() / 3 < MinLodTriangles) {
+            return Lods;
+        }
+
+        // 스켈레탈 메시는 본 영향이 다른 정점끼리 합치지 않도록 GPU 정점 순서로 모읍니다.
+        Core::TArray<Asset::FVertexInfluence> Influences{};
+
+        if (mLodInfluences.size() == mMeshData.GetPositions().size()) {
+            Influences.resize(Sources.size());
+
+            for (Index_t Index{}; Index < Sources.size(); ++Index) {
+                Influences[Index] = mLodInfluences[Sources[Index]];
+            }
+        }
+
+        const FBox& Bounds{mMeshData.GetBounds()};
+        const float MaxError{(Bounds.mMaximum - Bounds.mMinimum).Length() * 0.5f * MaxErrorFraction};
+
+        for (Index_t Level{1}; Level <= MaxGeneratedLods; ++Level) {
+            const FMeshLod& Previous{Lods.back()};
+            const std::size_t LevelStart{Indices.size()};
+            FMeshLod Lod{};
+            float LevelError{};
+            std::size_t PreviousIndices{};
+
+            for (const Core::TStaticArray<Uint32, 2>& Range : Previous.mSubMeshRanges) {
+                const Core::TArray<Uint32> Source(Indices.begin() + Range[0], Indices.begin() + Range[0] + Range[1]);
+                PreviousIndices += Source.size();
+
+                Asset::FMeshSimplifyResult Simplified{};
+
+                if (Source.size() / 3 >= MinSubMeshTriangles) {
+                    Simplified = Asset::SimplifyMesh(Positions, Source, Influences, Source.size() / 6 * 3, MaxError);
+                } else {
+                    Simplified.mIndices = Source;
+                }
+
+                Lod.mSubMeshRanges.push_back({static_cast<Uint32>(Indices.size()), static_cast<Uint32>(Simplified.mIndices.size())});
+                Indices.insert(Indices.end(), Simplified.mIndices.begin(), Simplified.mIndices.end());
+                LevelError = std::max(LevelError, Simplified.mError);
+            }
+
+            // 줄어든 양이 작으면(고정 정점이 많은 메시) 이 단계와 이후 단계는 만들지 않습니다.
+            if (Indices.size() - LevelStart > PreviousIndices * 4 / 5) {
+                Indices.resize(LevelStart);
+
+                break;
+            }
+
+            // 단계마다 직전 LOD를 기준으로 줄이므로 원본 대비 오차는 단계 오차의 합으로 잡습니다.
+            Lod.mError = Previous.mError + LevelError;
+            Lods.push_back(std::move(Lod));
+        }
+
+        TotalBuildMilliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count();
+        BuildTime.Set(TotalBuildMilliseconds);
+
+        return Lods;
+    }
+
+    /**
      * @brief 메시에 포함된 UV 채널 수를 반환합니다.
      */
     Uint32 Asset::UStaticMesh::GetUVChannelCount() const {
@@ -406,6 +539,9 @@ namespace Asset {
             Index = Index < VertexCount ? Remap[Index] : Index;
         }
 
+        // 단순화한 LOD 인덱스를 원본 인덱스 뒤에 붙여 한 인덱스 버퍼에 담습니다. 그리기는 시작 인덱스만 바꾸면 됩니다.
+        Core::TArray<FMeshLod> Lods{BuildLods(Positions, Sources, Indices)};
+
         // 다섯 버퍼를 모두 만든 뒤에 교체하여 실패해도 기존 자원을 유지합니다.
         TMeshShaderVertexBuffer<Core::TStaticArray<float, 3>> PositionBuffer{};
         TMeshShaderVertexBuffer<Core::TStaticArray<float, 7>> TangentBuffer{};
@@ -424,6 +560,7 @@ namespace Asset {
         mColorBuffer = std::move(ColorBuffer);
         mIndexBuffer = std::move(IndexBuffer);
         mGpuVertexSources = std::move(Sources);
+        mLods = std::move(Lods);
 
         return true;
     }
@@ -433,6 +570,7 @@ namespace Asset {
      */
     void Asset::UStaticMesh::ReleaseResources() {
         mGpuVertexSources.clear();
+        mLods.clear();
         mPositionBuffer.Reset();
         mTangentBuffer.Reset();
         mUVBuffer.Reset();
