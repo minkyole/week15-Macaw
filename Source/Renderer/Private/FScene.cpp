@@ -236,13 +236,16 @@ namespace Renderer {
         const Core::FGuid Id{Proxy->mId};
         const auto Position{mIndices.find(Id)};
         bool CasterChanged{IsShadowCaster(*Proxy)};
+        bool StaticCasterChanged{};
 
         if (Position != mIndices.end()) {
             Renderer::FScenePrimitive& Primitive{mPrimitives[Position->second]};
 
             // 같은 GUID의 프록시를 교체할 때 기존 렌더 항목의 GPU 버퍼를 재사용합니다.
             CasterChanged = CasterChanged || IsShadowCaster(*Primitive.mProxy);
+            StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
             Primitive.mProxy = std::move(Proxy);
+            StaticCasterChanged = StaticCasterChanged || (IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive));
             Primitive.mShadowRevision = Core::FRevision::Next();
             Primitive.mLandscapeHeightmapConstants = std::move(LandscapeHeightmapConstants);
             Primitive.mLandscapeHoleMask = std::move(LandscapeHoleMask);
@@ -255,12 +258,17 @@ namespace Renderer {
 
             Upload(Primitive);
 
+            StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
             mIndices.emplace(Id, mPrimitives.size());
             mPrimitives.push_back(std::move(Primitive));
         }
 
         if (CasterChanged) {
             mCasterRevision = Core::FRevision::Next();
+        }
+
+        if (StaticCasterChanged) {
+            mStaticCasterRevision = Core::FRevision::Next();
         }
     }
 
@@ -288,7 +296,14 @@ namespace Renderer {
 
         if (IsShadowCaster(*Primitive.mProxy)) {
             mCasterRevision = Core::FRevision::Next();
+
+            // 처음 움직인 정적 캐스터는 정적 그림자 캐시에 남은 예전 모습을 지우고 이후로는 동적으로 그립니다.
+            if (!IsMovableCaster(Primitive)) {
+                mStaticCasterRevision = Core::FRevision::Next();
+            }
         }
+
+        Primitive.mMoved = true;
     }
 
     /**
@@ -341,6 +356,10 @@ namespace Renderer {
 
         if (IsShadowCaster(*mPrimitives[Index].mProxy)) {
             mCasterRevision = Core::FRevision::Next();
+
+            if (!IsMovableCaster(mPrimitives[Index])) {
+                mStaticCasterRevision = Core::FRevision::Next();
+            }
         }
 
         if (Index + 1 != mPrimitives.size()) {
@@ -411,6 +430,48 @@ namespace Renderer {
 
     bool Renderer::FScene::IsShadowDepthCaster(const Renderer::FScenePrimitive& Primitive) {
         return IsShadowCaster(*Primitive.mProxy) && Primitive.mProxy->mParticles == nullptr;
+    }
+
+    bool Renderer::FScene::IsMovableCaster(const Renderer::FScenePrimitive& Primitive) {
+        const Engine::EVertexFactoryType FactoryType{Primitive.mProxy->GetVertexFactoryType()};
+
+        return Primitive.mMoved || FactoryType == Engine::EVertexFactoryType::Skinned || FactoryType == Engine::EVertexFactoryType::SkinCached;
+    }
+
+    /**
+     * @brief 정적 캐스터와 그 머티리얼 블렌드 모드 변경을 반영한 리비전을 반환합니다.
+     */
+    Core::FRevision Renderer::FScene::GetStaticCasterRevision(Uint32* StaticCasterCount) const {
+        Core::FRevision Revision{mStaticCasterRevision};
+        Uint32 Count{};
+
+        const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
+            if (Material != nullptr && Material->GetBlendModeRevision().GetValue() > Revision.GetValue()) {
+                Revision = Material->GetBlendModeRevision();
+            }
+        }};
+
+        for (const Renderer::FScenePrimitive& Primitive : mPrimitives) {
+            if (!IsShadowCaster(*Primitive.mProxy) || IsMovableCaster(Primitive)) {
+                continue;
+            }
+
+            ++Count;
+
+            if (Primitive.mProxy->mMaterial != nullptr) {
+                IncludeMaterial(Primitive.mProxy->mMaterial.Get());
+            } else {
+                for (const auto& Material : Primitive.mProxy->mMaterials) {
+                    IncludeMaterial(Material.Get());
+                }
+            }
+        }
+
+        if (StaticCasterCount != nullptr) {
+            *StaticCasterCount = Count;
+        }
+
+        return Revision;
     }
 
     Uint64 Renderer::FScene::GetShadowStateRevision(const Renderer::FScenePrimitive& Primitive) {

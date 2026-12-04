@@ -176,6 +176,19 @@ namespace Renderer {
         static bool IsShadowDepthCaster(const Renderer::FScenePrimitive& Primitive);
 
         /**
+         * @brief 그림자 캐시에 넣지 않고 매 프레임 그려야 하는 캐스터인지 검사합니다.
+         * @details 포즈가 프레임마다 바뀌는 스키닝 메시와, 등록 뒤 한 번이라도 움직인 프리미티브입니다.
+         */
+        static bool IsMovableCaster(const Renderer::FScenePrimitive& Primitive);
+
+        /**
+         * @brief 정적 캐스터(IsMovableCaster가 false인 캐스터)의 추가·제거·교체·머티리얼 블렌드 변경을 반영한 리비전입니다.
+         * @details 움직이는 캐릭터의 포즈·위치 변화로는 바뀌지 않으므로, 정적 캐스터만 그린 그림자 깊이를 재사용할지 판단하는 데 씁니다.
+         * @param[out] StaticCasterCount nullptr가 아니면 정적 캐스터 개수를 받습니다.
+         */
+        Core::FRevision GetStaticCasterRevision(Uint32* StaticCasterCount = nullptr) const;
+
+        /**
          * @brief 프리미티브 하나의 그림자 깊이 상태 개정을 반환합니다.
          * @details 프리미티브 자체의 개정과 머티리얼 블렌드 모드 개정 중 큰 값입니다.
          * @param[in] Primitive 조회할 장면 프리미티브입니다.
@@ -276,6 +289,11 @@ namespace Renderer {
          * @brief 그림자 캐스터 프리미티브가 추가·제거·변경될 때 새로 받는 리비전입니다.
          */
         Core::FRevision mCasterRevision{Core::FRevision::Next()};
+
+        /**
+         * @brief 정적 캐스터가 추가·제거·교체되거나 처음 움직여 동적으로 바뀔 때 새로 받는 리비전입니다.
+         */
+        Core::FRevision mStaticCasterRevision{Core::FRevision::Next()};
     };
 
 }

@@ -293,6 +293,8 @@ namespace Renderer {
         mGizmoVertexShader.Reset();
         mGizmoPixelShader.Reset();
         mDepthClearVertexShader.Reset();
+        mDepthCopyVertexShader.Reset();
+        mDepthCopyPixelShader.Reset();
         mShaderManager.Clear();
         mShadersDirty = false;
 
@@ -1351,7 +1353,18 @@ namespace Renderer {
             return false;
         }
 
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> DepthCopyVertex{};
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> DepthCopyPixel{};
+
+        if (!Compile("Depth.hlsl", "CopyVertexMain", "vs_5_0", VertexCode) || FAILED(mDevice->CreateVertexShader(VertexCode->GetByteCode().data(), VertexCode->GetByteCode().size(), nullptr, DepthCopyVertex.GetAddressOf())) || !Compile("Depth.hlsl", "CopyPixelMain", "ps_5_0", VertexCode) || FAILED(mDevice->CreatePixelShader(VertexCode->GetByteCode().data(), VertexCode->GetByteCode().size(), nullptr, DepthCopyPixel.GetAddressOf()))) {
+            Core::ErrorHandler::Report("Renderer", "Depth copy shader allocation failed", Core::ErrorHandler::EErrorLevel::Error);
+
+            return false;
+        }
+
         mDepthClearVertexShader = std::move(DepthClearVertex);
+        mDepthCopyVertexShader = std::move(DepthCopyVertex);
+        mDepthCopyPixelShader = std::move(DepthCopyPixel);
         mLineVertexShader = std::move(LineVertex);
         mLinePixelShader = std::move(LinePixel);
         mLineLayout = std::move(LineLayout);
@@ -2155,6 +2168,29 @@ namespace Renderer {
         }
     }
 
+    void Renderer::FRenderer::CopyDepth(const Renderer::FPassTarget& Target, ID3D11ShaderResourceView* Source) {
+        if (Target.mDepth == nullptr || !Target.mScissor.has_value() || Source == nullptr) {
+            return;
+        }
+
+        mContext->OMSetRenderTargets(0, nullptr, Target.mDepth);
+        mContext->RSSetViewports(1, &Target.mViewport);
+        mContext->RSSetScissorRects(1, &*Target.mScissor);
+        mContext->RSSetState(mScissorRasterizer.Get());
+        mContext->OMSetDepthStencilState(mDepthAlways.Get(), 0);
+        mContext->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+        mContext->IASetInputLayout(nullptr);
+        mContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        mContext->VSSetShader(mDepthCopyVertexShader.Get(), nullptr, 0);
+        mContext->PSSetShader(mDepthCopyPixelShader.Get(), nullptr, 0);
+        mContext->PSSetShaderResources(0, 1, &Source);
+        mContext->Draw(3, 0);
+
+        // 다음에 이 텍스처를 깊이 타깃으로 쓸 때 읽기 바인딩과 겹치지 않게 풉니다.
+        ID3D11ShaderResourceView* const Empty{};
+        mContext->PSSetShaderResources(0, 1, &Empty);
+    }
+
     bool FRenderer::CopyCheckerboardBackground(Asset::UTexture2D& Target) {
         const Uint32 Width{Target.GetSizeX()};
         const Uint32 Height{Target.GetSizeY()};
@@ -2251,6 +2287,7 @@ namespace Renderer {
 
         static Core::FStat GpuCascades{"gpu", "Shadow depths (CSM)", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
         static Core::FStat RedrawnCascades{"shadow", "Redrawn CSM cascades"};
+        static Core::FStat RedrawnStaticCascades{"shadow", "Redrawn static CSM cascades"};
         // 방향광 캐스케이드는 Build가 연속으로 쌓으므로 첫 캐스케이드에서 열고 마지막 캐스케이드 뒤에서 닫습니다.
         std::optional<Renderer::FGpuScope> CascadeScope{};
 
@@ -2271,15 +2308,48 @@ namespace Renderer {
                 continue;
             }
 
-            ClearTarget(mShadowResources->GetClearTarget(Index), nullptr);
-
             Renderer::FMeshPassParameters ShadowParameters{};
-            ShadowParameters.mTarget = mShadowResources->GetTarget(Index);
             ShadowParameters.mViewProjection = Maps[Index].mViewProjection;
             ShadowParameters.mRasterizer = mShadowDepthPass->GetRasterizer(Stamp.mBiasPreset, Stamp.mSlopeBiasPreset);
             ShadowParameters.mDirectionalShadowCull = mShadowResources->GetDirectionalShadowCull(Index);
-            mShadowResources->BindDepth(mContext.Get(), Index);
             ShadowParameters.mLandscapeLods = &LandscapeLods;
+
+            // 정적 캐스터 깊이는 따로 캐시해 블록에 복사하고, 움직이는 캐스터만 매 프레임 그 위에 그립니다.
+            // 캐시에 움직이는 캐스터를 넣으면 쉬는 프레임마다 예전 위치의 그림자가 남아 걷는 캐릭터 그림자가 깜빡입니다.
+            if (mShadowResources->UsesStaticCache(Index) && DepthPipeline != nullptr) {
+                mShadowResources->BindDepth(mContext.Get(), Index);
+
+                if (mShadowResources->NeedsStaticRedraw(Index, DepthShaderRevision, LandscapeLods.mShadowRevision)) {
+                    Renderer::FMeshPassParameters StaticParameters{ShadowParameters};
+                    StaticParameters.mTarget = mShadowResources->GetStaticTarget(mDevice.Get(), Index);
+                    StaticParameters.mCasterMobility = Renderer::EShadowCasterMobility::Static;
+
+                    if (StaticParameters.mTarget.mDepth != nullptr) {
+                        mContext->OMSetRenderTargets(0, nullptr, nullptr);
+                        mContext->ClearDepthStencilView(StaticParameters.mTarget.mDepth, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+
+                        if (DrawMeshPass(*mShadowDepthPass, Scene, Family, StaticParameters)) {
+                            mShadowResources->CommitStaticCascade(Index, DepthShaderRevision, LandscapeLods.mShadowRevision);
+                            RedrawnStaticCascades.Add(1.0);
+                        }
+                    }
+                }
+
+                CopyDepth(mShadowResources->GetClearTarget(Index), mShadowResources->GetStaticDepth(Index));
+
+                ShadowParameters.mTarget = mShadowResources->GetTarget(Index);
+                ShadowParameters.mCasterMobility = Renderer::EShadowCasterMobility::Movable;
+                DrawMeshPass(*mShadowDepthPass, Scene, Family, ShadowParameters);
+                mShadowResources->CommitTile(Index, Stamp);
+                RedrawnCascades.Add(1.0);
+
+                continue;
+            }
+
+            ClearTarget(mShadowResources->GetClearTarget(Index), nullptr);
+
+            ShadowParameters.mTarget = mShadowResources->GetTarget(Index);
+            mShadowResources->BindDepth(mContext.Get(), Index);
 
             if (DepthPipeline != nullptr && DrawMeshPass(*mShadowDepthPass, Scene, Family, ShadowParameters)) {
                 mShadowResources->CommitTile(Index, Stamp);
@@ -2321,7 +2391,7 @@ namespace Renderer {
 
         Core::TArray<Renderer::FMeshDrawCommand> Commands{};
         Uint32 Primitives{};
-        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives)};
+        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives, Parameters.mCasterMobility)};
 
         if (Built) {
             const bool Wireframe{OpaquePass && Family.mViewMode == Engine::EViewMode::Wireframe};

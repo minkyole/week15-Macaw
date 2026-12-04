@@ -122,7 +122,7 @@ namespace Renderer {
     /**
      * @brief 패스 정책으로 프리미티브를 선별하고 파이프라인·머티리얼·메시 순으로 정렬된 드로 목록을 만듭니다.
      */
-    bool Renderer::FMeshPass::BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives) {
+    bool Renderer::FMeshPass::BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives, Renderer::EShadowCasterMobility CasterMobility) {
         Commands.clear();
 
         Primitives = 0;
@@ -143,6 +143,10 @@ namespace Renderer {
 
         const auto AddPrimitive{[&](const Renderer::FScenePrimitive& Primitive) {
             if (Primitive.mProxy->mText.has_value() || Primitive.mProxy->mSprite.has_value() || !Includes(Primitive, Family)) {
+                return;
+            }
+
+            if (CasterMobility != Renderer::EShadowCasterMobility::All && Renderer::FScene::IsMovableCaster(Primitive) != (CasterMobility == Renderer::EShadowCasterMobility::Movable)) {
                 return;
             }
 

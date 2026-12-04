@@ -32,6 +32,16 @@ namespace Renderer {
     };
 
     /**
+     * @brief 그림자 깊이를 그릴 때 정적 캐스터와 움직이는 캐스터 중 어느 쪽을 그릴지 고릅니다.
+     * @details 정적 캐스터만 그린 깊이를 캐시해 두고, 움직이는 캐스터는 매 프레임 그 위에 그리는 데 씁니다.
+     */
+    enum class EShadowCasterMobility : Uint8 {
+        All,     ///< 모든 캐스터입니다.
+        Static,  ///< FScene::IsMovableCaster가 false인 캐스터만입니다.
+        Movable, ///< FScene::IsMovableCaster가 true인 캐스터만입니다.
+    };
+
+    /**
      * @brief 메시 패스를 한 번 그릴 때마다 달라지는 출력 타깃과 뷰 투영 묶음입니다.
      */
     struct FMeshPassParameters {
@@ -58,6 +68,11 @@ namespace Renderer {
         ID3D11RasterizerState* mRasterizer{};
 
         const FDirectionalShadowCull* mDirectionalShadowCull{};
+
+        /**
+         * @brief 그릴 캐스터 종류이며, 그림자 깊이 패스에서만 의미가 있습니다.
+         */
+        EShadowCasterMobility mCasterMobility{EShadowCasterMobility::All};
 
         // BeginRenderingViewFamily()가 소유하는 테이블을 패스들이 공유합니다.
         const FLandscapeViewLods* mLandscapeLods{};
