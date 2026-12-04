@@ -125,6 +125,15 @@ namespace Engine {
     }
 
     /**
+     * @brief 동적 데이터 전송이 필요함을 표시하고 프레임 말 갱신을 예약합니다.
+     */
+    void Engine::UPrimitiveComponent::MarkRenderDynamicDataDirty() {
+        mRenderDynamicDataDirty = true;
+
+        QueueUpdate();
+    }
+
+    /**
      * @brief 같은 컴포넌트를 중복 예약하지 않고 월드의 갱신 큐에 넣습니다.
      */
     void Engine::UPrimitiveComponent::QueueUpdate() {
@@ -157,6 +166,7 @@ namespace Engine {
 
             mRenderStateDirty = false;
             mRenderTransformDirty = false;
+            mRenderDynamicDataDirty = false;
 
             return;
         }
@@ -168,13 +178,21 @@ namespace Engine {
             Scene->AddPrimitive(CreateSceneProxy());
 
             mRenderStateCreated = true;
-        } else if (mRenderTransformDirty) {
-            // 변환만 바뀌면 기존 프록시의 리소스를 재사용하고 월드 행렬과 경계만 갱신합니다.
-            Scene->UpdatePrimitiveTransform(GetGuid(), GetWorldMatrix(), GetWorldBounds());
+        } else {
+            if (mRenderTransformDirty) {
+                // 변환만 바뀌면 기존 프록시의 리소스를 재사용하고 월드 행렬과 경계만 갱신합니다.
+                Scene->UpdatePrimitiveTransform(GetGuid(), GetWorldMatrix(), GetWorldBounds());
+            }
+
+            // 포즈처럼 매 프레임 바뀌는 값은 기존 프록시에 넣고, 넣을 수 없으면 프록시를 다시 만듭니다.
+            if (mRenderDynamicDataDirty && !SendRenderDynamicData(*Scene)) {
+                Scene->AddPrimitive(CreateSceneProxy());
+            }
         }
 
         mRenderStateDirty = false;
         mRenderTransformDirty = false;
+        mRenderDynamicDataDirty = false;
     }
 
     /**
@@ -185,6 +203,13 @@ namespace Engine {
         InitializeSceneProxy(*Proxy);
 
         return Proxy;
+    }
+
+    /**
+     * @brief 기본 프리미티브는 동적 데이터가 없으므로 프록시 재생성을 요청합니다.
+     */
+    bool Engine::UPrimitiveComponent::SendRenderDynamicData(Engine::FSceneInterface&) const {
+        return false;
     }
 
     void Engine::UPrimitiveComponent::InitializeSceneProxy(Engine::FPrimitiveSceneProxy& Proxy) const {

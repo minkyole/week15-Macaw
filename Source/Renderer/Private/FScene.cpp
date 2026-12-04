@@ -292,6 +292,42 @@ namespace Renderer {
     }
 
     /**
+     * @brief 이미 등록된 스키닝 프리미티브의 포즈만 프록시를 다시 만들지 않고 갱신합니다.
+     */
+    bool Renderer::FScene::UpdateSkinnedPose(const Core::FGuid& Id, std::span<const FMatrix> SkinMatrices, Core::FRevision PoseRevision, const FBox& Bounds) {
+        const auto Position{mIndices.find(Id)};
+
+        if (Position == mIndices.end()) {
+            return false;
+        }
+
+        Renderer::FScenePrimitive& Primitive{mPrimitives[Position->second]};
+        const auto* Skinned{Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Primitive.mProxy)};
+
+        // 정점 처리 방식이 바뀌거나 본 수가 모자라면 프록시를 새로 만들어야 하므로 호출자에게 맡깁니다.
+        if (Skinned == nullptr || !PoseRevision.IsValid() || SkinMatrices.size() < Skinned->GetSkeletalMesh()->GetSkinMatrixCount()) {
+            return false;
+        }
+
+        // 장면이 프록시를 소유하므로 포즈 필드만 교체해도 다른 참조에 영향을 주지 않습니다.
+        auto& Proxy{static_cast<Engine::FSkeletalMeshSceneProxy&>(*Primitive.mProxy)};
+        Proxy.SetPose(SkinMatrices, PoseRevision);
+        Proxy.mBounds = Bounds;
+        Primitive.mShadowRevision = Core::FRevision::Next();
+
+        if (!UploadSkinning(Primitive, &Proxy)) {
+            Primitive.mObjectBuffer.Reset();
+            Core::ErrorHandler::Report("SkeletalMesh", "Cannot upload skeletal pose", Core::ErrorHandler::EErrorLevel::Error);
+        }
+
+        if (IsShadowCaster(Proxy)) {
+            mCasterRevision = Core::FRevision::Next();
+        }
+
+        return true;
+    }
+
+    /**
      * @brief 식별자에 해당하는 프리미티브와 관련 GPU 리소스를 제거합니다.
      */
     void Renderer::FScene::RemovePrimitive(const Core::FGuid& Id) {

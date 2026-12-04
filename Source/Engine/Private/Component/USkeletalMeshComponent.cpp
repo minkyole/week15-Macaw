@@ -14,6 +14,7 @@
 #include "Core/Literals/AngleFunctions.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Engine/EPrimitiveType.h"
+#include "Engine/FSceneInterface.h"
 #include "Engine/FSkeletalMeshSceneProxy.h"
 #include "Engine/UWorld.h"
 #include "Engine/Animation/UAnimSingleNodeInstance.h"
@@ -828,7 +829,7 @@ namespace Engine {
         }
         if (mPose.SetAnimatedLocalTransforms(*mSkeletalMesh, *mSkeleton, std::move(Locals))) {
             PhysicsRuntime::PhysicsStats::BlendedBones.Add(static_cast<double>(BlendedBones));
-            MarkRenderStateDirty();
+            MarkRenderDynamicDataDirty();
         }
     }
 
@@ -900,7 +901,8 @@ namespace Engine {
         }
 
         mUnblendedLocalPose.clear();
-        MarkRenderStateDirty();
+        // 본 행렬만 바뀌었으므로 프록시를 다시 만들지 않고 동적 데이터로 보냅니다.
+        MarkRenderDynamicDataDirty();
 
         return true;
     }
@@ -1745,6 +1747,18 @@ namespace Engine {
         }
 
         return Proxy;
+    }
+
+    /**
+     * @brief 등록된 프록시에 현재 스키닝 행렬과 경계만 보냅니다.
+     */
+    bool Engine::USkeletalMeshComponent::SendRenderDynamicData(Engine::FSceneInterface& Scene) const {
+        // 천 결과는 프록시 생성 때만 복사하므로, 천이 있으면 프록시를 다시 만들어 함께 보냅니다.
+        if (mSkeletalMesh == nullptr || !mPose.GetRevision().IsValid() || (mClothingSimulation != nullptr && !mCurrentSimulationData.empty())) {
+            return false;
+        }
+
+        return Scene.UpdateSkinnedPose(GetGuid(), mPose.GetSkinMatrices(), mPose.GetRevision(), GetWorldBounds());
     }
 
     /**
