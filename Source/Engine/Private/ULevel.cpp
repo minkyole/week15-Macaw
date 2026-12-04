@@ -53,6 +53,7 @@ namespace Engine {
         }
 
         mActors.push_back(std::move(Actor));
+        Engine::UWorld::MarkRaycastStructureChanged();
         Added->SetWorld(mWorld);
 
         if (mWorld != nullptr) {
@@ -84,6 +85,7 @@ namespace Engine {
         auto Removed{std::move(*Position)};
 
         mActors.erase(Position);
+        Engine::UWorld::MarkRaycastStructureChanged();
         Removed->SetWorld(nullptr);
 
         return true;

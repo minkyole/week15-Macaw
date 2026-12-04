@@ -117,6 +117,7 @@ namespace Engine {
         Added->SetOwner(this);
 
         mComponents.push_back(std::move(Component));
+        Engine::UWorld::MarkRaycastStructureChanged();
 
         if (mRootComponent == nullptr) {
             SetRootComponent(CoreUObject::Cast<Engine::USceneComponent>(Added));
@@ -182,6 +183,7 @@ namespace Engine {
 
         auto Removed{std::move(*Position)};
         mComponents.erase(Position);
+        Engine::UWorld::MarkRaycastStructureChanged();
         Removed->UnregisterComponent();
         Removed->SetOwner(nullptr);
 
