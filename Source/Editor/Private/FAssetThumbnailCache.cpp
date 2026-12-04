@@ -323,6 +323,11 @@ void FAssetThumbnailCache::SaveNextThumbnail() {
     const FPendingThumbnail Pending{Key, Path, Type};
     Core::FString Error{};
     auto* Object{LoadAsset(Path, Type, Error)};
+
+    if (const auto* Material{CoreUObject::Cast<Asset::UMaterial>(Object)}; Material != nullptr && !Material->ResolveTexture(*mAssets, Error)) {
+        return;
+    }
+
     auto Capture{CaptureThumbnail(Pending, Object, Error)};
     DirectX::Blob Png{};
     const bool Saved{Capture != nullptr && EncodeThumbnail(*Capture, *mRenderer, Png) && Asset::FAssetFile::SaveThumbnail(Path, Type, {static_cast<const Uint8*>(Png.GetBufferPointer()), Png.GetBufferSize()}, SavedTime, Error)};
@@ -569,6 +574,12 @@ std::size_t FAssetThumbnailCache::MaterialSignature(const Asset::UMaterial* Mate
 
     for (const Core::FString* Path : {&Material->GetBaseColorTexturePath(), &Material->GetNormalMapTexturePath(), &Material->GetSpecularTexturePath(), &Material->GetEmissiveTexturePath(), &Material->GetReflectionTexturePath()}) {
         Hash ^= std::hash<Core::FString>{}(*Path) + 0x9E3779B9 + (Hash << 6) + (Hash >> 2);
+    }
+
+    for (const auto* Texture : {Material->GetBaseColorTexture(), Material->GetNormalMapTexture(), Material->GetSpecularTexture(), Material->GetEmissiveTexture(), Material->GetReflectionTexture()}) {
+        if (Texture != nullptr) {
+            Hash ^= Core::FGuidHash{}(Texture->GetGuid()) + 0x9E3779B9 + (Hash << 6) + (Hash >> 2);
+        }
     }
 
     for (const float Value : {Material->GetSpecularStrength(), Material->GetShininess(), Material->GetNormalStrength(), Material->GetReflectionStrength()}) {

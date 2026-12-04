@@ -222,6 +222,10 @@ namespace Engine {
 		++mFrameStepCounter;
         mUpdating = true;
 
+        if (Asset::FAssetManager* Assets{mProject != nullptr ? mProject->GetAssets() : nullptr}) {
+            Assets->UpdateAsyncLoads();
+        }
+
         const Core::TArray<Engine::FWorldHandle> Handles{GetWorldHandles()};
 
         for (const Engine::FWorldHandle Handle : Handles) {

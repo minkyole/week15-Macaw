@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
 #include "CoreUObject/TObjectRef.h"
 
 #include "Core/Types.h"
@@ -67,6 +68,7 @@ namespace Engine {
          * @return 경로가 비었거나 머티리얼을 해석했으면 true입니다.
          */
         bool ResolveMaterial();
+        virtual bool IsCollisionAssetPending() const;
 
         /**
          * @brief 전체 덮어쓰기·슬롯 덮어쓰기·메시 기본값 순으로 슬롯 머티리얼을 구합니다.
@@ -140,6 +142,7 @@ namespace Engine {
          * @brief 메시 전체 덮어쓰기 머티리얼의 비소유 주소입니다.
          */
         CoreUObject::TObjectRef<Asset::UMaterial> mMaterial{};
+        mutable Core::TMap<Core::FString, Asset::FDeferredAssetLoad> mMaterialLoads{};
 
         /**
          * @brief 슬롯별 머티리얼 덮어쓰기의 프로젝트 상대 경로입니다.

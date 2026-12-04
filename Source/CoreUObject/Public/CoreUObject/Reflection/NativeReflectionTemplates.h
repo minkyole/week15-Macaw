@@ -10,6 +10,7 @@
 
 #include "Core/Types.h"
 #include "CoreUObject/FObjectReference.h"
+#include "CoreUObject/TSoftObjectPtr.h"
 
 namespace CoreUObject {
 
@@ -46,7 +47,7 @@ namespace CoreUObject {
             return CoreUObject::EPropertyType::Float;
         } else if constexpr (CoreUObject::IsQuantityProperty<T>) {
             return CoreUObject::EPropertyType::Quantity;
-        } else if constexpr (std::is_same_v<T, Core::FString>) {
+        } else if constexpr (std::is_same_v<T, Core::FString> || CoreUObject::TIsSoftObjectPtr<T>::value) {
             return CoreUObject::EPropertyType::String;
         } else if constexpr (std::is_same_v<T, Core::FGuid>) {
             return CoreUObject::EPropertyType::Guid;
@@ -158,6 +159,8 @@ namespace CoreUObject {
             return static_cast<Uint32>(Value);
         } else if constexpr (CoreUObject::TIsObjectRef<FValue>::value) {
             return CoreUObject::FObjectReference{Value};
+        } else if constexpr (CoreUObject::TIsSoftObjectPtr<FValue>::value) {
+            return Value.GetPath();
         } else if constexpr (CoreUObject::IsQuantityProperty<FValue>) {
             return CoreUObject::FQuantityPropertyValue{FValue::Dimension, Value.GetBase()};
         } else {
@@ -171,7 +174,8 @@ namespace CoreUObject {
     template <typename FValue>
     std::optional<FValue> FromPropertyValue(const CoreUObject::FPropertyValue& Value) {
         using FNumericValue = std::conditional_t<CoreUObject::IsQuantityProperty<FValue>, CoreUObject::FQuantityPropertyValue, FValue>;
-        using FReferenceValue = std::conditional_t<CoreUObject::TIsObjectRef<FValue>::value, CoreUObject::FObjectReference, FNumericValue>;
+        using FSoftReferenceValue = std::conditional_t<CoreUObject::TIsSoftObjectPtr<FValue>::value, Core::FString, FNumericValue>;
+        using FReferenceValue = std::conditional_t<CoreUObject::TIsObjectRef<FValue>::value, CoreUObject::FObjectReference, FSoftReferenceValue>;
         using FStoredValue = std::conditional_t<std::is_enum_v<FValue>, Int32, std::conditional_t<std::is_same_v<FValue, Uint8>, Uint32, FReferenceValue>>;
         const FStoredValue* Typed{std::get_if<FStoredValue>(&Value)};
 
@@ -187,6 +191,8 @@ namespace CoreUObject {
 
         if constexpr (CoreUObject::TIsObjectRef<FValue>::value) {
             return Typed->template ToObjectRef<typename FValue::FObjectType>();
+        } else if constexpr (CoreUObject::TIsSoftObjectPtr<FValue>::value) {
+            return FValue{*Typed};
         } else if constexpr (CoreUObject::IsQuantityProperty<FValue>) {
             if (Typed->mDimension != FValue::Dimension || !std::isfinite(Typed->mBaseValue)) {
                 return std::nullopt;

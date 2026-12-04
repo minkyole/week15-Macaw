@@ -6,10 +6,13 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
+
 #include "Core/Types.h"
 #include "Core/Literals/QuantityTypes.h"
 #include "CoreUObject/TDelegate.h"
 #include "CoreUObject/TObjectRef.h"
+#include "CoreUObject/TSoftObjectPtr.h"
 #include "Engine/Component/UPrimitiveComponent.h"
 #include "Engine/Particles/FParticleEventTypes.h"
 
@@ -240,7 +243,10 @@ namespace Engine {
 
     private:
         UPROPERTY(Edit, Serialize, Category = "Particles", Name = "Template", Meta = (AssetType = "ParticleSystem", EmptyLabel = "None"), Getter = GetTemplatePath, Setter = SetTemplatePath)
-        Core::FString mTemplatePath{};
+        CoreUObject::TSoftObjectPtr<Engine::UParticleSystem> mTemplatePath{};
+
+        Asset::FDeferredAssetLoad mTemplateLoad{};
+        bool mActivationRequested{};
 
         UPROPERTY(Edit, Serialize, Category = "Activation", Getter = IsAutoActivate, Setter = SetAutoActivate)
         bool mAutoActivate{true};
@@ -279,12 +285,12 @@ namespace Engine {
         /**
          * @brief 경로별로 찾은 에미터 머티리얼이며 실패한 경로는 nullptr로 남깁니다.
          */
-        Core::TMap<Core::FString, CoreUObject::TObjectRef<Asset::UMaterial>> mMaterials{};
+        Core::TMap<Core::FString, Asset::FDeferredAssetLoad> mMaterials{};
 
         /**
          * @brief 경로별로 찾은 메시이며 실패한 경로는 nullptr로 남깁니다.
          */
-        Core::TMap<Core::FString, CoreUObject::TObjectRef<Asset::UStaticMesh>> mMeshes{};
+        Core::TMap<Core::FString, Asset::FDeferredAssetLoad> mMeshes{};
 
         Core::TArray<Engine::FParticleEventSpawnData> mSpawnEvents{};
 

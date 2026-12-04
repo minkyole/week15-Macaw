@@ -6,6 +6,7 @@
 
 #include "Core/Types.h"
 #include "Asset/FAssetManager.h"
+#include "Asset/FDeferredAssetLoad.h"
 #include "Asset/AssetStats.h"
 #include "Core/FilePath.h"
 #include "Asset/FAssetFile.h"
@@ -38,7 +39,12 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
+#include <deque>
+#include <fstream>
+#include <future>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace Asset {
@@ -877,6 +883,225 @@ namespace Asset {
 
     }
 
+    struct FAssetManager::FAsyncLoading {
+        struct FSubscriber {
+            std::shared_ptr<Asset::FAssetLoadHandle> mHandle{};
+            const CoreUObject::UClass* mClass{};
+        };
+
+        struct FRequest {
+            std::filesystem::path mPath{};
+            Core::FString mKey{};
+            bool mLinear{};
+            Core::TArray<FSubscriber> mSubscribers{};
+        };
+
+        struct FPrepared {
+            std::filesystem::path mPath{};
+            std::filesystem::file_time_type mWriteTime{};
+            Asset::EAssetType mType{};
+            Core::FGuid mGuid{Core::FGuid::Null()};
+            Core::TArray<Uint8> mPayload{};
+            std::optional<Asset::FTextureAssetData::FPreparedTexture> mTexture{};
+            Core::FString mError{};
+        };
+
+        struct FCompletion {
+            std::shared_ptr<Asset::FAssetLoadHandle> mHandle{};
+            CoreUObject::TObjectRef<CoreUObject::UObject> mObject{};
+            Core::FString mError{};
+        };
+
+        struct FApplyScope {
+            FApplyScope(FAsyncLoading& Loading, FPrepared& Prepared);
+            ~FApplyScope();
+
+            FAsyncLoading& mLoading;
+        };
+
+        static FPrepared Prepare(std::filesystem::path Path, bool Linear);
+
+        std::deque<FRequest> mQueued{};
+        std::optional<FRequest> mActive{};
+        std::future<FPrepared> mWorker{};
+        Core::TArray<FCompletion> mReady{};
+        FPrepared* mApplying{};
+        Uint64 mGeneration{};
+        bool mDispatching{};
+    };
+
+    FDeferredAssetLoad::~FDeferredAssetLoad() {
+        Reset();
+    }
+
+    bool FDeferredAssetLoad::IsPending() const {
+        return mRequest != nullptr && !mRequest->IsComplete();
+    }
+
+    void FDeferredAssetLoad::Reset() {
+        if (mRequest != nullptr) {
+            mRequest->Cancel();
+            mRequest.reset();
+        }
+
+        mAssets = nullptr;
+        mPath.clear();
+        mRevision = {};
+    }
+
+    Asset::UTexture2D* FDeferredAssetLoad::ResolveLinearTexture(Asset::FAssetManager* Assets, const Core::FString& Path, Asset::FDeferredAssetLoad::FCompletion Completion) {
+        return static_cast<Asset::UTexture2D*>(ResolveAsset(Assets, Path, Asset::UTexture2D::StaticClass(), std::move(Completion), true));
+    }
+
+    CoreUObject::UObject* FDeferredAssetLoad::ResolveAsset(Asset::FAssetManager* Assets, const Core::FString& Path, const CoreUObject::UClass* Class, Asset::FDeferredAssetLoad::FCompletion Completion, bool Linear) {
+        if (Assets != mAssets || Path != mPath || (mRequest != nullptr && mRequest->IsCanceled())) {
+            Reset();
+        }
+
+        if (Assets == nullptr || Path.empty()) {
+            return nullptr;
+        }
+
+        if (mRequest != nullptr) {
+            if (auto* Object{mRequest->GetAsset()}) {
+                return Object;
+            }
+
+            if (!mRequest->IsComplete() || (!mRequest->GetError().empty() && mRevision == Assets->mAssetRevision)) {
+                return nullptr;
+            }
+        }
+
+        if (!Linear) {
+            if (auto* Object{Assets->FindLoadedAsset(Path, Class)}) {
+                return Object;
+            }
+        }
+
+        mAssets = Assets;
+        mPath = Path;
+        mRevision = Assets->mAssetRevision;
+        mRequest = Assets->RequestAsyncAsset(Path, Class, [Path, Completion = std::move(Completion)](const Asset::FAssetLoadHandle& Handle) {
+            if (Handle.GetAsset() == nullptr) {
+                Core::ErrorHandler::Report("Asset", "Cannot load '" + Path + "': " + Handle.GetError(), Core::ErrorHandler::EErrorLevel::Warning);
+            }
+
+            if (Completion) {
+                Completion();
+            }
+        }, Linear);
+
+        return nullptr;
+    }
+
+    FAssetLoadHandle::FAssetLoadHandle(Asset::FAssetLoadHandle::FCompletion Completion)
+        : mCompletion{std::move(Completion)} {
+    }
+
+    bool FAssetLoadHandle::IsComplete() const {
+        return mComplete;
+    }
+
+    bool FAssetLoadHandle::IsCanceled() const {
+        return mCanceled;
+    }
+
+    CoreUObject::UObject* FAssetLoadHandle::GetAsset() const {
+        return mObject.Get();
+    }
+
+    const Core::FString& FAssetLoadHandle::GetError() const {
+        return mError;
+    }
+
+    void FAssetLoadHandle::Cancel() {
+        if (!mComplete) {
+            mComplete = true;
+            mCanceled = true;
+            mCompletion = {};
+        }
+    }
+
+    void FAssetLoadHandle::Complete(CoreUObject::UObject* Object, Core::FString Error) {
+        if (mComplete) {
+            return;
+        }
+
+        mComplete = true;
+        mObject = Object;
+        mError = Object == nullptr && Error.empty() ? "Asset was released before completion" : std::move(Error);
+
+        if (auto Completion{std::exchange(mCompletion, {})}) {
+            Completion(*this);
+        }
+    }
+
+    FAssetManager::FAsyncLoading::FApplyScope::FApplyScope(FAsyncLoading& Loading, FPrepared& Prepared)
+        : mLoading{Loading} {
+        mLoading.mApplying = &Prepared;
+    }
+
+    FAssetManager::FAsyncLoading::FApplyScope::~FApplyScope() {
+        mLoading.mApplying = nullptr;
+    }
+
+    FAssetManager::FAsyncLoading::FPrepared FAssetManager::FAsyncLoading::Prepare(std::filesystem::path Path, bool Linear) {
+        FPrepared Prepared{};
+        Prepared.mPath = std::move(Path);
+        std::error_code Code{};
+        Prepared.mWriteTime = std::filesystem::last_write_time(Prepared.mPath, Code);
+
+        if (Code) {
+            Prepared.mError = "Cannot read asset modification time";
+
+            return Prepared;
+        }
+
+        if (FAssetManager::IsTextureSource(Prepared.mPath)) {
+            const auto Size{std::filesystem::file_size(Prepared.mPath, Code)};
+            std::ifstream Input{Prepared.mPath, std::ios::binary};
+
+            if (Code || !Input || Size == 0 || Size > Asset::FAssetFile::GetMaximumPayloadSize()) {
+                Prepared.mError = "Cannot read the texture file";
+
+                return Prepared;
+            }
+
+            Core::TArray<Uint8> Bytes{};
+            Bytes.resize(static_cast<std::size_t>(Size));
+
+            if (!Input.read(reinterpret_cast<char*>(Bytes.data()), static_cast<std::streamsize>(Bytes.size()))) {
+                Prepared.mError = "Truncated texture file";
+
+                return Prepared;
+            }
+
+            Prepared.mType = Asset::EAssetType::Texture;
+            Asset::FTextureAssetData::PrepareImage(Bytes, Prepared.mPath, Linear, Prepared.mTexture.emplace(), Prepared.mError);
+
+            return Prepared;
+        }
+
+        if (!Asset::FAssetFile::ReadPayload(Prepared.mPath, Prepared.mType, Prepared.mGuid, Prepared.mPayload, Prepared.mError)) {
+            return Prepared;
+        }
+
+        if (Prepared.mType == Asset::EAssetType::Texture) {
+            const auto Payload{std::move(Prepared.mPayload)};
+            Serialization::FMemoryArchive Archive{Payload};
+            Asset::FTextureAssetData Texture{};
+            Texture.Serialize(Archive);
+
+            if (Archive.HasError() || Archive.GetRemainingBytes() != 0) {
+                Prepared.mError = Archive.HasError() ? Archive.GetError() : "Invalid texture asset data";
+            } else {
+                Texture.Prepare(Prepared.mTexture.emplace(), Linear, Prepared.mError);
+            }
+        }
+
+        return Prepared;
+    }
+
     /**
      * @brief 전달받은 설정과 의존성으로 FAssetManager의 초기 상태를 구성합니다.
      */
@@ -889,7 +1114,391 @@ namespace Asset {
     /**
      * @brief 객체의 수명을 끝내고 소유한 자원을 정리합니다.
      */
-    Asset::FAssetManager::~FAssetManager() = default;
+    Asset::FAssetManager::~FAssetManager() {
+        CancelAsyncLoads();
+    }
+
+    Core::FString FAssetManager::GetAssetLookupKey(const std::filesystem::path& Path) const {
+        if (!Path.is_absolute()) {
+            std::filesystem::path Relative{};
+            const auto Mount{Core::FilePath::GetContentMount(Path, &Relative)};
+
+            if (Mount == Core::FilePath::EContentMount::Invalid || Relative.empty()) {
+                return {};
+            }
+
+            const auto Normalized{Relative.lexically_normal()};
+            const auto Reference{Mount == Core::FilePath::EContentMount::Engine ? std::filesystem::path{L"/Engine"} / Normalized : Normalized};
+
+            return CacheKey(Core::FilePath::ToGenericUtf8(Reference));
+        }
+
+        if (Path.native().find(L'\0') != std::wstring::npos) {
+            return {};
+        }
+
+        const auto Normalized{Path.lexically_normal()};
+
+        if (const auto Relative{GetPathWithinRoot(mEngineShaderRoot, Normalized)}; !Relative.empty()) {
+            return CacheKey(Core::FilePath::ToGenericUtf8(std::filesystem::path{L"/Engine/Shaders"} / Relative));
+        }
+
+        if (const auto Relative{GetPathWithinRoot(mEngineContentRoot, Normalized)}; !Relative.empty() && GetPathWithinRoot(L"Shaders", Relative).empty()) {
+            return CacheKey(Core::FilePath::ToGenericUtf8(std::filesystem::path{L"/Engine"} / Relative));
+        }
+
+        return CacheKey(Core::FilePath::ToGenericUtf8(GetPathWithinRoot(mContentRoot, Normalized)));
+    }
+
+    CoreUObject::UObject* FAssetManager::FindLoadedAsset(const Core::FString& Path, const CoreUObject::UClass* ExpectedClass) const {
+        try {
+            return FindLoadedAsset(Core::FilePath::FromUtf8(Path), ExpectedClass);
+        } catch (const std::system_error&) {
+            return nullptr;
+        }
+    }
+
+    CoreUObject::UObject* FAssetManager::FindLoadedAsset(const std::filesystem::path& Path, const CoreUObject::UClass* ExpectedClass) const {
+        if (const auto Found{mResolvedLoadPaths.find(Path)}; Found != mResolvedLoadPaths.end()) {
+            return FindLoadedAssetByKey(Found->second.mKey, ExpectedClass);
+        }
+
+        return FindLoadedAssetByKey(GetAssetLookupKey(Path), ExpectedClass);
+    }
+
+    CoreUObject::UObject* FAssetManager::FindLoadedAssetByKey(const Core::FString& Key, const CoreUObject::UClass* ExpectedClass) const {
+        if (Key.empty()) {
+            return nullptr;
+        }
+
+        CoreUObject::UObject* Object{};
+        const auto FindInCache{[&](const auto& Cache) {
+            const auto Found{Cache.find(Key)};
+
+            if (Found == Cache.end() || (ExpectedClass != nullptr && !Found->second->IsA(ExpectedClass))) {
+                return false;
+            }
+
+            Object = Found->second.get();
+
+            return true;
+        }};
+        const auto FindInCaches{[&](const auto&... Caches) {
+            return (FindInCache(Caches) || ...);
+        }};
+
+        FindInCaches(mMeshes, mSkeletalMeshes, mSkeletons, mPhysicsAssets, mAnimSequences, mTextures, mMaterials, mShaders, mSequences, mBlendSpaces, mAnimGraphs, mRegisteredAssets);
+
+        return Object;
+    }
+
+    CoreUObject::UObject* FAssetManager::LoadSoftAsset(const Core::FString& Path, Core::FString& Error, const CoreUObject::UClass* ExpectedClass) {
+        Error.clear();
+
+        if (Path.empty()) {
+            return nullptr;
+        }
+
+        std::filesystem::path RequestedPath{};
+
+        try {
+            RequestedPath = Core::FilePath::FromUtf8(Path);
+        } catch (const std::system_error&) {
+            Error = "Invalid asset path";
+
+            return nullptr;
+        }
+
+        if (auto* Loaded{FindLoadedAsset(RequestedPath, ExpectedClass)}) {
+            return Loaded;
+        }
+
+        Core::FString ResolvedKey{};
+        const auto ResolvedPath{ResolveAssetLoadPath(RequestedPath, ResolvedKey, Error)};
+
+        if (ResolvedPath.empty()) {
+            return nullptr;
+        }
+
+        auto* Object{FindLoadedAssetByKey(ResolvedKey, ExpectedClass)};
+
+        if (Object == nullptr) {
+            Asset::EAssetType Type{};
+
+            if (IsTextureSource(ResolvedPath)) {
+                Type = Asset::EAssetType::Texture;
+            } else if (!Asset::FAssetFile::GetType(ResolvedPath, Type, Error)) {
+                return nullptr;
+            }
+
+            Object = LoadAssetFile(ResolvedPath, Type, Error, ExpectedClass);
+        }
+
+        return Object;
+    }
+
+    std::shared_ptr<Asset::FAssetLoadHandle> FAssetManager::RequestAsyncAsset(const Core::FString& Path, const CoreUObject::UClass* ExpectedClass, Asset::FAssetLoadHandle::FCompletion Completion, bool Linear) {
+        auto Handle{std::make_shared<Asset::FAssetLoadHandle>(std::move(Completion))};
+
+        if (mAsyncLoading == nullptr) {
+            mAsyncLoading = std::make_unique<FAsyncLoading>();
+        }
+
+        auto& Loading{*mAsyncLoading};
+        Core::FString Error{};
+        Core::FString Key{};
+        std::filesystem::path Resolved{};
+
+        try {
+            const auto Requested{Core::FilePath::FromUtf8(Path)};
+
+            if (!Linear) {
+                if (auto* Object{FindLoadedAsset(Requested, ExpectedClass)}) {
+                    Loading.mReady.push_back({Handle, Object, {}});
+
+                    return Handle;
+                }
+            }
+
+            if (!Requested.empty()) {
+                Resolved = ResolveAssetLoadPath(Requested, Key, Error);
+            }
+        } catch (const std::system_error&) {
+            Error = "Invalid asset path";
+        }
+
+        if (Resolved.empty() || Key.empty()) {
+            Loading.mReady.push_back({Handle, {}, Error.empty() ? "Invalid asset path" : std::move(Error)});
+
+            return Handle;
+        }
+
+        if (Linear) {
+            if (const auto Existing{mNormalMaps.find(Key)}; Existing != mNormalMaps.end()) {
+                Loading.mReady.push_back({Handle, Existing->second.get(), {}});
+
+                return Handle;
+            }
+        } else if (auto* Object{FindLoadedAssetByKey(Key, ExpectedClass)}) {
+            Loading.mReady.push_back({Handle, Object, {}});
+
+            return Handle;
+        }
+
+        const auto Matches{[&](const FAsyncLoading::FRequest& Request) {
+            return Request.mKey == Key && Request.mLinear == Linear;
+        }};
+
+        if (Loading.mActive && !Loading.mActive->mSubscribers.empty() && Matches(*Loading.mActive)) {
+            Loading.mActive->mSubscribers.push_back({Handle, ExpectedClass});
+        } else if (const auto Pending{std::ranges::find_if(Loading.mQueued, Matches)}; Pending != Loading.mQueued.end()) {
+            Pending->mSubscribers.push_back({Handle, ExpectedClass});
+        } else {
+            Loading.mQueued.push_back({std::move(Resolved), std::move(Key), Linear, {{Handle, ExpectedClass}}});
+        }
+
+        StartNextAsyncLoad();
+
+        return Handle;
+    }
+
+    std::shared_ptr<Asset::FAssetLoadHandle> FAssetManager::RequestAsyncTexture(const Core::FGuid& Guid) {
+        const auto Loaded{std::ranges::find_if(mTextures, [&Guid](const auto& Item) {
+            return Item.second->GetGuid() == Guid;
+        })};
+
+        if (Loaded != mTextures.end()) {
+            if (mAsyncLoading == nullptr) {
+                mAsyncLoading = std::make_unique<FAsyncLoading>();
+            }
+
+            auto Handle{std::make_shared<Asset::FAssetLoadHandle>(Asset::FAssetLoadHandle::FCompletion{})};
+            mAsyncLoading->mReady.push_back({Handle, Loaded->second.get(), {}});
+
+            return Handle;
+        }
+
+        Core::FString Error{};
+        const auto Path{FindAssetPath(Guid, Error)};
+
+        return RequestAsyncAsset(Core::FilePath::ToGenericUtf8(Path), Asset::UTexture2D::StaticClass(), {});
+    }
+
+    void FAssetManager::StartNextAsyncLoad() {
+        auto& Loading{*mAsyncLoading};
+
+        if (Loading.mWorker.valid()) {
+            return;
+        }
+
+        while (!Loading.mQueued.empty()) {
+            auto Request{std::move(Loading.mQueued.front())};
+            Loading.mQueued.pop_front();
+
+            if (std::ranges::all_of(Request.mSubscribers, [](const FAsyncLoading::FSubscriber& Subscriber) {
+                return Subscriber.mHandle->IsCanceled();
+            })) {
+                continue;
+            }
+
+            try {
+                Loading.mWorker = std::async(std::launch::async, &FAsyncLoading::Prepare, Request.mPath, Request.mLinear);
+                Loading.mActive = std::move(Request);
+            } catch (const std::system_error& Failure) {
+                for (const auto& Subscriber : Request.mSubscribers) {
+                    Loading.mReady.push_back({Subscriber.mHandle, {}, Failure.what()});
+                }
+            }
+
+            return;
+        }
+    }
+
+    void FAssetManager::UpdateAsyncLoads() {
+        if (mAsyncLoading == nullptr || mAsyncLoading->mDispatching) {
+            return;
+        }
+
+        auto& Loading{*mAsyncLoading};
+
+        if (Loading.mWorker.valid() && Loading.mWorker.wait_for(std::chrono::seconds{}) == std::future_status::ready) {
+            auto Request{std::move(*Loading.mActive)};
+            Loading.mActive.reset();
+            FAsyncLoading::FPrepared Prepared{};
+
+            try {
+                Prepared = Loading.mWorker.get();
+            } catch (const std::exception& Failure) {
+                Prepared.mError = Failure.what();
+            }
+
+            const auto WantsAsset{[](const FAsyncLoading::FSubscriber& Subscriber) {
+                return !Subscriber.mHandle->IsCanceled();
+            }};
+
+            if (std::ranges::any_of(Request.mSubscribers, WantsAsset)) {
+                CoreUObject::UObject* Object{};
+
+                if (Request.mLinear) {
+                    const auto Existing{mNormalMaps.find(Request.mKey)};
+                    Object = Existing != mNormalMaps.end() ? Existing->second.get() : nullptr;
+                } else {
+                    Object = FindLoadedAssetByKey(Request.mKey, nullptr);
+                }
+
+                if (Object == nullptr && Prepared.mError.empty()) {
+                    std::error_code Code{};
+                    const auto WriteTime{std::filesystem::last_write_time(Prepared.mPath, Code)};
+                    const auto* Class{GetAssetClass(Prepared.mType)};
+
+                    if (Code || WriteTime != Prepared.mWriteTime) {
+                        Prepared.mError = "Asset changed during asynchronous loading";
+                    } else if (Class == nullptr || (Request.mLinear && !Prepared.mTexture)) {
+                        Prepared.mError = "This asset type requires its owning module's loader";
+                    } else if (std::ranges::any_of(Request.mSubscribers, [&WantsAsset, Class](const FAsyncLoading::FSubscriber& Subscriber) {
+                        return WantsAsset(Subscriber) && Class->IsChildOf(Subscriber.mClass);
+                    })) {
+                        if (Prepared.mTexture) {
+                            auto Texture{CoreUObject::NewObject<Asset::UTexture2D>()};
+
+                            if (!Request.mLinear && Prepared.mGuid.IsValid() && !Texture->RestoreGuid(Prepared.mGuid)) {
+                                Prepared.mError = "Invalid texture asset identity";
+                            } else {
+                                Asset::FTextureAssetData::ApplyPrepared(*Texture, std::move(*Prepared.mTexture));
+                                Object = Texture.get();
+                                auto& Cache{Request.mLinear ? mNormalMaps : mTextures};
+                                Cache.emplace(Request.mKey, std::move(Texture));
+                            }
+                        } else {
+                            const FAsyncLoading::FApplyScope Scope{Loading, Prepared};
+                            Object = LoadAssetFile(Prepared.mPath, Prepared.mType, Prepared.mError, Class);
+                        }
+                    } else {
+                        Prepared.mError = "The asset type does not match the object reference";
+                    }
+                }
+
+                for (const auto& Subscriber : Request.mSubscribers) {
+                    if (WantsAsset(Subscriber)) {
+                        auto* Result{Object != nullptr && Object->IsA(Subscriber.mClass) ? Object : nullptr};
+                        Core::FString Error{};
+
+                        if (Result == nullptr) {
+                            Error = Object != nullptr ? "The asset type does not match the object reference" : Prepared.mError.empty() ? "Cannot load the asset" : Prepared.mError;
+                        }
+
+                        Loading.mReady.push_back({Subscriber.mHandle, Result, std::move(Error)});
+                    }
+                }
+            }
+        }
+
+        StartNextAsyncLoad();
+        auto Ready{std::exchange(Loading.mReady, {})};
+        const Uint64 Generation{Loading.mGeneration};
+        Loading.mDispatching = true;
+
+        for (auto& Entry : Ready) {
+            if (Loading.mGeneration != Generation) {
+                Entry.mHandle->Cancel();
+
+                continue;
+            }
+
+            try {
+                Entry.mHandle->Complete(Entry.mObject.Get(), std::move(Entry.mError));
+            } catch (const std::exception& Failure) {
+                Core::ErrorHandler::Report("Asset", Failure.what(), Core::ErrorHandler::EErrorLevel::Warning);
+            } catch (...) {
+                Core::ErrorHandler::Report("Asset", "Asynchronous asset completion failed", Core::ErrorHandler::EErrorLevel::Warning);
+            }
+        }
+
+        Loading.mDispatching = false;
+    }
+
+    void FAssetManager::CancelAsyncLoads() {
+        if (mAsyncLoading == nullptr) {
+            return;
+        }
+
+        auto& Loading{*mAsyncLoading};
+        ++Loading.mGeneration;
+
+        if (Loading.mActive) {
+            for (const auto& Subscriber : Loading.mActive->mSubscribers) {
+                Subscriber.mHandle->Cancel();
+            }
+
+            Loading.mActive->mSubscribers.clear();
+        }
+
+        for (const auto& Request : Loading.mQueued) {
+            for (const auto& Subscriber : Request.mSubscribers) {
+                Subscriber.mHandle->Cancel();
+            }
+        }
+
+        for (const auto& Completion : Loading.mReady) {
+            Completion.mHandle->Cancel();
+        }
+
+        Loading.mQueued.clear();
+        Loading.mReady.clear();
+    }
+
+    bool FAssetManager::ReadAssetPayload(const std::filesystem::path& Path, Asset::EAssetType Type, Core::TArray<Uint8>& Payload, Core::FString& Error) {
+        auto* Prepared{mAsyncLoading != nullptr ? mAsyncLoading->mApplying : nullptr};
+
+        if (Prepared != nullptr && Prepared->mPath == Path && Prepared->mType == Type && !Prepared->mPayload.empty()) {
+            Error.clear();
+            Payload = std::move(Prepared->mPayload);
+
+            return true;
+        }
+
+        return Asset::FAssetFile::Load(Path, Type, Payload, Error);
+    }
 
     /**
      * @brief 에셋 경로의 기준이 되는 콘텐츠 폴더를 반환합니다.
@@ -945,6 +1554,8 @@ namespace Asset {
         if (!Asset::FAssetFile::Save(Path, Type, Payload, Error, Guid)) {
             return false;
         }
+
+        mAssetRevision = Core::FRevision::Next();
 
         if (mAssetSaved) {
             mAssetSaved(Path, Type);
@@ -1205,9 +1816,26 @@ namespace Asset {
     }
 
     std::filesystem::path Asset::FAssetManager::ResolveAssetLoadPath(const std::filesystem::path& Path, Core::FString& Key, Core::FString& Error) const {
+        const auto Found{mResolvedLoadPaths.find(Path)};
+
+        if (Found != mResolvedLoadPaths.end() && FindLoadedAssetByKey(Found->second.mKey, nullptr) != nullptr) {
+            Error.clear();
+            Key = Found->second.mKey;
+
+            return Found->second.mPath;
+        }
+
         std::filesystem::path ReferencePath{};
         const auto Resolved{ResolveAssetPath(Path, ReferencePath, Error)};
         Key = CacheKey(Core::FilePath::ToGenericUtf8(ReferencePath));
+
+        std::error_code Code{};
+
+        if (!Key.empty() && std::filesystem::is_regular_file(Resolved, Code)) {
+            mResolvedLoadPaths.insert_or_assign(Path, FResolvedLoadPath{Resolved, Key});
+        } else if (Found != mResolvedLoadPaths.end()) {
+            mResolvedLoadPaths.erase(Found);
+        }
 
         return Resolved;
     }
@@ -1430,7 +2058,7 @@ namespace Asset {
 
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(ResolvedPath, Asset::EAssetType::Mesh, Payload, Error)) {
+        if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::Mesh, Payload, Error)) {
             return nullptr;
         }
 
@@ -1474,6 +2102,7 @@ namespace Asset {
         const Core::FScopedStatTimer StatTimer{Asset::AssetStats::MeshLoad};
         Core::FString Key{};
         const auto ResolvedPath{ResolveAssetLoadPath(Path, Key, Error)};
+        const bool Async{mAsyncLoading != nullptr && mAsyncLoading->mApplying != nullptr && mAsyncLoading->mApplying->mPath == ResolvedPath};
 
         if (Key.empty()) {
             return nullptr;
@@ -1489,7 +2118,7 @@ namespace Asset {
 
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(ResolvedPath, Asset::EAssetType::SkeletalMesh, Payload, Error)) {
+        if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::SkeletalMesh, Payload, Error)) {
             return nullptr;
         }
 
@@ -1526,7 +2155,7 @@ namespace Asset {
 
         // 천 에셋은 물리 에셋을 경로로만 저장하므로 여기서 찾아 연결합니다.
         for (const std::unique_ptr<PhysicsRuntime::UClothingAssetCommon>& ClothingAsset : Mesh->GetMeshClothingAssets()) {
-            if (ClothingAsset->mPhysicsAssetPath.empty()) {
+            if (Async || ClothingAsset->mPhysicsAssetPath.empty()) {
                 continue;
             }
 
@@ -1583,7 +2212,7 @@ namespace Asset {
 
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(ResolvedPath, Asset::EAssetType::Skeleton, Payload, Error)) {
+        if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::Skeleton, Payload, Error)) {
             return nullptr;
         }
 
@@ -1642,7 +2271,7 @@ namespace Asset {
 
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(ResolvedPath, Asset::EAssetType::PhysicsAsset, Payload, Error)) {
+        if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::PhysicsAsset, Payload, Error)) {
             return nullptr;
         }
 
@@ -1687,7 +2316,7 @@ namespace Asset {
 
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(ResolvedPath, Asset::EAssetType::AnimSequence, Payload, Error)) {
+        if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::AnimSequence, Payload, Error)) {
             return nullptr;
         }
 
@@ -1768,7 +2397,7 @@ namespace Asset {
 
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(ResolvedPath, Asset::EAssetType::Texture, Payload, Error)) {
+        if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::Texture, Payload, Error)) {
             return nullptr;
         }
 
@@ -2617,6 +3246,9 @@ namespace Asset {
     void Asset::FAssetManager::RetireAssets(const std::filesystem::path& Path) {
         // 이동·삭제·리다이렉터 설치로 경로가 가리키는 에셋이 달라질 수 있으므로 경로 조회 결과를 모두 버립니다.
         mMaterialLookups.clear();
+        mResolvedLoadPaths.clear();
+        mAssetPaths.clear();
+        mAssetRevision = Core::FRevision::Next();
 
         Core::FString Error{};
         const Core::FString Relative{GetRelativePath(Path, Error)};
@@ -2693,20 +3325,21 @@ namespace Asset {
         std::unique_ptr<Asset::UMaterial> Material{};
         if (Type == Asset::EAssetType::MaterialInstance) {
             auto Instance{CoreUObject::NewObject<Asset::UMaterialInstance>()};
-            if (!Asset::FMaterialFile::LoadInstance(ResolvedPath, *this, *Instance, Error)) {
+            if (!Asset::FMaterialFile::LoadInstance(ResolvedPath, *this, *Instance, Error, true)) {
                 return nullptr;
             }
 
             Material = std::move(Instance);
         } else {
             Material = CoreUObject::NewObject<Asset::UMaterial>();
-            if (!Asset::FMaterialFile::Load(ResolvedPath, *this, *Material, Error)) {
+            if (!Asset::FMaterialFile::Load(ResolvedPath, *this, *Material, Error, true)) {
                 return nullptr;
             }
         }
 
         Asset::UMaterial* Result{Material.get()};
 
+        Material->DeferTextureResolution(*this);
         mMaterials.emplace(Key, std::move(Material));
         mMaterialLookups.emplace(Lookup, Result);
 
@@ -2744,7 +3377,7 @@ namespace Asset {
 
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(ResolvedPath, Asset::EAssetType::Sequence, Payload, Error)) {
+        if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::Sequence, Payload, Error)) {
             return nullptr;
         }
 
@@ -2844,17 +3477,22 @@ namespace Asset {
             return nullptr;
         }
 
+        const bool Async{mAsyncLoading != nullptr && mAsyncLoading->mApplying != nullptr && mAsyncLoading->mApplying->mPath == ResolvedPath};
         const auto Existing{mBlendSpaces.find(Key)};
 
         if (Existing != mBlendSpaces.end()) {
             Asset::AssetStats::AssetCacheHits.Add();
+
+            if (!Async) {
+                Existing->second->ResolveSampleAnimations(*this, false);
+            }
 
             return Existing->second.get();
         }
 
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(ResolvedPath, Asset::EAssetType::BlendSpace, Payload, Error)) {
+        if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::BlendSpace, Payload, Error)) {
             return nullptr;
         }
 
@@ -2880,7 +3518,7 @@ namespace Asset {
         std::unique_ptr<Asset::UBlendSpace> BlendSpace{CoreUObject::NewObject<Asset::UBlendSpace1D>()};
         BlendSpace->SetName(Core::FilePath::ToUtf8(ResolvedPath.stem()));
 
-        BlendSpace->Serialize(Archive, *this);
+        BlendSpace->SerializeBlendSpace(Archive);
 
         if (!RestoreAssetIdentity(ResolvedPath, *BlendSpace, Error)) {
             return nullptr;
@@ -2895,6 +3533,7 @@ namespace Asset {
         Asset::UBlendSpace* Result{BlendSpace.get()};
 
         mBlendSpaces.emplace(Key, std::move(BlendSpace));
+        Result->ResolveSampleAnimations(*this, Async);
 
         return Result;
     }
@@ -2957,7 +3596,7 @@ namespace Asset {
         Core::FString ClassName{"BlendSpace1D"};
 
         Archive.Serialize("Class", ClassName);
-        BlendSpace.Serialize(Archive, *this);
+        BlendSpace.SerializeBlendSpace(Archive);
 
         if (Archive.HasError()) {
             Error = Archive.GetError();
@@ -2996,7 +3635,7 @@ namespace Asset {
 
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(ResolvedPath, Asset::EAssetType::AnimGraph, Payload, Error)) {
+        if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::AnimGraph, Payload, Error)) {
             return nullptr;
         }
 
@@ -3155,7 +3794,7 @@ namespace Asset {
 
         Core::TArray<Uint8> Payload{};
 
-        if (!Asset::FAssetFile::Load(ResolvedPath, Type, Payload, Error)) {
+        if (!ReadAssetPayload(ResolvedPath, Type, Payload, Error)) {
             return nullptr;
         }
 
@@ -3585,6 +4224,9 @@ namespace Asset {
     }
 
 	void Asset::FAssetManager::ReleaseLevelCaches() {
+		CancelAsyncLoads();
+		mResolvedLoadPaths.clear();
+		mAssetRevision = Core::FRevision::Next();
 		mMeshes.clear();
 		mSkeletalMeshes.clear();
 		mSkeletons.clear();

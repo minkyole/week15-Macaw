@@ -20,6 +20,7 @@ namespace Asset {
 }
 
 namespace Engine {
+    class ALevelSequenceActor;
 
     class UWorld;
     class AActor;
@@ -166,18 +167,22 @@ namespace Engine {
          */
         double GetTick() const;
 
-    private:
-        /**
-         * @brief 시퀀스 플레이어가 사용하는 월드를 조회합니다.
-         * @return 현재 월드의 비소유 주소입니다.
-         */
-        Engine::UWorld* GetWorld() const;
-
         /**
          * @brief 재생 대상으로 연결된 레벨 시퀀스를 조회합니다.
          * @return 시퀀스의 읽기 전용 비소유 주소입니다.
          */
         const Asset::ULevelSequence* GetSequence() const;
+
+    private:
+        friend class Engine::ALevelSequenceActor;
+
+        void SetSequencePending(bool Pending);
+
+        /**
+         * @brief 시퀀스 플레이어가 사용하는 월드를 조회합니다.
+         * @return 현재 월드의 비소유 주소입니다.
+         */
+        Engine::UWorld* GetWorld() const;
 
         /**
          * @brief 식별자로 시퀀스 바인딩을 찾습니다.
@@ -248,6 +253,7 @@ namespace Engine {
          * @brief 현재 재생 상태입니다.
          */
         Engine::ESequencePlayState mState{Engine::ESequencePlayState::Stopped};
+        bool mSequencePending{};
 
         /**
          * @brief 끝에 도달했을 때 시작 시간으로 돌아갈지 나타냅니다.

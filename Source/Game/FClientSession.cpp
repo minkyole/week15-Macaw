@@ -40,7 +40,7 @@ namespace Game {
         bool AddPawnMeshIfNeeded(Engine::APawn& Pawn) {
             for (const auto& Component : Pawn.GetComponents()) {
                 const auto* Skeletal{CoreUObject::Cast<Engine::USkeletalMeshComponent>(Component.get())};
-                if (CoreUObject::Cast<Engine::UStaticMeshComponent>(Component.get()) != nullptr || (Skeletal != nullptr && Skeletal->GetSkeletalMesh() != nullptr)) {
+                if (CoreUObject::Cast<Engine::UStaticMeshComponent>(Component.get()) != nullptr || (Skeletal != nullptr && (Skeletal->GetSkeletalMesh() != nullptr || !Skeletal->GetMeshPath().empty()))) {
                     return true;
                 }
             }

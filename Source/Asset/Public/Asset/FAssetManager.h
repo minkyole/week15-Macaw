@@ -10,13 +10,16 @@
 #include "Asset/Import/FAssetImportOption.h"
 #include "Core/Types.h"
 #include "Core/GuidHash.h"
+#include "Core/FRevision.h"
 #include "CoreUObject/UObject.h"
 #include "CoreUObject/TObjectRef.h"
+#include "CoreUObject/TSoftObjectPtr.h"
 #include "Core/ReflectionMacros.h"
 
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <utility>
 
 namespace CoreUObject {
 
@@ -35,6 +38,9 @@ namespace PhysicsRuntime {
 
 namespace Asset {
 
+    class FAssetManager;
+    class FDeferredAssetLoad;
+    class FMaterialFile;
     class UStaticMesh;
     class USkeletalMesh;
     class USkeleton;
@@ -45,6 +51,35 @@ namespace Asset {
     class UAnimSequence;
     class UBlendSpace;
     class UAnimGraph;
+
+    class FAssetLoadHandle {
+    public:
+        using FCompletion = std::function<void(const Asset::FAssetLoadHandle&)>;
+
+    public:
+        explicit FAssetLoadHandle(Asset::FAssetLoadHandle::FCompletion Completion);
+        FAssetLoadHandle(const Asset::FAssetLoadHandle&) = delete;
+        Asset::FAssetLoadHandle& operator=(const Asset::FAssetLoadHandle&) = delete;
+
+    public:
+        bool IsComplete() const;
+        bool IsCanceled() const;
+        CoreUObject::UObject* GetAsset() const;
+        const Core::FString& GetError() const;
+        void Cancel();
+
+    private:
+        friend class Asset::FAssetManager;
+
+        void Complete(CoreUObject::UObject* Object, Core::FString Error);
+
+    private:
+        Asset::FAssetLoadHandle::FCompletion mCompletion{};
+        CoreUObject::TObjectRef<CoreUObject::UObject> mObject{};
+        Core::FString mError{};
+        bool mComplete{};
+        bool mCanceled{};
+    };
 
     /**
      * @brief 이 모듈이 모르는 에셋 종류를 소유 모듈이 등록할 때 쓰는 생성·로드 방법입니다.
@@ -77,6 +112,18 @@ namespace Asset {
      * @brief 프로젝트 콘텐츠 경로와 메시·텍스처 에셋의 로드 및 캐시를 담당합니다.
      */
     class FAssetManager {
+    private:
+        friend class Asset::FDeferredAssetLoad;
+        friend class Asset::UMaterial;
+        friend class Asset::FMaterialFile;
+
+        struct FAsyncLoading;
+
+        struct FResolvedLoadPath {
+            std::filesystem::path mPath{};
+            Core::FString mKey{};
+        };
+
     public:
 
         /**
@@ -107,6 +154,17 @@ namespace Asset {
         static bool IsTextureSource(const std::filesystem::path& Path);
         std::filesystem::path FindAssetPath(const Core::FGuid& Guid, Core::FString& Error);
         CoreUObject::UObject* LoadAsset(const Core::FGuid& Guid, Core::FString& Error, const CoreUObject::UClass* ExpectedClass = nullptr);
+
+        template <typename T>
+        T* FindLoadedAsset(const CoreUObject::TSoftObjectPtr<T>& Reference) const;
+
+        template <typename T>
+        T* LoadSynchronous(const CoreUObject::TSoftObjectPtr<T>& Reference, Core::FString& Error);
+
+        template <typename T>
+        std::shared_ptr<Asset::FAssetLoadHandle> RequestAsyncLoad(const CoreUObject::TSoftObjectPtr<T>& Reference, Asset::FAssetLoadHandle::FCompletion Completion = {});
+
+        void UpdateAsyncLoads();
 
         template <typename T>
         bool ResolveReference(CoreUObject::TObjectRef<T>& Reference, Core::FString& Error);
@@ -524,6 +582,19 @@ namespace Asset {
 
     private:
 
+        Core::FString GetAssetLookupKey(const std::filesystem::path& Path) const;
+        CoreUObject::UObject* FindLoadedAsset(const Core::FString& Path, const CoreUObject::UClass* ExpectedClass) const;
+        CoreUObject::UObject* FindLoadedAsset(const std::filesystem::path& Path, const CoreUObject::UClass* ExpectedClass) const;
+        CoreUObject::UObject* FindLoadedAssetByKey(const Core::FString& Key, const CoreUObject::UClass* ExpectedClass) const;
+        CoreUObject::UObject* LoadSoftAsset(const Core::FString& Path, Core::FString& Error, const CoreUObject::UClass* ExpectedClass);
+        CoreUObject::UObject* LoadAssetFile(const std::filesystem::path& Path, Asset::EAssetType Type, Core::FString& Error, const CoreUObject::UClass* ExpectedClass);
+        const CoreUObject::UClass* GetAssetClass(Asset::EAssetType Type) const;
+        bool ReadAssetPayload(const std::filesystem::path& Path, Asset::EAssetType Type, Core::TArray<Uint8>& Payload, Core::FString& Error);
+        std::shared_ptr<Asset::FAssetLoadHandle> RequestAsyncAsset(const Core::FString& Path, const CoreUObject::UClass* ExpectedClass, Asset::FAssetLoadHandle::FCompletion Completion, bool Linear = false);
+        std::shared_ptr<Asset::FAssetLoadHandle> RequestAsyncTexture(const Core::FGuid& Guid);
+        void StartNextAsyncLoad();
+        void CancelAsyncLoads();
+
         std::filesystem::path ResolveContentPath(const std::filesystem::path& Path, std::filesystem::path& ReferencePath, Core::FString& Error) const;
         std::filesystem::path ResolveAssetPath(const std::filesystem::path& Path, std::filesystem::path& ReferencePath, Core::FString& Error, Core::TArray<std::filesystem::path>* Redirectors = nullptr) const;
         std::filesystem::path ResolveAssetLoadPath(const std::filesystem::path& Path, Core::FString& Key, Core::FString& Error) const;
@@ -550,6 +621,8 @@ namespace Asset {
     private:
 
         Core::TMap<Core::FGuid, std::filesystem::path, Core::FGuidHash> mAssetPaths{};
+        mutable Core::TMap<std::filesystem::path, Asset::FAssetManager::FResolvedLoadPath> mResolvedLoadPaths{};
+        Core::FRevision mAssetRevision{Core::FRevision::Next()};
         Core::TMap<Core::FString, std::unique_ptr<RenderCore::UShader>> mShaders{};
 
         /**
@@ -646,7 +719,36 @@ namespace Asset {
          * @brief 경로 캐시에서 빠졌지만 기존 참조를 위해 매니저 수명 동안 유지하는 에셋 객체입니다.
          */
         Core::TArray<std::unique_ptr<CoreUObject::UObject>> mRetired{};
+        std::shared_ptr<Uint8> mLifetime{std::make_shared<Uint8>()};
+        std::unique_ptr<Asset::FAssetManager::FAsyncLoading> mAsyncLoading{};
     };
+
+    template <typename T>
+    T* FAssetManager::FindLoadedAsset(const CoreUObject::TSoftObjectPtr<T>& Reference) const {
+        using FAssetType = std::remove_const_t<T>;
+        static_assert(std::is_base_of_v<CoreUObject::UObject, FAssetType>);
+        static_assert(std::is_same_v<typename FAssetType::ReflectionOwner, FAssetType>);
+
+        return static_cast<T*>(FindLoadedAsset(Reference.GetPath(), FAssetType::StaticClass()));
+    }
+
+    template <typename T>
+    T* FAssetManager::LoadSynchronous(const CoreUObject::TSoftObjectPtr<T>& Reference, Core::FString& Error) {
+        using FAssetType = std::remove_const_t<T>;
+        static_assert(std::is_base_of_v<CoreUObject::UObject, FAssetType>);
+        static_assert(std::is_same_v<typename FAssetType::ReflectionOwner, FAssetType>);
+
+        return static_cast<T*>(LoadSoftAsset(Reference.GetPath(), Error, FAssetType::StaticClass()));
+    }
+
+    template <typename T>
+    std::shared_ptr<Asset::FAssetLoadHandle> FAssetManager::RequestAsyncLoad(const CoreUObject::TSoftObjectPtr<T>& Reference, Asset::FAssetLoadHandle::FCompletion Completion) {
+        using FAssetType = std::remove_const_t<T>;
+        static_assert(std::is_base_of_v<CoreUObject::UObject, FAssetType>);
+        static_assert(std::is_same_v<typename FAssetType::ReflectionOwner, FAssetType>);
+
+        return RequestAsyncAsset(Reference.GetPath(), FAssetType::StaticClass(), std::move(Completion));
+    }
 
     template <typename T>
     bool FAssetManager::ResolveReference(CoreUObject::TObjectRef<T>& Reference, Core::FString& Error) {

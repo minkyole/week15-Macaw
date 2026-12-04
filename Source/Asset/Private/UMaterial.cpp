@@ -6,6 +6,7 @@
 
 #include "Core/Types.h"
 #include "Asset/UMaterial.h"
+#include "Core/Base/ErrorHandler.h"
 #include "Core/FilePath.h"
 #include "Asset/FAssetManager.h"
 #include "Asset/UTexture2D.h"
@@ -69,10 +70,14 @@ namespace Asset {
 
         mLandscapeLayers = std::move(Layers);
         mLandscapeLayerTextures = {};
+        InvalidateTextureResolution();
+
         return true;
     }
 
     const Asset::UMaterial::FLandscapeLayerTextures& Asset::UMaterial::GetLandscapeLayerTextures() const {
+        ResolveDeferredTextures();
+
         return mLandscapeLayerTextures;
     }
 
@@ -106,16 +111,27 @@ namespace Asset {
         return Values;
     }
 
-    Asset::UTexture2D* Asset::UMaterial::GetEffectiveGraphTexture(Index_t Slot) const {
+    Asset::UTexture2D* Asset::UMaterial::GetEffectiveGraphTexture(Index_t Slot, bool LoadNow) const {
         const Asset::UMaterial* Source{GetGraphSource()};
         if (Source == nullptr || Slot >= Source->mMaterialGraphProgram.mTextures.size()) {
             return nullptr;
         }
 
         const auto& Binding{Source->mMaterialGraphProgram.mTextures[Slot]};
-        Asset::UTexture2D* Override{Binding.mParameterId.IsValid() ? GetGraphTextureOverride(Binding.mParameterId) : nullptr};
+        bool Pending{};
+        Asset::UTexture2D* Override{Binding.mParameterId.IsValid() ? GetGraphTextureOverride(Binding.mParameterId, LoadNow, Pending) : nullptr};
 
-        return Override != nullptr && Binding.SupportsColorSpace(Override->IsSRGB()) ? Override : Source->mGraphTextures[Slot].Get();
+        if (Override != nullptr && Binding.SupportsColorSpace(Override->IsSRGB())) {
+            return Override;
+        }
+
+        if (Pending) {
+            return nullptr;
+        }
+
+        Asset::UTexture2D* Texture{Source->ResolveGraphTexture(Source->mGraphTextures[Slot], LoadNow, Pending)};
+
+        return Texture != nullptr && Binding.SupportsColorSpace(Texture->IsSRGB()) ? Texture : nullptr;
     }
 
     const Asset::UMaterial* Asset::UMaterial::GetGraphSource() const {
@@ -129,11 +145,11 @@ namespace Asset {
     void Asset::UMaterial::ApplyGraphParameterOverrides(const Asset::FMaterialGraphProgram&, std::span<FVector4>) const {
     }
 
-    Asset::UTexture2D* Asset::UMaterial::GetGraphTextureOverride(const Core::FGuid&) const {
+    Asset::UTexture2D* Asset::UMaterial::GetGraphTextureOverride(const Core::FGuid&, bool, bool&) const {
         return nullptr;
     }
 
-    bool Asset::UMaterial::SetMaterialGraph(const std::optional<Asset::FMaterialGraph>& Graph, Asset::FAssetManager& Assets, Core::FString& Error, Uint32& ErrorExpression) {
+    bool Asset::UMaterial::SetMaterialGraph(const std::optional<Asset::FMaterialGraph>& Graph, Asset::FAssetManager& Assets, Core::FString& Error, Uint32& ErrorExpression, bool DeferTextures) {
         Asset::FMaterialGraphProgram Program{};
         decltype(mGraphTextures) Textures{};
         Error.clear();
@@ -153,6 +169,7 @@ namespace Asset {
             for (Index_t Index{}; Index < Program.mTextures.size(); ++Index) {
                 const Asset::FMaterialGraphTexture& Sample{Program.mTextures[Index]};
                 const Core::FGuid& Guid{Sample.mGuid};
+                Textures[Index].mGuid = Guid;
 
                 if (Sample.mRequiresTexture && !Guid.IsValid()) {
                     ErrorExpression = Sample.mExpression;
@@ -161,7 +178,7 @@ namespace Asset {
                     return false;
                 }
 
-                if (Guid.IsValid()) {
+                if (Guid.IsValid() && !DeferTextures) {
                     Asset::UTexture2D* Texture{Assets.LoadTextureByGuid(Guid, Error)};
 
                     if (Texture == nullptr) {
@@ -179,7 +196,7 @@ namespace Asset {
                         return false;
                     }
 
-                    Textures[Index] = Texture;
+                    Textures[Index].mObject = Texture;
                 }
             }
         }
@@ -330,6 +347,7 @@ namespace Asset {
         if (mBaseColorTexturePath != Path) {
             mBaseColorTexturePath = Path;
             mBaseColorTexture = nullptr;
+            InvalidateTextureResolution();
         }
 
         return true;
@@ -361,16 +379,171 @@ namespace Asset {
      * @brief 기본색 텍스처의 비소유 주소를 반환합니다.
      */
     Asset::UTexture2D* Asset::UMaterial::GetBaseColorTexture() const {
+        ResolveDeferredTextures();
+
         return mBaseColorTexture;
+    }
+
+    void Asset::UMaterial::DeferTextureResolution(Asset::FAssetManager& Assets) {
+        mTextureAssets = std::shared_ptr<Asset::FAssetManager>{Assets.mLifetime, &Assets};
+
+        if (!GetMaterialGraph()) {
+            InvalidateTextureResolution();
+        }
+    }
+
+    void Asset::UMaterial::InvalidateTextureResolution() {
+        CancelTextureRequests();
+        mTextureDependenciesResolved = false;
+        mTextureResolutionFailed = false;
+        mTextureLoadAttempt = {};
+    }
+
+    void Asset::UMaterial::CancelTextureRequests() const {
+        for (auto& Request : mPendingTextures) {
+            if (Request != nullptr) {
+                Request->Cancel();
+                Request.reset();
+            }
+        }
+    }
+
+    void Asset::UMaterial::ResolveDeferredTextures() const {
+        if (mTextureDependenciesResolved && !mTextureResolutionFailed) {
+            return;
+        }
+
+        const auto Assets{mTextureAssets.lock()};
+
+        if (Assets == nullptr) {
+            return;
+        }
+
+        if (mTextureLoadAttempt != Assets->mAssetRevision) {
+            CancelTextureRequests();
+            mTextureLoadAttempt = Assets->mAssetRevision;
+            mTextureDependenciesResolved = false;
+            mTextureResolutionFailed = false;
+        } else if (mTextureDependenciesResolved) {
+            return;
+        }
+
+        const Core::TStaticArray<const Core::FString*, 5> Paths{&mBaseColorTexturePath, &mNormalMapTexturePath, &mSpecularTexturePath, &mEmissiveTexturePath, &mReflectionTexturePath};
+        const Core::TStaticArray<CoreUObject::TObjectRef<Asset::UTexture2D>*, 5> Textures{&mBaseColorTexture, &mNormalMapTexture, &mSpecularTexture, &mEmissiveTexture, &mReflectionTexture};
+        Core::FString Error{};
+        bool Complete{true};
+
+        const auto ResolveSlot{[&](Index_t Slot, const Core::FString& Path, bool Linear, CoreUObject::TObjectRef<Asset::UTexture2D>& Texture) {
+            if (Path.empty() || Texture != nullptr) {
+                return;
+            }
+
+            auto& Request{mPendingTextures[Slot]};
+
+            if (Request == nullptr || Request->IsCanceled()) {
+                Request = Assets->RequestAsyncAsset(Path, Asset::UTexture2D::StaticClass(), {}, Linear);
+            }
+
+            if (!Request->IsComplete()) {
+                Complete = false;
+            } else if (auto* Object{Request->GetAsset()}) {
+                Texture = static_cast<Asset::UTexture2D*>(Object);
+                mConstantsDirty = true;
+                Request.reset();
+            } else if (Error.empty()) {
+                Error = "Cannot load '" + Path + "': " + Request->GetError();
+            }
+        }};
+
+        for (Index_t Slot{}; Slot < Paths.size(); ++Slot) {
+            ResolveSlot(Slot, *Paths[Slot], Slot == 1, *Textures[Slot]);
+        }
+
+        for (Index_t Index{}; Index < mLandscapeLayers.size(); ++Index) {
+            const auto& Layer{mLandscapeLayers[Index]};
+            ResolveSlot(Paths.size() + Index, Layer.mAlbedoTexturePath, false, mLandscapeLayerTextures[Index]);
+            ResolveSlot(Paths.size() + LandscapeLayerCount + Index, Layer.mNormalTexturePath, true, mLandscapeLayerTextures[LandscapeLayerCount + Index]);
+        }
+
+        mTextureDependenciesResolved = Complete;
+        mTextureResolutionFailed = Complete && !Error.empty();
+
+        if (mTextureResolutionFailed) {
+            Core::ErrorHandler::Report("Material", "Cannot load textures for '" + GetName() + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
+        }
+    }
+
+    Asset::UTexture2D* Asset::UMaterial::ResolveGraphTexture(const Asset::UMaterial::FTextureReference& Reference, bool LoadNow, bool& Pending) const {
+        if (auto* Object{Reference.mObject.Get()}) {
+            return Object;
+        }
+
+        if (!Reference.mGuid.IsValid()) {
+            return nullptr;
+        }
+
+        const auto Assets{mTextureAssets.lock()};
+
+        if (Assets == nullptr) {
+            return nullptr;
+        }
+
+        if (Reference.mPending != nullptr && (LoadNow || Reference.mPending->IsCanceled() || Reference.mLastAttempt != Assets->mAssetRevision)) {
+            Reference.mPending->Cancel();
+            Reference.mPending.reset();
+            Reference.mLastAttempt = {};
+        }
+
+        Core::FString Error{};
+        Asset::UTexture2D* Texture{};
+
+        if (LoadNow) {
+            Texture = Assets->LoadTextureByGuid(Reference.mGuid, Error);
+        } else {
+            if (Reference.mPending == nullptr && Reference.mLastAttempt != Assets->mAssetRevision) {
+                Reference.mLastAttempt = Assets->mAssetRevision;
+                Reference.mPending = Assets->RequestAsyncTexture(Reference.mGuid);
+            }
+
+            if (Reference.mPending == nullptr) {
+                return nullptr;
+            }
+
+            if (!Reference.mPending->IsComplete()) {
+                Pending = true;
+
+                return nullptr;
+            }
+
+            Texture = static_cast<Asset::UTexture2D*>(Reference.mPending->GetAsset());
+            Error = Reference.mPending->GetError();
+            Reference.mPending.reset();
+        }
+
+        if (Texture != nullptr && Texture->GetGuid() == Reference.mGuid) {
+            Reference.mObject = Texture;
+
+            return Texture;
+        }
+
+        Core::ErrorHandler::Report("Material", "Cannot load texture " + Reference.mGuid.ToString() + " for '" + GetName() + "': " + (Error.empty() ? "Asset identity does not match" : Error), Core::ErrorHandler::EErrorLevel::Warning);
+
+        return nullptr;
     }
 
     /**
      * @brief 저장된 텍스처 경로를 에셋 관리자에서 해석하고 렌더 상태를 갱신합니다.
      */
-    bool Asset::UMaterial::ResolveTexture(Asset::FAssetManager& Assets, Core::FString& Error) {
+    bool Asset::UMaterial::ResolveTexture(Asset::FAssetManager& Assets, Core::FString& Error) const {
         Error.clear();
 
-        if (mMaterialGraph) {
+        if (GetMaterialGraph()) {
+            for (Index_t Slot{}; Slot < GetMaterialGraphProgram().mTextures.size(); ++Slot) {
+                GetEffectiveGraphTexture(Slot, true);
+            }
+
+            mTextureDependenciesResolved = true;
+
             return true;
         }
 
@@ -429,6 +602,9 @@ namespace Asset {
         mBaseColorTexture = BaseTexture;
         mNormalMapTexture = NormalTexture;
         mLandscapeLayerTextures = std::move(LandscapeTextures);
+        CancelTextureRequests();
+        mTextureDependenciesResolved = true;
+        mTextureResolutionFailed = false;
 
         return true;
     }
@@ -477,15 +653,15 @@ namespace Asset {
                 }
             }
         } else {
-            if ((!mBaseColorTexturePath.empty() && mBaseColorTexture == nullptr) || (mBaseColorTexture != nullptr && !mBaseColorTexture->CreateResources(Device)) || (!mNormalMapTexturePath.empty() && mNormalMapTexture == nullptr) || (mNormalMapTexture != nullptr && !mNormalMapTexture->CreateResources(Device))) {
+            ResolveDeferredTextures();
+
+            if ((mBaseColorTexture != nullptr && !mBaseColorTexture->CreateResources(Device)) || (mNormalMapTexture != nullptr && !mNormalMapTexture->CreateResources(Device))) {
                 return false;
             }
 
             const Core::TStaticArray<Asset::UTexture2D*, 3> Textures{mSpecularTexture, mEmissiveTexture, mReflectionTexture};
-            const Core::TStaticArray<const Core::FString*, 3> Paths{&mSpecularTexturePath, &mEmissiveTexturePath, &mReflectionTexturePath};
-
-            for (Index_t Index{}; Index < Textures.size(); ++Index) {
-                if ((!Paths[Index]->empty() && Textures[Index] == nullptr) || (Textures[Index] != nullptr && !Textures[Index]->CreateResources(Device))) {
+            for (auto* Texture : Textures) {
+                if (Texture != nullptr && !Texture->CreateResources(Device)) {
                     return false;
                 }
             }
@@ -551,6 +727,7 @@ namespace Asset {
         if (mNormalMapTexturePath != Path) {
             mNormalMapTexturePath = Path;
             mNormalMapTexture = nullptr;
+            InvalidateTextureResolution();
         }
 
         return true;
@@ -560,6 +737,8 @@ namespace Asset {
      * @brief 해석된 노멀 맵 텍스처를 조회합니다.
      */
     Asset::UTexture2D* Asset::UMaterial::GetNormalMapTexture() const {
+        ResolveDeferredTextures();
+
         return mNormalMapTexture;
     }
 
@@ -750,6 +929,7 @@ namespace Asset {
             mSpecularTexturePath = Path;
             mSpecularTexture = nullptr;
             mConstantsDirty = true;
+            InvalidateTextureResolution();
         }
 
         return true;
@@ -759,6 +939,8 @@ namespace Asset {
      * @brief 정반사 텍스처 값을 반환합니다.
      */
     Asset::UTexture2D* Asset::UMaterial::GetSpecularTexture() const {
+        ResolveDeferredTextures();
+
         return mSpecularTexture;
     }
 
@@ -781,6 +963,7 @@ namespace Asset {
             mEmissiveTexturePath = Path;
             mEmissiveTexture = nullptr;
             mConstantsDirty = true;
+            InvalidateTextureResolution();
         }
 
         return true;
@@ -790,6 +973,8 @@ namespace Asset {
      * @brief 자체 발광 텍스처 값을 반환합니다.
      */
     Asset::UTexture2D* Asset::UMaterial::GetEmissiveTexture() const {
+        ResolveDeferredTextures();
+
         return mEmissiveTexture;
     }
 
@@ -812,6 +997,7 @@ namespace Asset {
             mReflectionTexturePath = Path;
             mReflectionTexture = nullptr;
             mConstantsDirty = true;
+            InvalidateTextureResolution();
         }
 
         return true;
@@ -821,6 +1007,8 @@ namespace Asset {
      * @brief 환경 반사 텍스처 값을 반환합니다.
      */
     Asset::UTexture2D* Asset::UMaterial::GetReflectionTexture() const {
+        ResolveDeferredTextures();
+
         return mReflectionTexture;
     }
 

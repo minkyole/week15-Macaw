@@ -3,7 +3,6 @@
 #include "Engine/Particles/FBaseParticle.h"
 #include "Engine/Particles/FParticleEmitterInstance.h"
 #include "Engine/Particles/FParticleRenderData.h"
-#include "Engine/Particles/ParticleAssets.h"
 #include "Engine/Particles/UParticleEmitter.h"
 #include "Engine/Particles/UParticleLODLevel.h"
 #include "Engine/Particles/UParticleSystem.h"
@@ -42,18 +41,21 @@ namespace Engine {
     Engine::UParticleSystemComponent::~UParticleSystemComponent() = default;
 
     const Core::FString& Engine::UParticleSystemComponent::GetTemplatePath() const {
-        return mTemplatePath;
+        return mTemplatePath.GetPath();
     }
 
     bool Engine::UParticleSystemComponent::SetTemplatePath(const Core::FString& Path) {
-        if (Path == mTemplatePath) {
+        if (Path == mTemplatePath.GetPath()) {
             return true;
         }
 
-        mTemplatePath = Path;
+        mTemplateLoad.Reset();
+        mTemplatePath = CoreUObject::TSoftObjectPtr<Engine::UParticleSystem>{Path};
+        mTemplate.Reset();
+        mMaterials.clear();
+        mMeshes.clear();
 
         if (IsRegistered()) {
-            ResolveTemplate();
             RestartForTemplate();
         }
 
@@ -63,7 +65,7 @@ namespace Engine {
     bool Engine::UParticleSystemComponent::SetPreviewTemplate(Engine::UParticleSystem* Template) {
         const Engine::UWorld* World{GetWorld()};
 
-        if (World == nullptr || World->GetWorldType() != Engine::EWorldType::EditorPreview || !IsRegistered() || !mTemplatePath.empty()) {
+        if (World == nullptr || World->GetWorldType() != Engine::EWorldType::EditorPreview || !IsRegistered() || !mTemplatePath.IsNull()) {
             return false;
         }
 
@@ -88,6 +90,10 @@ namespace Engine {
     }
 
     void Engine::UParticleSystemComponent::InitializeSystem() {
+        if (mTemplate == nullptr && !mTemplatePath.IsNull()) {
+            ResolveTemplate();
+        }
+
         ResetParticles();
         mInitializedTemplate = mTemplate;
 
@@ -112,6 +118,8 @@ namespace Engine {
     }
 
     void Engine::UParticleSystemComponent::ActivateSystem(bool Reset) {
+        mActivationRequested = true;
+
         // 인스턴스가 다른 템플릿으로 만들어졌으면 다시 만듭니다.
         if (mEmitterInstances.empty() || Reset || mInitializedTemplate.Get() != mTemplate.Get()) {
             InitializeSystem();
@@ -139,6 +147,8 @@ namespace Engine {
     }
 
     void Engine::UParticleSystemComponent::DeactivateSystem() {
+        mActivationRequested = false;
+
         for (const auto& Instance : mEmitterInstances) {
             Instance->mSpawningEnabled = false;
         }
@@ -190,6 +200,10 @@ namespace Engine {
     }
 
     void Engine::UParticleSystemComponent::SetLODLevel(Int32 LODLevel) {
+        if (mTemplate == nullptr && !mTemplatePath.IsNull()) {
+            ResolveTemplate();
+        }
+
         ApplyLODLevel(LODLevel);
     }
 
@@ -220,6 +234,14 @@ namespace Engine {
 
     void Engine::UParticleSystemComponent::Tick(float DeltaTime) {
         Engine::UPrimitiveComponent::Tick(DeltaTime);
+
+        if (mTemplate == nullptr && mActivationRequested && !mTemplatePath.IsNull()) {
+            ResolveTemplate();
+
+            if (mTemplate != nullptr) {
+                ActivateSystem(true);
+            }
+        }
 
         // 경로만 바뀌고 인스턴스가 옛 템플릿으로 남은 경우(복제·로드 직후)를 맞춥니다.
         if (mInitializedTemplate.Get() != mTemplate.Get()) {
@@ -253,6 +275,12 @@ namespace Engine {
     void Engine::UParticleSystemComponent::UnregisterComponent() {
         ResetParticles();
         Engine::UPrimitiveComponent::UnregisterComponent();
+        mTemplateLoad.Reset();
+        mActivationRequested = false;
+        mTemplate.Reset();
+        mInitializedTemplate.Reset();
+        mMaterials.clear();
+        mMeshes.clear();
     }
 
     Engine::EPrimitiveType Engine::UParticleSystemComponent::GetPrimitiveType() const {
@@ -308,36 +336,46 @@ namespace Engine {
     }
 
     void Engine::UParticleSystemComponent::OnRegister() {
-        ResolveTemplate();
         RestartForTemplate();
     }
 
     void Engine::UParticleSystemComponent::ResolveTemplate() {
-        mTemplate.Reset();
-        mMaterials.clear();
-        mMeshes.clear();
-
         Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
+        mTemplate = mTemplateLoad.Resolve<Engine::UParticleSystem>(Assets, mTemplatePath.GetPath(), [Weak] {
+            auto* Component{Weak.Get()};
 
-        if (mTemplatePath.empty() || Assets == nullptr) {
-            return;
-        }
+            if (Component == nullptr || !Component->IsRegistered()) {
+                return;
+            }
 
-        Core::FString Error{};
+            Component->ResolveTemplate();
 
-        mTemplate = Engine::LoadParticleSystem(*Assets, Core::FilePath::FromUtf8(mTemplatePath), Error);
+            if (Component->mTemplate == nullptr) {
+                return;
+            }
 
-        if (mTemplate == nullptr) {
-            MACAW_LOG(LogParticles, Warning, "Cannot load particle system '{}': {}", mTemplatePath, Error);
-        }
+            if (Component->mActivationRequested) {
+                Component->ActivateSystem(true);
+            } else {
+                Component->InitializeSystem();
+                Component->DeactivateSystem();
+            }
+        });
     }
 
     void Engine::UParticleSystemComponent::RestartForTemplate() {
-        if (mAutoActivate) {
+        mActivationRequested = mAutoActivate;
+
+        if (mActivationRequested) {
             ActivateSystem(true);
-        } else {
+        } else if (mTemplate != nullptr) {
             InitializeSystem();
             DeactivateSystem();
+        } else {
+            ResetParticles();
+            mInitializedTemplate.Reset();
+            mWasCompleted = false;
         }
     }
 
@@ -379,6 +417,12 @@ namespace Engine {
     }
 
     void Engine::UParticleSystemComponent::ApplyLODLevel(Int32 LODLevel) {
+        if (mTemplateLoad.IsPending()) {
+            mLODLevel = std::max(LODLevel, 0);
+
+            return;
+        }
+
         const Int32 Count{mTemplate != nullptr ? static_cast<Int32>(mTemplate->GetNumLODs()) : 1};
 
         mLODLevel = std::clamp(LODLevel, 0, std::max(Count - 1, 0));
@@ -433,58 +477,23 @@ namespace Engine {
     }
 
     Asset::UMaterial* Engine::UParticleSystemComponent::ResolveMaterial(const Core::FString& Path) {
-        if (Path.empty()) {
+        Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+
+        if (Assets == nullptr || Path.empty()) {
             return nullptr;
         }
 
-        if (const auto Found{mMaterials.find(Path)}; Found != mMaterials.end()) {
-            return Found->second.Get();
-        }
-
-        Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
-        Asset::UMaterial* Material{};
-
-        if (Assets != nullptr) {
-            Core::FString Error{};
-
-            Material = Assets->LoadMaterial(Core::FilePath::FromUtf8(Path), Error);
-
-            if (Material == nullptr) {
-                MACAW_LOG(LogParticles, Warning, "Cannot load particle material '{}': {}", Path, Error);
-            }
-        }
-
-        // 실패한 경로도 기억해 매 Tick 다시 로드하지 않습니다.
-        mMaterials.emplace(Path, Material);
-
-        return Material;
+        return mMaterials[Path].Resolve<Asset::UMaterial>(Assets, Path);
     }
 
     Asset::UStaticMesh* Engine::UParticleSystemComponent::ResolveMesh(const Core::FString& Path) {
-        if (Path.empty()) {
+        Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+
+        if (Assets == nullptr || Path.empty()) {
             return nullptr;
         }
 
-        if (const auto Found{mMeshes.find(Path)}; Found != mMeshes.end()) {
-            return Found->second.Get();
-        }
-
-        Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
-        Asset::UStaticMesh* Mesh{};
-
-        if (Assets != nullptr) {
-            Core::FString Error{};
-
-            Mesh = Assets->LoadMesh(Core::FilePath::FromUtf8(Path), Error);
-
-            if (Mesh == nullptr) {
-                MACAW_LOG(LogParticles, Warning, "Cannot load particle mesh '{}': {}", Path, Error);
-            }
-        }
-
-        mMeshes.emplace(Path, Mesh);
-
-        return Mesh;
+        return mMeshes[Path].Resolve<Asset::UStaticMesh>(Assets, Path);
     }
 
     void Engine::UParticleSystemComponent::ReportEventSpawn(const Engine::FParticleEventSpawnData& Event) {

@@ -484,7 +484,7 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     Component["SetSkeletalMesh"] = [](const FLuaComponentRef& Ref, const Core::FString& MeshPath, const Core::FString& SkeletonPath) {
         auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
 
-        return Mesh != nullptr && Mesh->SetSkeletonPath(SkeletonPath) && Mesh->SetMeshPath(MeshPath) && Mesh->GetSkeletalMesh() != nullptr && Mesh->GetSkeleton() != nullptr;
+        return Mesh != nullptr && !MeshPath.empty() && !SkeletonPath.empty() && Mesh->SetSkeletonPath(SkeletonPath) && Mesh->SetMeshPath(MeshPath);
     };
     Component["SetSkeletalCollisionEnabled"] = [](const FLuaComponentRef& Ref, bool Enabled) {
         auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};

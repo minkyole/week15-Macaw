@@ -584,6 +584,7 @@ namespace Engine {
          * @return 일반 또는 편집 프레임을 처리했거나 일시정지 Tick을 하나 이상 호출했으면 true입니다.
          */
         bool TickActors(Core::FTime DeltaTime, bool EditorTick, bool PauseTick);
+        bool HasPendingStartupCollisionAssets() const;
 
         /**
          * @brief 컨테이너 변경에 영향받지 않는 액터 핸들 스냅샷을 만듭니다.
@@ -656,6 +657,7 @@ namespace Engine {
          * @brief 월드가 관리하는 현재 게임 실행 상태입니다.
          */
         Engine::EWorldPlayState mPlayState{Engine::EWorldPlayState::Stopped};
+        bool mWaitingForStartupCollision{};
 
         std::unique_ptr<Engine::FLuaRuntime> mLuaRuntime{};
 

@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "Asset/FDeferredAssetLoad.h"
+
 #include "CoreUObject/TObjectRef.h"
 #include "Core/Literals/UnitLiterals.h"
 
@@ -151,7 +153,7 @@ namespace Engine {
          * @param NormalMap 노멀 텍스처이면 true, 색상 텍스처이면 false입니다.
          * @return 에셋 관리자가 소유하는 텍스처이며 경로가 없거나 실패하면 nullptr입니다.
          */
-        Asset::UTexture2D* LoadTexture(const Core::FString& Path, bool NormalMap) const;
+        Asset::UTexture2D* LoadTexture(const Core::FString& Path, bool NormalMap);
 
     private:
 
@@ -195,6 +197,8 @@ namespace Engine {
          * @brief 에셋 관리자가 소유하는 데칼 색상 텍스처입니다.
          */
         CoreUObject::TObjectRef<Asset::UTexture2D> mTexture{};
+        Asset::FDeferredAssetLoad mTextureLoad{};
+        Asset::FDeferredAssetLoad mNormalLoad{};
 
         /**
          * @brief 에셋 관리자가 소유하는 데칼 노멀 텍스처입니다.

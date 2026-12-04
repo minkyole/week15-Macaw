@@ -243,7 +243,7 @@ namespace Engine {
 
 		Graph->InitializeAnimation(Mesh);
 		mPlayerSpawnTransform = GetActorTransform();
-		return Graph->GetRootNode() != nullptr;
+		return true;
 	}
 
 	void ACharacter::MoveForward(float Value) {

@@ -7,7 +7,6 @@
 #include "Engine/ALevelSequenceActor.h"
 #include "Asset/FAssetManager.h"
 #include "Asset/Sequence/ULevelSequence.h"
-#include "Core/Archive.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Core/FilePath.h"
 #include "CoreUObject/Reflection/NewObject.h"
@@ -39,26 +38,8 @@ namespace Engine {
     void Engine::ALevelSequenceActor::BeginPlay() {
         Engine::AActor::BeginPlay();
 
-        Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
-
-        if (Assets == nullptr || mSequencePath.empty()) {
-            return;
-        }
-
-        Core::FString Error{};
-        const Asset::ULevelSequence* Sequence{Assets->LoadSequence(Core::FilePath::FromUtf8(mSequencePath), Error)};
-
-        if (Sequence == nullptr) {
-            Core::ErrorHandler::Report("Sequencer", "Cannot load sequence '" + mSequencePath + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-
-            return;
-        }
-
-        mPlayer.SetLooping(mLoop);
-        mPlayer.SetRestoreOnFinish(mRestoreOnFinish);
-
-        if (mPlayer.Initialize(Sequence, GetWorld(), mBindingTargets) && mAutoPlay) {
-            mPlayer.Play();
+        if (mAutoPlay) {
+            GetPlayer().Play();
         }
     }
 
@@ -74,6 +55,7 @@ namespace Engine {
      * @brief 액터의 게임 실행 종료 시 호출되는 확장 지점입니다.
      */
     void Engine::ALevelSequenceActor::EndPlay() {
+        mSequenceLoad.Reset();
         mPlayer.Reset();
         Engine::AActor::EndPlay();
     }
@@ -82,6 +64,30 @@ namespace Engine {
      * @brief 시퀀스 플레이어를 반환합니다.
      */
     Engine::FSequencePlayer& Engine::ALevelSequenceActor::GetPlayer() {
+        Engine::UWorld* World{GetWorld()};
+        Asset::FAssetManager* Assets{World != nullptr ? World->GetAssets() : nullptr};
+
+        if (mPlayer.GetSequence() != nullptr || Assets == nullptr || mSequencePath.IsNull()) {
+            return mPlayer;
+        }
+
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
+        const auto* Sequence{mSequenceLoad.Resolve<const Asset::ULevelSequence>(Assets, mSequencePath.GetPath(), [Weak] {
+            if (auto* Actor{Weak.Get()}; Actor != nullptr && !Actor->IsPendingDestroy()) {
+                Actor->GetPlayer();
+            }
+        })};
+
+        if (Sequence == nullptr) {
+            mPlayer.SetSequencePending(mSequenceLoad.IsPending());
+
+            return mPlayer;
+        }
+
+        mPlayer.SetLooping(mLoop);
+        mPlayer.SetRestoreOnFinish(mRestoreOnFinish);
+        mPlayer.Initialize(Sequence, World, mBindingTargets);
+
         return mPlayer;
     }
 
@@ -89,7 +95,29 @@ namespace Engine {
      * @brief 재생할 시퀀스 에셋의 경로를 반환합니다.
      */
     const Core::FString& Engine::ALevelSequenceActor::GetSequencePath() const {
-        return mSequencePath;
+        return mSequencePath.GetPath();
+    }
+
+    bool Engine::ALevelSequenceActor::SetSequencePath(const Core::FString& Path) {
+        const auto AssetPath{Core::FilePath::FromUtf8(Path)};
+
+        if (!Path.empty() && (Core::FilePath::GetContentMount(AssetPath) == Core::FilePath::EContentMount::Invalid || AssetPath.extension() != L".masset")) {
+            return false;
+        }
+
+        if (mSequencePath.GetPath() != Path) {
+            const bool Playing{mPlayer.GetState() == Engine::ESequencePlayState::Playing};
+            mSequenceLoad.Reset();
+            mPlayer.Stop();
+            mPlayer.Reset();
+            mSequencePath = CoreUObject::TSoftObjectPtr<Asset::ULevelSequence>{Path};
+
+            if (Playing && !mSequencePath.IsNull()) {
+                GetPlayer().Play();
+            }
+        }
+
+        return true;
     }
 
     /**

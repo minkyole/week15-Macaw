@@ -1306,6 +1306,7 @@ namespace Engine {
 		SyncInitialOverlaps();
 
         mPlayState = Engine::EWorldPlayState::Playing;
+        mWaitingForStartupCollision = true;
 
         return true;
     }
@@ -1520,6 +1521,22 @@ namespace Engine {
         return true;
     }
 
+    bool Engine::UWorld::HasPendingStartupCollisionAssets() const {
+        for (const auto* Level : GetActiveLevels()) {
+            for (const auto& Actor : Level->GetActors()) {
+                for (const auto& Component : Actor->GetComponents()) {
+                    const auto* Mesh{CoreUObject::Cast<Engine::UMeshComponent>(Component.get())};
+
+                    if (Mesh != nullptr && Mesh->IsRegistered() && Mesh->IsCollisionAssetPending()) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @brief 시간과 실행 상태를 검증하고 일반 그룹 또는 일시정지 Tick을 실행합니다.
      * @details 일시정지는 별도 큐를 실행합니다. 일반 게임 프레임은 PostPhysics 뒤에 겹침과 카메라를 갱신한 다음 나머지 그룹을 처리합니다.
@@ -1527,6 +1544,14 @@ namespace Engine {
     bool Engine::UWorld::TickActors(Core::FTime DeltaTime, bool EditorTick, bool PauseTick) {
         if (!DeltaTime.IsFinite() || DeltaTime < Core::FTime{} || (!EditorTick && !PauseTick && !(mTime + DeltaTime).IsFinite()) || IsDispatching() || mShuttingDown) {
             return false;
+        }
+
+        if (!EditorTick && !PauseTick && mWaitingForStartupCollision) {
+            mWaitingForStartupCollision = HasPendingStartupCollisionAssets();
+
+            if (mWaitingForStartupCollision) {
+                return false;
+            }
         }
 
         const Core::FScopedStatTimer StatTimer{Engine::EngineStats::WorldTick};

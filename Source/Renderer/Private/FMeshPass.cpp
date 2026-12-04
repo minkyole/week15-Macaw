@@ -12,6 +12,7 @@
 #include "FLandscapeViewLods.h"
 #include "FScene.h"
 #include "FScenePrimitive.h"
+#include "FVertexFactory.h"
 #include "Engine/FSkeletalMeshSceneProxy.h"
 #include "Asset/UMaterial.h"
 #include "Asset/UStaticMesh.h"
@@ -175,11 +176,17 @@ namespace Renderer {
 
             const auto* Skinned{Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Primitive.mProxy)};
             Asset::USkeletalMesh* SkeletalMesh{Skinned != nullptr ? Skinned->GetSkeletalMesh() : nullptr};
+            // 공유 형상 버퍼 외에 스킨 정점 버퍼도 같은 장치에서 준비합니다.
             if (SkeletalMesh != nullptr && (!Primitive.mSkinBuffer.IsCreated() || !SkeletalMesh->CreateResources(mDevice))) {
                 return;
             }
 
             if (Mesh == nullptr || (!Mesh->HasResources() && !Mesh->CreateResources(mDevice)) || !Primitive.mObjectBuffer.IsCreated()) {
+                return;
+            }
+
+            // 공유 메시 버퍼 외에 높이맵처럼 정점 처리 방식에 따라 필요한 GPU 리소스를 준비합니다.
+            if (!Renderer::FVertexFactory::Get(Proxy.GetVertexFactoryType()).CreateResources(mDevice, Proxy)) {
                 return;
             }
 

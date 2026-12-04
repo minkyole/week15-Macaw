@@ -82,16 +82,8 @@ namespace Engine {
             }
         }
 
-        Asset::UTexture2D* Texture{LoadTexture(Path)};
-
-        if (!Path.empty() && GetWorld() != nullptr && GetWorld()->GetAssets() != nullptr && Texture == nullptr) {
-            return false;
-        }
-
         mTexturePath = Core::FilePath::ToGenericUtf8(AssetPath.lexically_normal());
-        mSprite = Texture;
-
-        MarkRenderStateDirty();
+        ResolveTexture();
 
         return true;
     }
@@ -99,21 +91,15 @@ namespace Engine {
     /**
      * @brief Content 상대 경로의 텍스처를 에셋 관리자에서 조회합니다.
      */
-    Asset::UTexture2D* Engine::UBillboardComponent::LoadTexture(const Core::FString& Path) const {
+    Asset::UTexture2D* Engine::UBillboardComponent::LoadTexture(const Core::FString& Path) {
         Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
+        const auto Weak{CoreUObject::MakeObjectRef(this)};
 
-        if (Assets == nullptr || Path.empty()) {
-            return nullptr;
-        }
-
-        Core::FString Error{};
-        Asset::UTexture2D* Texture{Assets->LoadTexture(Core::FilePath::FromUtf8(Path), Error)};
-
-        if (Texture == nullptr) {
-            Core::ErrorHandler::Report("Sprite", "Cannot load texture '" + Path + "': " + Error, Core::ErrorHandler::EErrorLevel::Warning);
-        }
-
-        return Texture;
+        return mTextureLoad.Resolve<Asset::UTexture2D>(Assets, Path, [Weak] {
+            if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                Component->ResolveTexture();
+            }
+        });
     }
 
     /**
@@ -257,6 +243,8 @@ namespace Engine {
      * @brief 렌더 상태와 월드 등록을 해제하고 Sprite의 비소유 참조를 비웁니다.
      */
     void Engine::UBillboardComponent::UnregisterComponent() {
+        mTextureLoad.Reset();
+
         Engine::UPrimitiveComponent::UnregisterComponent();
 
         mSprite = nullptr;
