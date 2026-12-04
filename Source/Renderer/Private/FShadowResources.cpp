@@ -862,14 +862,14 @@ namespace Renderer {
         return mTileDepths[Index].mSplitCasters;
     }
 
-    bool FShadowResources::NeedsStaticRedraw(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision) const {
+    bool FShadowResources::NeedsStaticRedraw(Index_t Index, Uint64 DepthShaderRevision) const {
         if (!mTileDepths[Index].mReuseStatic) {
             return true;
         }
 
         const FCascadeCache& Cached{mCascadeCache[Index - mDirectionalShadowStart]};
 
-        return Cached.mDepthShaderRevision != DepthShaderRevision || Cached.mLandscapeRevision != LandscapeRevision;
+        return Cached.mDepthShaderRevision != DepthShaderRevision;
     }
 
     Renderer::FPassTarget FShadowResources::GetStaticTarget(ID3D11Device* Device, Index_t Index) {
@@ -898,7 +898,7 @@ namespace Renderer {
         return Target;
     }
 
-    void FShadowResources::CommitStaticCascade(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision) {
+    void FShadowResources::CommitStaticCascade(Index_t Index, Uint64 DepthShaderRevision) {
         FCascadeCache& Cached{mCascadeCache[Index - mDirectionalShadowStart]};
         Cached.mValid = true;
         Cached.mLightId = mTiles[Index].mLightId;
@@ -906,7 +906,6 @@ namespace Renderer {
         Cached.mDepthConstants = mTileDepths[Index].mDepthConstants;
         Cached.mStaticCasters = mStaticCasterRevision;
         Cached.mDepthShaderRevision = DepthShaderRevision;
-        Cached.mLandscapeRevision = LandscapeRevision;
     }
 
     ID3D11ShaderResourceView* FShadowResources::GetStaticDepth(Index_t Index) const {

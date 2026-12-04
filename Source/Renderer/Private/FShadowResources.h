@@ -143,7 +143,6 @@ namespace Renderer {
             Core::TStaticArray<FVector4, 2> mDepthConstants{};
             Core::FRevision mStaticCasters{};
             Uint64 mDepthShaderRevision{};
-            Core::FRevision mLandscapeRevision{};
             std::unique_ptr<Asset::UTexture2D> mDepth{};
         };
 
@@ -270,9 +269,8 @@ namespace Renderer {
         /**
          * @brief 정적 캐스터 깊이를 이번 프레임에 다시 그려야 하는지 반환합니다.
          * @param[in] DepthShaderRevision 깊이 셰이더 리비전이며 바뀌면 예전 깊이를 쓰지 않습니다.
-         * @param[in] LandscapeRevision 지형 그림자 LOD 리비전이며 바뀌면 예전 깊이를 쓰지 않습니다.
          */
-        bool NeedsStaticRedraw(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision) const;
+        bool NeedsStaticRedraw(Index_t Index, Uint64 DepthShaderRevision) const;
 
         /**
          * @brief 정적 캐스터 깊이 텍스처를 필요하면 만들고, 그 안의 타일 영역 타깃을 반환합니다.
@@ -283,7 +281,7 @@ namespace Renderer {
         /**
          * @brief 정적 캐스터 깊이를 다시 그렸음을 기록합니다.
          */
-        void CommitStaticCascade(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision);
+        void CommitStaticCascade(Index_t Index, Uint64 DepthShaderRevision);
 
         /**
          * @brief 아틀라스 블록에 복사할 정적 캐스터 깊이의 셰이더 리소스 뷰입니다.
