@@ -1579,7 +1579,7 @@ namespace Engine {
         mAnimationPath = Path;
 
         // 플레이 중에 바꾸면 새 애니메이션을 바로 재생하고, 비우면 레퍼런스 포즈를 출력합니다.
-        if (HasBegunPlay()) {
+        if (HasBegunPlay() || (GetWorld() != nullptr && GetWorld()->GetNetMode() == Engine::ENetMode::Client)) {
             PlayAnimation(nullptr, mLooping);
             RequestAnimation();
         }
@@ -1757,8 +1757,11 @@ namespace Engine {
         Asset::FAssetManager* Assets{GetWorld() != nullptr ? GetWorld()->GetAssets() : nullptr};
         const auto Weak{CoreUObject::MakeObjectRef(this)};
         const auto* Sequence{mAnimationLoad.Resolve<const Asset::UAnimSequence>(Assets, mAnimationPath, [Weak] {
-            if (auto* Component{Weak.Get()}; Component != nullptr && Component->HasBegunPlay() && Component->IsRegistered()) {
-                Component->RequestAnimation();
+            if (auto* Component{Weak.Get()}; Component != nullptr && Component->IsRegistered()) {
+                const auto* World{Component->GetWorld()};
+                if (Component->HasBegunPlay() || (World != nullptr && World->GetNetMode() == Engine::ENetMode::Client)) {
+                    Component->RequestAnimation();
+                }
             }
         })};
 

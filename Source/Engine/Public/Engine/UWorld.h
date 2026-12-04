@@ -23,6 +23,9 @@
 #include "Engine/FWindField.h"
 
 #include <concepts>
+#include <optional>
+#include <span>
+#include <string_view>
 #include <utility>
 
 #include "UWorld.generated.h"
@@ -268,6 +271,11 @@ namespace Engine {
 		Engine::APlayerController* GetFirstPlayerController() const;
 		bool SetClientPlayerController(Engine::APlayerController* Controller);
 		Engine::AHUD* GetHUD() const;
+
+        bool HasLuaNetworkGame() const;
+        std::optional<Core::FString> CallLuaNetworkGame(const char* Event, Engine::AActor& Pawn, Uint64 PlayerId, std::string_view Action, const FVector& Direction);
+        bool StartLuaNetworkClient(std::span<const std::string_view> Scripts);
+        bool TickLuaNetworkClient(const Core::FInput& Input, float DeltaTime, std::string_view Snapshot, std::span<const std::pair<Uint64, Engine::AActor*>> Pawns, Core::TArray<Core::FString>& Actions);
 
 		// 현재 월드의 설정 객체와 유효 중력 가속도 조회
 		Engine::UWorldSettings* GetWorldSettings() const;
