@@ -51,6 +51,19 @@ namespace RenderCore {
     }
 
     /**
+     * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형하는지 반환합니다.
+     */
+    bool RenderCore::IRendererModule::IsSkinCacheEnabled() const {
+        return false;
+    }
+
+    /**
+     * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형할지 정합니다.
+     */
+    void RenderCore::IRendererModule::SetSkinCacheEnabled(bool) {
+    }
+
+    /**
      * @brief 폰트 메트릭으로 텍스트의 로컬 평면 경계를 계산합니다.
      */
     bool RenderCore::IRendererModule::GetTextBounds(const Core::FString&, FVector2&, FVector2&) const {

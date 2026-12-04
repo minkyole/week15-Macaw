@@ -76,7 +76,7 @@ namespace Renderer {
      */
     void Renderer::FShadowDepthPass::AddCommands(const Renderer::FScenePrimitive& Primitive, Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily&, Core::TArray<Renderer::FMeshDrawCommand>& Commands, const Engine::FParticleMeshBatch*) {
         // 표면 패스와 같은 Vertex Factory를 사용해 그림자에 기록할 정점 위치를 맞춥니다.
-        const Engine::EVertexFactoryType FactoryType{Primitive.mProxy->GetVertexFactoryType()};
+        const Engine::EVertexFactoryType FactoryType{Primitive.GetVertexFactoryType()};
         Renderer::FMaterialPipeline* SurfacePipeline{FactoryType == Engine::EVertexFactoryType::Static ? mPipeline : mRenderer->GetDepthPipeline(FactoryType, false, Primitive.mLandscapeHoleMask != nullptr)};
 
         if (SurfacePipeline == nullptr) {

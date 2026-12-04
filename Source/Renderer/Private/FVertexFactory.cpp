@@ -29,6 +29,18 @@ namespace {
         void UnbindResources(ID3D11DeviceContext* Context) const override;
     };
 
+    /** @brief GPU 스킨 캐시가 변형한 위치·법선 버퍼를 메시의 0~1번 입력 슬롯 대신 연결합니다. */
+    class FSkinCachedVertexFactory final : public Renderer::FVertexFactory {
+    public:
+        /** @brief 정적 메시와 같은 변환만 하는 비인스턴스 표면·깊이 셰이더를 지정합니다. */
+        FSkinCachedVertexFactory();
+
+    public:
+        bool BindResources(ID3D11DeviceContext* Context, const Renderer::FScenePrimitive& Primitive, Index_t ClothAssetIndex) const override;
+        void UnbindResources(ID3D11DeviceContext* Context) const override;
+        bool ReplacesMeshStreams() const override;
+    };
+
     /** @brief 정점 단계에서 타일의 높이와 법선을 복원하는 높이맵 경로입니다. */
     class FLandscapeVertexFactory final : public Renderer::FVertexFactory {
     public:
@@ -85,6 +97,34 @@ namespace {
         Asset::USkeletalMesh::UnbindClothVertices(Context, 11);
         FScenePrimitive::FClothParticleBuffer::Unbind(Context, RenderCore::EShaderStage::Vertex, 12);
         RenderCore::TConstantBuffer<Renderer::FClothConstants>::Unbind(Context, RenderCore::EShaderStage::Vertex, 5);
+    }
+
+    // 출력 버퍼가 프리미티브마다 달라 인스턴싱하지 않고 객체 상수 버퍼로 그립니다.
+    FSkinCachedVertexFactory::FSkinCachedVertexFactory()
+        : FVertexFactory{"SkinCachedMesh.vs.hlsl", "Depth.hlsl", false, false} {
+    }
+
+    bool FSkinCachedVertexFactory::BindResources(ID3D11DeviceContext* Context, const FScenePrimitive& Primitive, Index_t) const {
+        const FScenePrimitive::FSkinCacheEntry& Cache{Primitive.mSkinCache};
+        if (!Cache.mValid) {
+            return false;
+        }
+
+        // 드로 루프가 메시 버퍼를 먼저 연결하므로 UV·색상(2~3번)과 인덱스는 그대로 두고 위치·법선만 바꿉니다.
+        Cache.mPositions.Bind(Context, 0);
+        Cache.mTangents.Bind(Context, 1);
+
+        return true;
+    }
+
+    void FSkinCachedVertexFactory::UnbindResources(ID3D11DeviceContext* Context) const {
+        // 다음 프레임 디스패치가 같은 버퍼를 UAV로 연결하기 전에 입력 조립 연결을 풉니다.
+        RenderCore::TVertexBuffer<Core::TStaticArray<float, 3>>::Unbind(Context, 0);
+        RenderCore::TVertexBuffer<Core::TStaticArray<float, 7>>::Unbind(Context, 1);
+    }
+
+    bool FSkinCachedVertexFactory::ReplacesMeshStreams() const {
+        return true;
     }
 
     // 높이맵을 타일별로 바인딩할 수 있도록 Landscape는 개별 드로를 사용합니다.
@@ -148,6 +188,7 @@ const FVertexFactory& FVertexFactory::Get(Engine::EVertexFactoryType Type) {
     static const FSkeletalMeshVertexFactory Skinned{};
     static const FVertexFactory Particle{"ParticleMesh.vs.hlsl", "Depth.hlsl", true, false};
     static const FLandscapeVertexFactory Landscape{};
+    static const FSkinCachedVertexFactory SkinCached{};
 
     switch (Type) {
     case Engine::EVertexFactoryType::Skinned:
@@ -156,6 +197,8 @@ const FVertexFactory& FVertexFactory::Get(Engine::EVertexFactoryType Type) {
         return Particle;
     case Engine::EVertexFactoryType::Landscape:
         return Landscape;
+    case Engine::EVertexFactoryType::SkinCached:
+        return SkinCached;
     default:
         return Static;
     }
@@ -186,4 +229,8 @@ bool FVertexFactory::BindResources(ID3D11DeviceContext*, const FScenePrimitive&,
 }
 
 void FVertexFactory::UnbindResources(ID3D11DeviceContext*) const {
+}
+
+bool FVertexFactory::ReplacesMeshStreams() const {
+    return false;
 }

@@ -15,6 +15,7 @@
 #include "PhysicsRuntime/UClothingAssetCommon.h"
 #include "PhysicsRuntime/UPhysicsAsset.h"
 #include "RenderCore/TStructuredBuffer.h"
+#include "RenderCore/TShaderVertexBuffer.h"
 #include "RenderCore/TVertexBuffer.h"
 
 #include <memory>
@@ -115,6 +116,12 @@ namespace Asset {
          * @param Slot 입력 슬롯입니다.
          */
         static void UnbindSkinWeights(ID3D11DeviceContext* Context, Index_t Slot);
+
+        /**
+         * @brief 스킨 가중치 버퍼(정점당 uint4 + float4)를 컴퓨트 셰이더가 읽는 raw 뷰를 반환합니다.
+         * @return 버퍼가 없으면 nullptr입니다.
+         */
+        ID3D11ShaderResourceView* GetSkinWeightShaderResourceView() const;
 
         /**
          * @brief 메시 정점마다 붙어 있는 천 입자 삼각형 정보를 담은 버퍼를 정점 셰이더 슬롯에 연결합니다.
@@ -267,7 +274,7 @@ namespace Asset {
         /**
          * @brief 스킨 가중치를 담는 불변 정점 버퍼입니다.
          */
-        using FSkinWeightBuffer = RenderCore::TVertexBuffer<FSkinWeightVertex, RenderCore::EBufferUpdate::Immutable>;
+        using FSkinWeightBuffer = RenderCore::TShaderVertexBuffer<FSkinWeightVertex, RenderCore::EBufferUpdate::Immutable>;
 
         /**
          * @brief 정점 하나가 붙어 있는 천 입자 삼각형 정보의 GPU 배치이며 Cloth.hlsl의 FClothVertex와 같아야 합니다.

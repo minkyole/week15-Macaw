@@ -299,8 +299,8 @@ namespace Asset {
         }
 
         // 다섯 버퍼를 모두 만든 뒤에 교체하여 실패해도 기존 자원을 유지합니다.
-        TMeshVertexBuffer<Core::TStaticArray<float, 3>> PositionBuffer{};
-        TMeshVertexBuffer<Core::TStaticArray<float, 7>> TangentBuffer{};
+        TMeshShaderVertexBuffer<Core::TStaticArray<float, 3>> PositionBuffer{};
+        TMeshShaderVertexBuffer<Core::TStaticArray<float, 7>> TangentBuffer{};
         TMeshVertexBuffer<Core::TStaticArray<float, 2>> UVBuffer{};
         TMeshVertexBuffer<Core::TStaticArray<float, 4>> ColorBuffer{};
         RenderCore::TIndexBuffer<Uint32> IndexBuffer{};
@@ -361,6 +361,29 @@ namespace Asset {
      */
     std::size_t Asset::UStaticMesh::GetResourceBytes() const {
         return mPositionBuffer.GetResourceBytes() + mTangentBuffer.GetResourceBytes() + mUVBuffer.GetResourceBytes() + mColorBuffer.GetResourceBytes() + mIndexBuffer.GetResourceBytes();
+    }
+
+    /**
+     * @brief 위치 버퍼(정점당 float3)를 컴퓨트 셰이더가 읽는 raw 뷰를 반환합니다.
+     */
+    ID3D11ShaderResourceView* Asset::UStaticMesh::GetPositionShaderResourceView() const {
+        return mPositionBuffer.GetShaderResourceView();
+    }
+
+    /**
+     * @brief 법선·탄젠트 버퍼(정점당 float3 + float4)를 컴퓨트 셰이더가 읽는 raw 뷰를 반환합니다.
+     */
+    ID3D11ShaderResourceView* Asset::UStaticMesh::GetTangentShaderResourceView() const {
+        return mTangentBuffer.GetShaderResourceView();
+    }
+
+    /**
+     * @brief UV·색상 버퍼를 입력 슬롯 2~3에, 인덱스 버퍼를 함께 연결합니다.
+     */
+    void Asset::UStaticMesh::BindAttributes(ID3D11DeviceContext* Context) const {
+        mUVBuffer.Bind(Context, 2, std::max<Uint32>(1, GetUVChannelCount()));
+        mColorBuffer.Bind(Context, 3);
+        mIndexBuffer.Bind(Context);
     }
 
 }

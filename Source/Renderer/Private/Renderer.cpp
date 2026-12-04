@@ -34,6 +34,7 @@
 #include "RenderTarget.h"
 #include "FScene.h"
 #include "FLandscapeRenderSystem.h"
+#include "FGpuSkinCache.h"
 #include "Engine/Landscape/FLandscapeComponentSceneProxy.h"
 #include "FMeshPassParameters.h"
 #include "FMeshDrawCommand.h"
@@ -270,6 +271,7 @@ namespace Renderer {
         mMaterialPipelines.clear();
         mShaderInstances.clear();
         mLightingResources.reset();
+        mGpuSkinCache.reset();
         mShadowResources.reset();
         mDefaultMaterial.reset();
         mDefaultMaterialTexture.reset();
@@ -505,6 +507,15 @@ namespace Renderer {
         ID3D11ShaderResourceView* Empty{};
 
         mContext->PSSetShaderResources(0, 1, &Empty);
+
+        if (mGpuSkinCache != nullptr) {
+            // 언리얼 GPUSkinCache.cpp처럼 그림자·표면 패스 전에 포즈가 바뀐 메시만 한 번 스키닝합니다.
+            static Core::FStat GpuSkinCache{"gpu", "Skin cache", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+            static Core::FStat SkinCacheVertices{"render", "Skin cache vertices"};
+            const Renderer::FGpuScope SkinCacheScope{mGpuProfiler.get(), mContext.Get(), GpuSkinCache};
+
+            SkinCacheVertices.Add(mGpuSkinCache->Update(mDevice.Get(), mContext.Get(), *Scene, mSkinCache));
+        }
 
         mContext->GSSetShader(nullptr, nullptr, 0);
         mContext->HSSetShader(nullptr, nullptr, 0);
@@ -1009,6 +1020,20 @@ namespace Renderer {
     }
 
     /**
+     * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형하는지 반환합니다.
+     */
+    bool Renderer::FRenderer::IsSkinCacheEnabled() const {
+        return mSkinCache;
+    }
+
+    /**
+     * @brief 스켈레탈 메시를 GPU 스킨 캐시로 미리 변형할지 정합니다.
+     */
+    void Renderer::FRenderer::SetSkinCacheEnabled(bool Enabled) {
+        mSkinCache = Enabled;
+    }
+
+    /**
      * @brief 변경된 셰이더를 다시 컴파일하고 필요한 GPU 셰이더를 갱신합니다.
      */
     bool Renderer::FRenderer::ReloadChangedShaders() {
@@ -1232,6 +1257,11 @@ namespace Renderer {
             return false;
         }
 
+        // 스킨 캐시 셰이더가 없으면 정점 셰이더 스키닝으로 그립니다.
+        if (!Compile("GpuSkinCache.hlsl", "ComputeMain", "cs_5_0", ComputeCode) || !mGpuSkinCache->CreateShaders(mDevice.Get(), ComputeCode->GetByteCode())) {
+            Core::ErrorHandler::Report("Renderer", "GPU skin cache shader is unavailable; skeletal meshes are skinned in the vertex shader", Core::ErrorHandler::EErrorLevel::Warning);
+        }
+
         Microsoft::WRL::ComPtr<ID3D11VertexShader> DepthClearVertex{};
 
         if (!Compile("Depth.hlsl", "ClearMain", "vs_5_0", VertexCode) || FAILED(mDevice->CreateVertexShader(VertexCode->GetByteCode().data(), VertexCode->GetByteCode().size(), nullptr, DepthClearVertex.GetAddressOf()))) {
@@ -1291,6 +1321,7 @@ namespace Renderer {
     bool Renderer::FRenderer::CreatePipeline() {
         mLandscapeRenderSystem = std::make_unique<FLandscapeRenderSystem>();
         mLightingResources = std::make_unique<Renderer::FLightingResources>();
+        mGpuSkinCache = std::make_unique<Renderer::FGpuSkinCache>();
         mShadowResources = std::make_unique<Renderer::FShadowResources>();
         mShadowDepthPass = std::make_unique<Renderer::FShadowDepthPass>(*this, mDevice.Get(), mContext.Get(), mMeshes);
         mOpaqueMeshPass = std::make_unique<Renderer::FOpaqueMeshPass>(*this, mDevice.Get(), mContext.Get(), mMeshes);
@@ -1916,7 +1947,7 @@ namespace Renderer {
         }
 
         const EMeshPass Pass{LandscapeDebug ? EMeshPass::LandscapeDebug : EMeshPass::ShadowDepth};
-        Core::FString Key{Core::FString{VertexFactory.GetDepthShader()} + "|Depth" + (Skinned ? "|Skinned" : "") + (Cloth ? "|Cloth" : "") + (LandscapeHoles ? "|LandscapeHoles" : "")};
+        Core::FString Key{Core::FString{VertexFactory.GetDepthShader()} + "|Depth" + (Skinned ? "|Skinned" : "") + (Instanced ? "|Instanced" : "") + (Cloth ? "|Cloth" : "") + (LandscapeHoles ? "|LandscapeHoles" : "")};
         if (LandscapeDebug) {
             Key += '|';
             Key += PixelEntry;
@@ -2105,28 +2136,31 @@ namespace Renderer {
         const std::span<const Renderer::FGpuShadow> Maps{mShadowResources->GetMaps()};
         const Renderer::FMaterialPipeline* DepthPipeline{Maps.empty() ? nullptr : GetDepthPipeline()};
         bool HasSkinned{};
+        bool HasSkinCached{};
         bool HasLandscape{};
         bool HasLandscapeHoles{};
 
         for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
-            const Engine::EVertexFactoryType FactoryType{Primitive.mProxy->GetVertexFactoryType()};
+            const Engine::EVertexFactoryType FactoryType{Primitive.GetVertexFactoryType()};
             HasSkinned |= FactoryType == Engine::EVertexFactoryType::Skinned;
+            HasSkinCached |= FactoryType == Engine::EVertexFactoryType::SkinCached;
             HasLandscape |= FactoryType == Engine::EVertexFactoryType::Landscape && Primitive.mLandscapeHoleMask == nullptr;
             HasLandscapeHoles |= Primitive.mLandscapeHoleMask != nullptr;
 
-            if (HasSkinned && HasLandscape && HasLandscapeHoles) {
+            if (HasSkinned && HasSkinCached && HasLandscape && HasLandscapeHoles) {
                 break;
             }
         }
 
         const Renderer::FMaterialPipeline* SkinDepthPipeline{!Maps.empty() && HasSkinned ? GetDepthPipeline(Engine::EVertexFactoryType::Skinned) : nullptr};
+        const Renderer::FMaterialPipeline* SkinCachedDepthPipeline{!Maps.empty() && HasSkinCached ? GetDepthPipeline(Engine::EVertexFactoryType::SkinCached) : nullptr};
         const Renderer::FMaterialPipeline* LandscapeDepthPipeline{!Maps.empty() && HasLandscape ? GetDepthPipeline(Engine::EVertexFactoryType::Landscape) : nullptr};
 
         // 깊이 셰이더 중 하나가 바뀌면 이전 실루엣을 캐시에서 재사용하지 않습니다.
         const Renderer::FMaterialPipeline* LandscapeHoleDepthPipeline{!Maps.empty() && HasLandscapeHoles ? GetDepthPipeline(Engine::EVertexFactoryType::Landscape, false, true) : nullptr};
         Uint64 DepthShaderRevision{};
 
-        for (const auto* Pipeline : {DepthPipeline, SkinDepthPipeline, LandscapeDepthPipeline, LandscapeHoleDepthPipeline}) {
+        for (const auto* Pipeline : {DepthPipeline, SkinDepthPipeline, SkinCachedDepthPipeline, LandscapeDepthPipeline, LandscapeHoleDepthPipeline}) {
             if (Pipeline != nullptr) {
                 DepthShaderRevision = std::max(DepthShaderRevision, Pipeline->GetShaderRevision());
             }
@@ -2366,6 +2400,11 @@ namespace Renderer {
                 continue;
             }
 
+            // 위치·법선 슬롯을 다른 버퍼로 바꾼 팩토리 뒤에는 다음 명령이 메시를 다시 연결해야 합니다.
+            if (VertexFactory.ReplacesMeshStreams()) {
+                LastMesh = nullptr;
+            }
+
             const UINT FirstIndex{static_cast<UINT>(Command.mFirstIndex)};
 
             if (Command.mPipeline->IsInstanced()) {
@@ -2549,6 +2588,11 @@ namespace Renderer {
                 First = End;
 
                 continue;
+            }
+
+            // 위치·법선 슬롯을 다른 버퍼로 바꾼 팩토리 뒤에는 다음 명령이 메시를 다시 연결해야 합니다.
+            if (VertexFactory.ReplacesMeshStreams()) {
+                LastMesh = nullptr;
             }
 
             if (Command.mPrimitive->mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
