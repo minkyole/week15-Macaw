@@ -8,7 +8,7 @@
 #include "FMeshPass.h"
 #include "FMeshPassParameters.h"
 
-#include "FHzbOcclusion.h"
+#include "FViewVisibility.h"
 #include "FLandscapeViewLods.h"
 #include "FScene.h"
 #include "FScenePrimitive.h"
@@ -19,7 +19,6 @@
 #include "Core/Math/FBox.h"
 #include "Core/Math/FVector.h"
 #include "Core/Math/FVector4.h"
-#include "Core/Stats.h"
 #include "Engine/FSceneViewFamily.h"
 #include "Engine/Landscape/FLandscapeComponentSceneProxy.h"
 #include "Engine/Particles/FParticleRenderData.h"
@@ -46,26 +45,10 @@ namespace Renderer {
     Renderer::FMeshPass::~FMeshPass() = default;
 
     /**
-     * @brief 경계 상자의 8개 꼭짓점이 모두 같은 클립 평면 밖에 있지 않은지 검사합니다.
+     * @brief 경계 상자의 8개 꼭짓점이 모두 같은 클립 평면 밖에 있지 않은지 검사합니다. 같은 행렬로 여러 번 물을 때는 FViewFrustum을 한 번 만들어 씁니다.
      */
     bool Renderer::FMeshPass::IsVisible(const FMatrix& ViewProjection, const FBox& Bounds) {
-        Core::TStaticArray<Uint32, 6> Outside{};
-
-        for (Index_t Index{}; Index < 8; ++Index) {
-            const FVector Point{(Index & 1) ? Bounds.mMaximum.x : Bounds.mMinimum.x, (Index & 2) ? Bounds.mMaximum.y : Bounds.mMinimum.y, (Index & 4) ? Bounds.mMaximum.z : Bounds.mMinimum.z};
-            const FVector4 Clip{FVector4{Point, 1.0f} * ViewProjection};
-
-            Outside[0] += Clip.x < -Clip.w;
-            Outside[1] += Clip.x > Clip.w;
-            Outside[2] += Clip.y < -Clip.w;
-            Outside[3] += Clip.y > Clip.w;
-            Outside[4] += Clip.z < 0.0f;
-            Outside[5] += Clip.z > Clip.w;
-        }
-
-        return std::none_of(Outside.begin(), Outside.end(), [](Uint32 Count) {
-            return Count == 8;
-        });
+        return Renderer::FViewFrustum{ViewProjection}.Intersects(Bounds);
     }
 
     /**
@@ -150,9 +133,13 @@ namespace Renderer {
 
         Commands.reserve(Scene.GetPrimitives().size());
 
-        // 그림자 패스는 광원 시점이라 카메라 깊이로 만든 HZB를 쓰지 않습니다.
-        static Core::FStat OccludedPrimitives{"render", "HZB occluded primitives (sum of passes)"};
-        const Renderer::FHzbOcclusionView* Occlusion{GetType() != Renderer::EMeshPass::ShadowDepth && DirectionalShadowCull == nullptr && mRenderer != nullptr ? mRenderer->GetActiveOcclusion() : nullptr};
+        // 카메라 뷰를 그리는 패스는 뷰마다 한 번 판정한 결과(절두체·HZB)를 쓰고, 그림자처럼 다른 시점은 여기서 절두체만 판정합니다.
+        const Renderer::FViewVisibility* Visibility{GetType() != Renderer::EMeshPass::ShadowDepth && DirectionalShadowCull == nullptr && mRenderer != nullptr ? mRenderer->GetActiveVisibility() : nullptr};
+        if (Visibility != nullptr && !Visibility->Matches(ViewProjection)) {
+            Visibility = nullptr;
+        }
+
+        const Renderer::FViewFrustum Frustum{ViewProjection};
 
         const auto AddPrimitive{[&](const Renderer::FScenePrimitive& Primitive) {
             if (Primitive.mProxy->mText.has_value() || Primitive.mProxy->mSprite.has_value() || !Includes(Primitive, Family)) {
@@ -160,14 +147,8 @@ namespace Renderer {
             }
 
             const FBox& Bounds{Primitive.mProxy->mBounds};
-            const bool Visible{DirectionalShadowCull != nullptr ? DirectionalShadowCull->Intersects(Bounds, Primitive.mProxy->mCastFarShadow) : IsVisible(ViewProjection, Bounds)};
+            const bool Visible{Visibility != nullptr || (DirectionalShadowCull != nullptr ? DirectionalShadowCull->Intersects(Bounds, Primitive.mProxy->mCastFarShadow) : Frustum.Intersects(Bounds))};
             if (!Visible) {
-                return;
-            }
-
-            if (Occlusion != nullptr && Occlusion->IsOccluded(Bounds)) {
-                OccludedPrimitives.Add();
-
                 return;
             }
 
@@ -213,16 +194,29 @@ namespace Renderer {
             }
         }};
 
-        for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
+        const auto AddAnyPrimitive{[&](const Renderer::FScenePrimitive& Primitive) {
             if (Primitive.mProxy->mParticles != nullptr) {
                 if (GetType() != Renderer::EMeshPass::ShadowDepth && Includes(Primitive, Family)) {
                     AddParticleCommands(Primitive, Family, ViewProjection, Commands, Primitives);
                 }
 
-                continue;
+                return;
             }
 
             AddPrimitive(Primitive);
+        }};
+
+        // 뷰 판정 결과는 장면 배열 순서를 지키므로 전체를 도는 경우와 같은 순서로 명령이 쌓입니다.
+        if (Visibility != nullptr) {
+            const auto& ScenePrimitives{Scene.GetPrimitives()};
+
+            for (const Index_t Index : Visibility->GetDrawnPrimitives()) {
+                AddAnyPrimitive(ScenePrimitives[Index]);
+            }
+        } else {
+            for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
+                AddAnyPrimitive(Primitive);
+            }
         }
 
         if (GetType() == Renderer::EMeshPass::TranslucencyMeshPass) {
@@ -272,8 +266,9 @@ namespace Renderer {
 
     void Renderer::FMeshPass::AddParticleCommands(const Renderer::FScenePrimitive& Primitive, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives) {
         Core::TArray<Renderer::FMeshDrawCommand> Sections{};
-        const auto Visible{[&ViewProjection](const Engine::FParticleMeshInstance& Instance) {
-            return IsVisible(ViewProjection, Instance.mBounds);
+        const Renderer::FViewFrustum Frustum{ViewProjection};
+        const auto Visible{[&Frustum](const Engine::FParticleMeshInstance& Instance) {
+            return Frustum.Intersects(Instance.mBounds);
         }};
 
         for (const Engine::FParticleMeshBatch& Batch : Primitive.mProxy->mParticles->mMeshes) {

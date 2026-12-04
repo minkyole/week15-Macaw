@@ -36,6 +36,7 @@
 #include "FLandscapeRenderSystem.h"
 #include "FGpuSkinCache.h"
 #include "FHzbOcclusion.h"
+#include "FViewVisibility.h"
 #include "Engine/Landscape/FLandscapeComponentSceneProxy.h"
 #include "FMeshPassParameters.h"
 #include "FMeshDrawCommand.h"
@@ -274,7 +275,8 @@ namespace Renderer {
         mLightingResources.reset();
         mGpuSkinCache.reset();
         mHzbOcclusion.reset();
-        mActiveOcclusion = nullptr;
+        mViewVisibility.reset();
+        mActiveVisibility = nullptr;
         mShadowResources.reset();
         mDefaultMaterial.reset();
         mDefaultMaterialTexture.reset();
@@ -524,10 +526,31 @@ namespace Renderer {
         mContext->HSSetShader(nullptr, nullptr, 0);
         mContext->DSSetShader(nullptr, nullptr, 0);
 
+        // 앞 프레임 불투명 깊이의 HZB로 불투명·반투명 패스에서 가려진 프리미티브를 뺍니다. 가림 컬링을 쓰지 않는 뷰는 기록을 끊습니다.
+        const bool HzbOcclusion{mHzbOcclusionCulling && mHzbOcclusion != nullptr && mHzbOcclusion->IsReady() && !PhysicsBodies && Family.mViewMode != Engine::EViewMode::Wireframe && Target->GetSceneDepth() != nullptr};
+        Renderer::FHzbHistory& HzbHistory{Target->GetHzbHistory()};
+        const Renderer::FHzbOcclusionView* Occlusion{};
+
+        if (HzbOcclusion) {
+            static Core::FStat HzbFetchTime{"render", "HZB readback CPU", Core::EStatUnit::Milliseconds};
+            const Core::FScopedStatTimer HzbFetchTimer{HzbFetchTime};
+            Occlusion = HzbHistory.Fetch(mContext.Get(), Target->GetWidth(), Target->GetHeight());
+        } else {
+            HzbHistory.Reset();
+        }
+
+        // 카메라 절두체·가림 판정을 뷰마다 한 번 해 두고 그림자 수신자 수집과 불투명·반투명 패스가 같이 씁니다.
+        mActiveVisibility = nullptr;
+
+        if (!PhysicsBodies && mViewVisibility != nullptr) {
+            mViewVisibility->Build(*Scene, Family.mView.mViewProjection, Occlusion);
+            mActiveVisibility = mViewVisibility.get();
+        }
+
         if (!PhysicsBodies && mShadowResources != nullptr) {
             const Renderer::FGpuScope ShadowScope{mGpuProfiler.get(), mContext.Get(), GpuShadows};
 
-            if (!mShadowResources->Prepare(mDevice.Get(), mContext.Get(), *Scene, Family, mShadowSettings, mStats)) {
+            if (!mShadowResources->Prepare(mDevice.Get(), mContext.Get(), *Scene, Family, mActiveVisibility, mShadowSettings, mStats)) {
                 Core::ErrorHandler::Report("Shadow", "Shadow atlas preparation failed", Core::ErrorHandler::EErrorLevel::Error);
             }
 
@@ -568,19 +591,6 @@ namespace Renderer {
         const bool DrawDecals{!mForwardShading && Family.mShowFlags.mPrimitives && !Scene->GetDecals().empty() && ShowDecals && Family.mViewMode != Engine::EViewMode::Wireframe};
         const bool MarkDecalReceivers{DrawDecals || Family.mViewMode == Engine::EViewMode::SceneStencil};
         const bool NeedsLighting{Family.mViewMode != Engine::EViewMode::Unlit && Family.mViewMode != Engine::EViewMode::Wireframe && Family.mViewMode != Engine::EViewMode::WorldNormal};
-
-        // 앞 프레임 불투명 깊이의 HZB로 불투명·반투명 패스에서 가려진 프리미티브를 뺍니다. 가림 컬링을 쓰지 않는 뷰는 기록을 끊습니다.
-        const bool HzbOcclusion{mHzbOcclusionCulling && mHzbOcclusion != nullptr && mHzbOcclusion->IsReady() && !PhysicsBodies && Family.mViewMode != Engine::EViewMode::Wireframe && Target->GetSceneDepth() != nullptr};
-        Renderer::FHzbHistory& HzbHistory{Target->GetHzbHistory()};
-        mActiveOcclusion = nullptr;
-
-        if (HzbOcclusion) {
-            static Core::FStat HzbFetchTime{"render", "HZB readback CPU", Core::EStatUnit::Milliseconds};
-            const Core::FScopedStatTimer HzbFetchTimer{HzbFetchTime};
-            mActiveOcclusion = HzbHistory.Fetch(mContext.Get(), Target->GetWidth(), Target->GetHeight());
-        } else {
-            HzbHistory.Reset();
-        }
 
         if (PhysicsBodies) {
             mContext->RSSetViewports(1, &SceneTarget.mViewport);
@@ -651,8 +661,8 @@ namespace Renderer {
             mStats.mVisiblePrimitives += Translucency.mVisiblePrimitives;
         }
 
-        // 에디터 요소와 다른 뷰는 가림 판정을 하지 않습니다.
-        mActiveOcclusion = nullptr;
+        // 에디터 요소와 다른 뷰는 이 뷰의 판정을 쓰지 않습니다.
+        mActiveVisibility = nullptr;
 
         FinishLighting();
 
@@ -1093,10 +1103,10 @@ namespace Renderer {
     }
 
     /**
-     * @brief 지금 그리는 카메라 뷰에서 가림 판정에 쓸 HZB를 반환합니다.
+     * @brief 지금 그리는 카메라 뷰의 절두체·가림 판정 결과를 반환합니다.
      */
-    const Renderer::FHzbOcclusionView* Renderer::FRenderer::GetActiveOcclusion() const {
-        return mActiveOcclusion;
+    const Renderer::FViewVisibility* Renderer::FRenderer::GetActiveVisibility() const {
+        return mActiveVisibility;
     }
 
     /**
@@ -1394,6 +1404,7 @@ namespace Renderer {
         mLightingResources = std::make_unique<Renderer::FLightingResources>();
         mGpuSkinCache = std::make_unique<Renderer::FGpuSkinCache>();
         mHzbOcclusion = std::make_unique<Renderer::FHzbOcclusion>();
+        mViewVisibility = std::make_unique<Renderer::FViewVisibility>();
         mShadowResources = std::make_unique<Renderer::FShadowResources>();
         mShadowDepthPass = std::make_unique<Renderer::FShadowDepthPass>(*this, mDevice.Get(), mContext.Get(), mMeshes);
         mOpaqueMeshPass = std::make_unique<Renderer::FOpaqueMeshPass>(*this, mDevice.Get(), mContext.Get(), mMeshes);

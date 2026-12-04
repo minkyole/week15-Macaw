@@ -29,6 +29,7 @@
 namespace Renderer {
 
     class FScene;
+    class FViewVisibility;
 
     /**
      * @brief 그림자 샘플링에 필요한 광원 행렬과 아틀라스·캐스케이드 정보입니다.
@@ -156,11 +157,12 @@ namespace Renderer {
          * @param[in] Context 명령을 기록할 Direct3D 11 장치 컨텍스트의 비소유 주소입니다.
          * @param[in] Scene 광원과 그림자 생성 프리미티브를 조회할 렌더 장면입니다.
          * @param[in] Family 장면·카메라·출력 타깃·표시 플래그를 묶은 현재 뷰 요청입니다.
+         * @param[in] Visibility 이 뷰에서 미리 판정한 절두체 결과이며, 없으면 수신자를 직접 판정합니다.
          * @param[in] Settings 캐스케이드 수·캐시·광원 생략·필터를 결정하는 옵션입니다.
          * @param[in,out] Stats 그림자 패스의 할당 결과를 누적할 렌더 통계입니다.
          * @return 필요한 자원 생성과 업로드에 성공하면 true입니다.
          */
-        bool Prepare(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const RenderCore::FShadowSettings& Settings, RenderCore::FRenderStats& Stats);
+        bool Prepare(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, const RenderCore::FShadowSettings& Settings, RenderCore::FRenderStats& Stats);
 
         /**
          * @brief 깊이 패스가 끝난 아틀라스로 장면 패스의 그림자 샘플링을 활성화합니다.
@@ -268,9 +270,10 @@ namespace Renderer {
          * @brief 광원 우선순위에 따라 그림자 타일과 캐스케이드·큐브 면 행렬을 구성합니다.
          * @param[in] Scene 광원과 그림자 생성 프리미티브를 조회할 렌더 장면입니다.
          * @param[in] Family 장면·카메라·출력 타깃·표시 플래그를 묶은 현재 뷰 요청입니다.
+         * @param[in] Visibility 이 뷰에서 미리 판정한 절두체 결과이며, 없으면 수신자를 직접 판정합니다.
          * @param[in,out] Stats 그림자 패스의 드로·할당 결과를 누적할 렌더 통계입니다.
          */
-        void Build(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, RenderCore::FRenderStats& Stats);
+        void Build(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, RenderCore::FRenderStats& Stats);
 
         /**
          * @brief 광원의 그림자 맵이 현재 뷰의 화면에 영향을 줄 수 있는지 검사합니다.
