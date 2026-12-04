@@ -44,17 +44,32 @@ local function PlayOnce(Path)
     Mesh:PlayAnimation(Path, false, 1)
 end
 
+local Removed = false
+
 function BeginPlay()
     local Config = assert(Shared.Config, "Game Mode must be the first actor in the map.")
+    -- 로비에서 NPC 수를 줄였으면 남길 목록에 없는 NPC는 등록하지 않고 사라집니다.
+    if Shared.NpcKeep and not Shared.NpcKeep[Actor:GetName()] then
+        Removed = true
+        World.DestroyActor(Actor)
+        return
+    end
     Mesh = assert(Actor:GetComponentByClass("USkeletalMeshComponent"), "The NPC needs a skeletal mesh.")
     Loop = Loops[math.random(#Loops)]
     Rate = 0.9 + math.random() * 0.2
 
     Entry = Shared.Game.Register(Actor, "NPC")
 
-    Entry.OnDown = function(_, _, _)
+    Entry.OnDown = function(DownEntry)
         OneShot = false
-        Mesh:PlayAnimation(Config.Anim.Down, false, 1)
+        if not DownEntry.Ragdoll then Mesh:PlayAnimation(Config.Anim.Down, false, 1) end
+    end
+    Entry.OnAttack = function(_, Target)
+        local Offset = Target.Actor:GetActorLocation() - Actor:GetActorLocation()
+        local Pose = Actor:GetActorTransform()
+        Pose.Rotation = Quat.new(Vector.new(0, 0, 1), math.atan2(Offset.y, Offset.x))
+        Actor:SetActorTransform(Pose)
+        PlayOnce(Config.Anim.Slap)
     end
     Entry.OnGetUp = function()
         TakeWorkSlot()  -- 쓰러지면 자리를 놓으므로 일어나며 다시 잡습니다.
@@ -71,6 +86,11 @@ function BeginPlay()
 end
 
 function Tick(DeltaTime)
+    if Removed then
+        return
+    end
+    if Shared.Game.IsDown(Entry) then return end
+    if not OneShot and Shared.Game.TryNpcAttack(Entry) then return end
     if OneShot and not Mesh:IsAnimationPlaying() then
         PlayLoop()
     end

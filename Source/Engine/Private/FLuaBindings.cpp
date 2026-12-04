@@ -14,6 +14,8 @@
 #include "Engine/AHUD.h"
 #include "Engine/APlayerController.h"
 #include "Engine/AStaticMeshActor.h"
+#include "Engine/ADecalActor.h"
+#include "Engine/Component/UDecalComponent.h"
 #include "Engine/UGameInstance.h"
 #include "Engine/Component/UActorComponent.h"
 #include "Engine/Component/UBillboardTextComponent.h"
@@ -233,6 +235,7 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
     auto Quat{Lua.new_usertype<FQuat>("Quat", sol::constructors<FQuat(), FQuat(const FVector&, float)>())};
     Quat["Normalized"] = &FQuat::Normalized;
+    Quat["Inverse"] = &FQuat::Inverse;
     Quat["RotateVector"] = &FQuat::RotateVector;
     Quat[sol::meta_function::multiplication] = [](const FQuat& Left, const FQuat& Right) {
         return Left * Right;
@@ -584,6 +587,25 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         auto* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(&Ref.Resolve())};
         return Primitive != nullptr && Primitive->IsSimulatingPhysics() && Force.IsFinite() && Primitive->AddForce(Force);
     };
+    // Preserve the exact collision participation mode while a character's capsule is disabled for ragdoll.
+    Component["GetCollisionMode"] = [](const FLuaComponentRef& Ref) -> sol::optional<int> {
+        const auto* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(&Ref.Resolve())};
+        return Primitive != nullptr ? sol::optional<int>{static_cast<int>(Primitive->GetCollisionEnabled())} : sol::nullopt;
+    };
+    Component["SetCollisionMode"] = [](const FLuaComponentRef& Ref, int Mode) {
+        auto* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(&Ref.Resolve())};
+        if (Primitive == nullptr || Mode < 0 || Mode > 3) { return false; }
+        Primitive->SetCollisionEnabled(static_cast<PhysicsRuntime::ECollisionEnabled>(Mode));
+        return true;
+    };
+    Component["SetRagdoll"] = [](const FLuaComponentRef& Ref, bool Enabled) {
+        auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
+        if (Mesh == nullptr || (Enabled && Mesh->GetPhysicsAsset() == nullptr)) { return false; }
+        if (Enabled) { Mesh->SetCollisionEnabled(true); }
+        Mesh->SetSimulatePhysics(Enabled);
+        Mesh->SetAllBodiesSimulatePhysics(Enabled);
+        return true;
+    };
     Component["SetSimulatePhysics"] = [](const FLuaComponentRef& Ref, bool Simulate) {
         auto* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(&Ref.Resolve())};
         if (Primitive == nullptr) {
@@ -803,6 +825,22 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
             return sol::nullopt;
         }
 
+        return FActorRef{Handle};
+    };
+    // A decal owns its component and can be moved with the ordinary actor transform API.
+    World["SpawnDecal"] = [this](const Core::FString& Name, const Core::FString& TexturePath, const FTransform& Transform, const FVector& Extent) -> sol::optional<FActorRef> {
+        if (TexturePath.empty() || !Extent.IsFinite() || Extent.x <= 0 || Extent.y <= 0 || Extent.z <= 0 || mWorld.GetAssets() == nullptr) {
+            return sol::nullopt;
+        }
+        auto* DecalActor{CoreUObject::Cast<Engine::ADecalActor>(mWorld.SpawnActor(Engine::ADecalActor::StaticClass()))};
+        if (DecalActor == nullptr) { return sol::nullopt; }
+        const auto Handle{CoreUObject::MakeObjectRef<Engine::AActor>(DecalActor)};
+        auto* Decal{DecalActor->GetDecalComponent()};
+        if (Decal == nullptr || !DecalActor->SetName(Name) || !DecalActor->SetActorTransform(Transform) || !Decal->SetExtent(Extent) || !Decal->SetTexturePath(TexturePath)) {
+            mWorld.DestroyActor(Handle);
+            return sol::nullopt;
+        }
+        Decal->SetSortOrder(100);
         return FActorRef{Handle};
     };
     // 이름이 Prefix로 시작하는 살아 있는 액터를 배열로 돌려줍니다. 예: World.FindActorsByPrefix("NPC_")
