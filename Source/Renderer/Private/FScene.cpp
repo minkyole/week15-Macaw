@@ -248,6 +248,9 @@ namespace Renderer {
             mPrimitives.push_back(std::move(Primitive));
         }
 
+        // 교체된 프록시는 정점 방식이 달라질 수 있으므로 어느 쪽이든 다시 모읍니다.
+        mMovableCastersDirty = true;
+
         if (CasterChanged) {
             mCasterRevision = Core::FRevision::Next();
         }
@@ -288,7 +291,10 @@ namespace Renderer {
             }
         }
 
-        Primitive.mMoved = true;
+        if (!Primitive.mMoved) {
+            Primitive.mMoved = true;
+            mMovableCastersDirty = true;
+        }
     }
 
     /**
@@ -354,6 +360,7 @@ namespace Renderer {
 
         mPrimitives.pop_back();
         mIndices.erase(Position);
+        mMovableCastersDirty = true;
     }
 
     /**
@@ -368,6 +375,25 @@ namespace Renderer {
      */
     const Core::TArray<Renderer::FScenePrimitive>& Renderer::FScene::GetPrimitives() const {
         return mPrimitives;
+    }
+
+    /**
+     * @brief 움직이는 캐스터의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetMovableCasters() const {
+        if (mMovableCastersDirty) {
+            mMovableCasters.clear();
+
+            for (Index_t Index{}; Index < mPrimitives.size(); ++Index) {
+                if (IsMovableCaster(mPrimitives[Index])) {
+                    mMovableCasters.push_back(Index);
+                }
+            }
+
+            mMovableCastersDirty = false;
+        }
+
+        return mMovableCasters;
     }
 
     /**

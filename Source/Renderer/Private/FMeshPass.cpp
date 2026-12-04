@@ -236,6 +236,13 @@ namespace Renderer {
             for (const Index_t Index : Visibility->GetDrawnPrimitives()) {
                 AddAnyPrimitive(ScenePrimitives[Index]);
             }
+        } else if (CasterMobility == Renderer::EShadowCasterMobility::Movable) {
+            // 움직이는 캐스터 패스는 장면 대부분인 정적 캐스터를 건너뛰고 미리 모은 목록만 돕니다.
+            const auto& ScenePrimitives{Scene.GetPrimitives()};
+
+            for (const Index_t Index : Scene.GetMovableCasters()) {
+                AddAnyPrimitive(ScenePrimitives[Index]);
+            }
         } else {
             for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
                 AddAnyPrimitive(Primitive);

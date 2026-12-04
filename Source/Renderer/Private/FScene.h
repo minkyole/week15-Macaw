@@ -182,6 +182,12 @@ namespace Renderer {
         static bool IsMovableCaster(const Renderer::FScenePrimitive& Primitive);
 
         /**
+         * @brief IsMovableCaster가 true인 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
+         * @details 움직이는 캐스터만 그리는 그림자 패스가 장면 전체를 돌지 않게 하려고 씁니다. 추가·제거·교체·첫 이동 뒤 처음 부를 때 다시 모읍니다.
+         */
+        std::span<const Index_t> GetMovableCasters() const;
+
+        /**
          * @brief 정적 캐스터(IsMovableCaster가 false인 캐스터)의 추가·제거·교체·머티리얼 블렌드 변경을 반영한 리비전입니다.
          * @details 움직이는 캐릭터의 포즈·위치 변화로는 바뀌지 않으므로, 정적 캐스터만 그린 그림자 깊이를 재사용할지 판단하는 데 씁니다.
          * @param[out] StaticCasterCount nullptr가 아니면 정적 캐스터 개수를 받습니다.
@@ -274,6 +280,16 @@ namespace Renderer {
          * @brief 프리미티브 GUID에서 밀집 배열 인덱스로의 조회 맵입니다.
          */
         Core::TMap<Core::FGuid, Index_t, Core::FGuidHash> mIndices{};
+
+        /**
+         * @brief IsMovableCaster가 true인 프리미티브의 장면 배열 위치이며, mMovableCastersDirty면 다음 조회 때 다시 모읍니다.
+         */
+        mutable Core::TArray<Index_t> mMovableCasters{};
+
+        /**
+         * @brief 프리미티브 배열이나 이동 여부가 바뀌어 mMovableCasters를 다시 모아야 하면 true입니다.
+         */
+        mutable bool mMovableCastersDirty{true};
 
         /**
          * @brief 소비 전 누적된 객체 상수 버퍼 갱신 수입니다.
