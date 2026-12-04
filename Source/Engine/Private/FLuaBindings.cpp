@@ -1173,14 +1173,28 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     };
 
     auto Input{Lua.create_named_table("Input")};
-    Input["IsDown"] = [this](Core::EKey Key) {
-        return mFrameInput.IsDown(Key, Core::EInputRoute::Game);
+    BindInput(Input, {});
+}
+
+void FLuaRuntime::BindInput(sol::table& Input, CoreUObject::TObjectRef<Engine::AActor> Owner) {
+    Input["IsDown"] = [this, Owner](Core::EKey Key) {
+        return CanReadInput(Owner) && mFrameInput.IsDown(Key, Core::EInputRoute::Game);
     };
-    Input["WasPressed"] = [this](Core::EKey Key) {
-        return mFrameInput.WasPressed(Key, Core::EInputRoute::Game);
+    Input["WasPressed"] = [this, Owner](Core::EKey Key) {
+        return CanReadInput(Owner) && mFrameInput.WasPressed(Key, Core::EInputRoute::Game);
     };
-    Input["GetMouseDelta"] = [this] {
-        const auto Delta{mFrameInput.GetMouseDelta(Core::EInputRoute::Game)};
+    Input["GetMouseDelta"] = [this, Owner] {
+        const FVector2 Delta{CanReadInput(Owner) ? mFrameInput.GetMouseDelta(Core::EInputRoute::Game) : FVector2{}};
         return std::tuple{Delta.x, Delta.y};
     };
+}
+
+bool FLuaRuntime::CanReadInput(CoreUObject::TObjectRef<Engine::AActor> Owner) const {
+    if (mWorld.GetNetMode() != Engine::ENetMode::ListenServer) {
+        return true;
+    }
+
+    const auto* Actor{Owner.Get()};
+    const auto* Controller{mWorld.GetFirstPlayerController()};
+    return Actor != nullptr && Controller != nullptr && (Actor == Controller || Actor == Controller->GetPawn());
 }
