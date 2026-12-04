@@ -10,7 +10,9 @@
 
 using namespace Engine;
 
-ULuaScriptComponent::ULuaScriptComponent() = default;
+ULuaScriptComponent::ULuaScriptComponent() {
+    GetPrimaryComponentTick().SetCanEverTick(true);
+}
 ULuaScriptComponent::~ULuaScriptComponent() = default;
 
 void ULuaScriptComponent::BeginPlay() {

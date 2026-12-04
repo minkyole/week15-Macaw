@@ -47,8 +47,11 @@ namespace Engine {
 			TaskLevel->mActiveManager = this;
 			mTaskLevels.push_back(TaskLevel);
 
+			// 실행할 수 없는 Tick은 후보에서 바로 뺍니다. 빈 Tick 수만 개로 후보 배열과 색인 맵을 매 프레임 만들지 않기 위해서입니다.
 			for (Engine::FTickFunction* Function : TaskLevel->mRegisteredTicks) {
-				Candidates.push_back(Function);
+				if (Function->mCanEverTick && Function->mTickEnabled) {
+					Candidates.push_back(Function);
+				}
 			}
 		}
 

@@ -26,7 +26,9 @@ namespace Engine {
 		constexpr float DegreesToRadians = 3.14159265358979323846f / 180.0f;
 	}
 
-	ATestCharacter::ATestCharacter() = default;
+	ATestCharacter::ATestCharacter() {
+		GetPrimaryActorTick().SetCanEverTick(true);
+	}
 
 	ATestCharacter::~ATestCharacter() = default;
 
