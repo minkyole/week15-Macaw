@@ -256,8 +256,9 @@ void FLevelEditorToolkit::Draw(float DeltaTime) {
     mAssetEditors->Draw(DeltaTime);
     mDrawers->Draw(DeltaTime);
     mBrowser->DrawDragPreview();
+    mShell->DrawVersionControl();
 
-    if (mCloseRequested) {
+    if (mCloseRequested && !mShell->IsVersionControlBusy()) {
         mCloseRequested = false;
         mCommands->RequestExit();
     }

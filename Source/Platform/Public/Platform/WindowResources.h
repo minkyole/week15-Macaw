@@ -87,3 +87,4 @@
 #define MacawContentIconNoticeResource 312
 #define MacawContentLuaIconResource 313
 #define MacawContentParticleSystemIconResource 314
+#define MacawEditorVersionControlResource 315
