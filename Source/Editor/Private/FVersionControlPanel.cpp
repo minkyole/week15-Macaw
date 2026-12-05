@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <fstream>
 #include <memory>
 #include <ranges>
 #include <string_view>
@@ -228,6 +229,9 @@ void FVersionControlPanel::Start(const std::filesystem::path& Directory, const c
     mMessage.clear();
     mDiff.clear();
     mAction = Action;
+    if (mAction == "PublishTree") {
+        mPublishStarted = std::filesystem::file_time_type::clock::now();
+    }
     try {
         mOperation = std::async(std::launch::async, [Directory, Command = mAction, Argument = std::move(Argument), Store = std::string{mStore.data()}]() {
             return RunOperation(Directory, Command, Argument, Store);
@@ -267,6 +271,9 @@ void FVersionControlPanel::Finish() {
         if (mAction == "CreateBranch" && !mFailed) {
             mBranchName.fill('\0');
         }
+        if (mAction == "PlanAssets" && !mFailed && !mMessage.empty() && !mMessage.starts_with("0 assets (")) {
+            Confirm("PublishTree", mPlannedFolder, mMessage + "\n\nPublish these assets to the configured store?");
+        }
         mSnapshot.Swap(State);
     } catch (const std::exception& Error) {
         mFailed = true;
@@ -274,7 +281,7 @@ void FVersionControlPanel::Finish() {
     }
 }
 
-bool FVersionControlPanel::Draw(const std::filesystem::path& Directory, const std::filesystem::path& SelectedAsset, bool CanWrite) {
+bool FVersionControlPanel::Draw(const std::filesystem::path& Directory, const std::filesystem::path& ContentRoot, const std::filesystem::path& SelectedAsset, bool CanWrite) {
     if (mOpening) {
         mOpening = false;
         ImGui::OpenPopup("Project Version Control");
@@ -318,6 +325,18 @@ bool FVersionControlPanel::Draw(const std::filesystem::path& Directory, const st
     }
     if (IsBusy()) {
         ImGui::TextDisabled("Version control operation in progress...");
+        if (mAction == "PublishTree" && *Root) {
+            const auto Progress{Core::FilePath::FromUtf8(Root) / ".macaw-assets/PublishProgress.txt"};
+            std::error_code TimeError{};
+            const auto Modified{std::filesystem::last_write_time(Progress, TimeError)};
+            if (!TimeError && Modified >= mPublishStarted) {
+                std::ifstream Input{Progress, std::ios::binary};
+                std::string Current{};
+                if (std::getline(Input, Current)) {
+                    ImGui::TextWrapped("%s", Current.c_str());
+                }
+            }
+        }
     } else if (*Error) {
         ImGui::TextWrapped("%s", Error);
         if (Flag(mSnapshot, "CanInit") && Button("Initialize Git", CanWrite)) {
@@ -354,7 +373,7 @@ bool FVersionControlPanel::Draw(const std::filesystem::path& Directory, const st
             ImGui::EndTabItem();
         }
         if (Flag(mSnapshot, "HasDriveTool") && ImGui::BeginTabItem("Drive Assets")) {
-            DrawAssets(Directory, SelectedAsset, CanWrite);
+            DrawAssets(Directory, ContentRoot, SelectedAsset, CanWrite);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -515,24 +534,42 @@ void FVersionControlPanel::DrawBranches(const std::filesystem::path& Directory, 
     }
 }
 
-void FVersionControlPanel::DrawAssets(const std::filesystem::path& Directory, const std::filesystem::path& SelectedAsset, bool CanWrite) {
+void FVersionControlPanel::DrawAssets(const std::filesystem::path& Directory, const std::filesystem::path& ContentRoot, const std::filesystem::path& SelectedAsset, bool CanWrite) {
     const bool WriteNow{CanWrite && !IsBusy() && !Flag(mSnapshot, "Merging") && !AnyChange(mSnapshot, "Conflict")};
-    InputRow("Drive Store", "##DriveStore", mStore.data(), mStore.size());
-    InputRow("Asset Path", "##AssetPath", mAssetPath.data(), mAssetPath.size());
-
     const auto Root{Core::FilePath::FromUtf8(Text(mSnapshot, "Root"))};
+    const auto Content{Core::FilePath::ToGenericUtf8(ContentRoot.lexically_relative(Root))};
+    const bool HasStore{mStore.front() != '\0'};
+    if (Button("Publish Project Assets...", WriteNow && HasStore && !Content.empty() && !Content.starts_with(".."))) {
+        mPlannedFolder = Content;
+        Start(Directory, "PlanAssets", mPlannedFolder);
+    }
+    ImGui::SameLine();
+    if (Button("Restore Checkout Assets", WriteNow && HasStore && Flag(mSnapshot, "HasManifest"))) {
+        Start(Directory, "RestoreAssets");
+    }
+
+    ImGui::BeginDisabled(IsBusy());
+    InputRow("Drive Store", "##DriveStore", mStore.data(), mStore.size());
+    InputRow("File or Folder", "##AssetPath", mAssetPath.data(), mAssetPath.size());
     const auto Relative{SelectedAsset.lexically_relative(Root)};
     const auto Path{Core::FilePath::ToGenericUtf8(Relative)};
-    if (Button("Use Content Browser Selection", !SelectedAsset.empty() && !Path.starts_with("..") && Path.size() < mAssetPath.size() && Core::FilePath::ToLower(Relative.extension()) == L".masset")) {
+    std::error_code Error{};
+    const bool AssetOrFolder{Core::FilePath::ToLower(Relative.extension()) == L".masset" || std::filesystem::is_directory(SelectedAsset, Error)};
+    if (Button("Use Content Browser Selection", !SelectedAsset.empty() && !Path.empty() && !Path.starts_with("..") && Path.size() < mAssetPath.size() && AssetOrFolder)) {
         mAssetPath.fill('\0');
         std::ranges::copy(Path, mAssetPath.begin());
     }
-    if (Button("Restore Checkout Assets", WriteNow && Flag(mSnapshot, "HasManifest") && mStore.front() != '\0')) {
-        Start(Directory, "RestoreAssets");
-    }
+    ImGui::EndDisabled();
     ImGui::SameLine();
-    if (Button("Publish Asset Version", WriteNow && mAssetPath.front() != '\0' && mStore.front() != '\0')) {
-        Confirm("PublishAsset", mAssetPath.data(), "Publish this asset to the configured store and update the manifest?");
+    const auto Input{Core::FilePath::FromUtf8(mAssetPath.data())};
+    const bool IsAsset{Core::FilePath::ToLower(Input.extension()) == L".masset"};
+    if (Button(IsAsset ? "Publish File..." : "Publish Folder...", WriteNow && HasStore && !Input.empty())) {
+        if (IsAsset) {
+            Confirm("PublishAsset", mAssetPath.data(), "Publish this asset to the configured store and update the manifest?");
+        } else {
+            mPlannedFolder = Core::FilePath::ToGenericUtf8(Input);
+            Start(Directory, "PlanAssets", mPlannedFolder);
+        }
     }
     ImGui::TextDisabled("Stage ProjectAssets.json and any new .gitignore entry before committing.");
 }
@@ -551,10 +588,12 @@ void FVersionControlPanel::DrawConfirmation(const std::filesystem::path& Directo
         return;
     }
 
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 520.0f);
     ImGui::TextUnformatted(mConfirmMessage.c_str());
     if (!mConfirmArgument.empty()) {
         ImGui::TextUnformatted(mConfirmArgument.c_str());
     }
+    ImGui::PopTextWrapPos();
     if (Button("Confirm", mConfirmAction != nullptr && CanWrite && !IsBusy())) {
         Start(Directory, mConfirmAction, mConfirmArgument);
         mConfirmAction = nullptr;

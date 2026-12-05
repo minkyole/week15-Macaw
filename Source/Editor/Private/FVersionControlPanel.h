@@ -15,7 +15,7 @@ namespace Editor {
         void Open();
         bool IsOpen() const;
         bool IsBusy() const;
-        bool Draw(const std::filesystem::path& Directory, const std::filesystem::path& SelectedAsset, bool CanWrite);
+        bool Draw(const std::filesystem::path& Directory, const std::filesystem::path& ContentRoot, const std::filesystem::path& SelectedAsset, bool CanWrite);
 
     private:
         void Start(const std::filesystem::path& Directory, const char* Action, std::string Argument = {});
@@ -24,7 +24,7 @@ namespace Editor {
         void DrawConfirmation(const std::filesystem::path& Directory, bool CanWrite);
         void DrawChanges(const std::filesystem::path& Directory, bool CanWrite);
         void DrawBranches(const std::filesystem::path& Directory, bool CanWrite);
-        void DrawAssets(const std::filesystem::path& Directory, const std::filesystem::path& SelectedAsset, bool CanWrite);
+        void DrawAssets(const std::filesystem::path& Directory, const std::filesystem::path& ContentRoot, const std::filesystem::path& SelectedAsset, bool CanWrite);
 
     private:
         rapidjson::Document mSnapshot{};
@@ -34,9 +34,11 @@ namespace Editor {
         std::string mDiff{};
         std::string mSelectedFile{};
         std::string mSelectedBranch{};
+        std::string mPlannedFolder{};
         const char* mConfirmAction{};
         std::string mConfirmArgument{};
         std::string mConfirmMessage{};
+        std::filesystem::file_time_type mPublishStarted{};
         std::array<char, 2048> mCommitText{};
         std::array<char, 256> mBranchName{};
         std::array<char, 1024> mAssetPath{};

@@ -91,11 +91,16 @@ def Apply(Root, Action, Value, Store):
             return Git(Root, "switch", "--no-overwrite-ignore", "--track", "--", Value)
         return Git(Root, "switch", "--no-overwrite-ignore", "--no-guess", "--", Value.removeprefix("refs/heads/"))
 
-    if Action in ("PublishAsset", "RestoreAssets"):
+    if Action in ("PublishAsset", "RestoreAssets", "PlanAssets", "PublishTree"):
         Tool = Root / "Scripts/ProjectAssets.py"
         if not Tool.is_file():
             raise ValueError("This checkout does not contain Scripts/ProjectAssets.py.")
-        Arguments = ["publish", "--register", "--", Value] if Action == "PublishAsset" else ["sync"]
+        Arguments = {
+            "PublishAsset": ["publish", "--register", "--", Value],
+            "RestoreAssets": ["sync"],
+            "PlanAssets": ["plan-tree", "--", Value],
+            "PublishTree": ["publish-tree", "--", Value],
+        }[Action]
         return Run([sys.executable, "-X", "utf8", str(Tool), "--store", Store, *Arguments], Root)
 
     if Action == "Commit" and not Value.strip():
