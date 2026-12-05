@@ -1,4 +1,4 @@
--- Village120의 NPC_01은 State Tree로 순찰합니다. 다른 NPC는 기존 제자리 동작을 사용합니다.
+-- Village120과 WesternDesertTown의 NPC_01은 State Tree로 순찰합니다. 다른 NPC는 기존 제자리 동작을 사용합니다.
 -- AI 팀원이 State Tree로 바꿀 때도 아래 "계약"은 그대로 지켜 주세요(팀 공유 페이지 "CrowdGame 구현 정리"의 팀 계약).
 --   1. BeginPlay에서 Shared.Game.Register(Actor, "NPC")로 등록한다.
 --   2. Entry.OnDown / OnGetUp / OnSlapped 콜백을 채운다. 쓰러진 동안(Shared.Game.IsDown(Entry))은 움직이지 않는다.
@@ -110,7 +110,8 @@ function BeginPlay()
         end
     end
 
-    if Actor:GetName() == "NPC_01" and World.GetName() == "Village120" then
+    local MapName = World.GetName()
+    if Actor:GetName() == "NPC_01" and (MapName == "Village120" or MapName == "WesternDesertTown") then
         Loop = IdleAnimation
         Patrol = Actor:StartPatrolStateTree(
             Vector.new(-2, 0, 0),
