@@ -430,7 +430,14 @@ namespace Engine {
      * @brief 다른 컴포넌트와 겹칠 때 겹침 이벤트를 만들지 설정합니다.
      */
     void Engine::UPrimitiveComponent::SetGenerateOverlapEvents(bool Generate) {
+        if (mGenerateOverlapEvents == Generate) {
+            return;
+        }
+
         mGenerateOverlapEvents = Generate;
+
+        // 월드가 캐시한 겹침 후보 목록을 다음 갱신 때 다시 모으게 합니다.
+        Engine::UWorld::MarkRaycastStructureChanged();
     }
 
     /**

@@ -1723,37 +1723,23 @@ namespace Engine {
         if (mPhysicsScene != nullptr) {
             Core::TArray<PhysicsRuntime::FBodyInstance*> Bodies{};
 
-			for (Engine::ULevel* Level : GetActiveLevels()) {
-				if (Level == nullptr) {
+			for (Engine::UPrimitiveComponent* Primitive : GetOverlapCandidates()) {
+				if (!Primitive->ComponentOverlapMulti(Bodies)) {
 					continue;
 				}
 
-				for (const auto& Actor : Level->GetActors()) {
-					if (Actor->IsPendingDestroy()) {
+				for (const PhysicsRuntime::FBodyInstance* Body : Bodies) {
+					Engine::UPrimitiveComponent* Other{Body->GetOwnerComponent()};
+
+					if (Other == nullptr || Other == Primitive || !Other->GetGenerateOverlapEvents() || Other->GetOwner() == Primitive->GetOwner()) {
 						continue;
 					}
 
-					for (const auto& Component : Actor->GetComponents()) {
-						Engine::UPrimitiveComponent* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(Component.get())};
+					// 두 컴포넌트의 쿼리에서 같은 쌍이 나오므로 순서를 고정해 한 번만 남깁니다.
+					FOverlapPair Pair{std::less<>{}(Primitive, Other) ? FOverlapPair{Primitive, Other} : FOverlapPair{Other, Primitive}};
 
-						if (Primitive == nullptr || !Primitive->GetGenerateOverlapEvents() || !Primitive->ComponentOverlapMulti(Bodies)) {
-							continue;
-						}
-
-						for (const PhysicsRuntime::FBodyInstance* Body : Bodies) {
-							Engine::UPrimitiveComponent* Other{Body->GetOwnerComponent()};
-
-							if (Other == nullptr || Other == Primitive || !Other->GetGenerateOverlapEvents() || Other->GetOwner() == Primitive->GetOwner()) {
-								continue;
-							}
-
-							// 두 컴포넌트의 쿼리에서 같은 쌍이 나오므로 순서를 고정해 한 번만 남깁니다.
-							FOverlapPair Pair{std::less<>{}(Primitive, Other) ? FOverlapPair{Primitive, Other} : FOverlapPair{Other, Primitive}};
-
-							if (std::find(Current.begin(), Current.end(), Pair) == Current.end()) {
-								Current.push_back(std::move(Pair));
-							}
-						}
+					if (std::find(Current.begin(), Current.end(), Pair) == Current.end()) {
+						Current.push_back(std::move(Pair));
 					}
 				}
 			}
@@ -1802,6 +1788,42 @@ namespace Engine {
         }
     }
 
+    /**
+     * @brief 구성 리비전이 바뀌었을 때만 활성 레벨을 순회해 겹침 이벤트를 켠 프리미티브를 다시 모읍니다.
+     */
+    const Core::TArray<Engine::UPrimitiveComponent*>& Engine::UWorld::GetOverlapCandidates() {
+        const Uint64 StructureRevision{GRaycastStructureRevision.load(std::memory_order_relaxed)};
+
+        if (mOverlapBuiltRevision == StructureRevision) {
+            return mOverlapCandidates;
+        }
+
+        mOverlapCandidates.clear();
+
+        for (Engine::ULevel* Level : GetActiveLevels()) {
+            if (Level == nullptr) {
+                continue;
+            }
+
+            for (const auto& Actor : Level->GetActors()) {
+                if (Actor->IsPendingDestroy()) {
+                    continue;
+                }
+
+                for (const auto& Component : Actor->GetComponents()) {
+                    // 기존 순회와 같은 순서로 모아, 겹침 쌍과 이벤트 순서가 예전과 같게 합니다.
+                    if (Engine::UPrimitiveComponent* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(Component.get())}; Primitive != nullptr && Primitive->GetGenerateOverlapEvents()) {
+                        mOverlapCandidates.push_back(Primitive);
+                    }
+                }
+            }
+        }
+
+        mOverlapBuiltRevision = StructureRevision;
+
+        return mOverlapCandidates;
+    }
+
 	void Engine::UWorld::SyncInitialOverlaps() {
 		using FOverlapPair = std::pair<CoreUObject::TObjectRef<Engine::UPrimitiveComponent>, CoreUObject::TObjectRef<Engine::UPrimitiveComponent>>;
 
@@ -1813,36 +1835,22 @@ namespace Engine {
 
 		Core::TArray<PhysicsRuntime::FBodyInstance*> Bodies{};
 
-		for (Engine::ULevel* Level : GetActiveLevels()) {
-			if (Level == nullptr) {
+		for (Engine::UPrimitiveComponent* Primitive : GetOverlapCandidates()) {
+			if (!Primitive->ComponentOverlapMulti(Bodies)) {
 				continue;
 			}
 
-			for (const auto& Actor : Level->GetActors()) {
-				if (Actor->IsPendingDestroy()) {
+			for (const PhysicsRuntime::FBodyInstance* Body : Bodies) {
+				Engine::UPrimitiveComponent* Other{Body->GetOwnerComponent()};
+
+				if (Other == nullptr || Other == Primitive || !Other->GetGenerateOverlapEvents() || Other->GetOwner() == Primitive->GetOwner()) {
 					continue;
 				}
 
-				for (const auto& Component : Actor->GetComponents()) {
-					Engine::UPrimitiveComponent* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(Component.get())};
+				FOverlapPair Pair{std::less<>{}(Primitive, Other) ? FOverlapPair{Primitive, Other} : FOverlapPair{Other, Primitive}};
 
-					if (Primitive == nullptr || !Primitive->GetGenerateOverlapEvents() || !Primitive->ComponentOverlapMulti(Bodies)) {
-						continue;
-					}
-
-					for (const PhysicsRuntime::FBodyInstance* Body : Bodies) {
-						Engine::UPrimitiveComponent* Other{Body->GetOwnerComponent()};
-
-						if (Other == nullptr || Other == Primitive || !Other->GetGenerateOverlapEvents() || Other->GetOwner() == Primitive->GetOwner()) {
-							continue;
-						}
-
-						FOverlapPair Pair{std::less<>{}(Primitive, Other) ? FOverlapPair{Primitive, Other} : FOverlapPair{Other, Primitive}};
-
-						if (std::find(mOverlaps.begin(), mOverlaps.end(), Pair) == mOverlaps.end()) {
-							mOverlaps.push_back(std::move(Pair));
-						}
-					}
+				if (std::find(mOverlaps.begin(), mOverlaps.end(), Pair) == mOverlaps.end()) {
+					mOverlaps.push_back(std::move(Pair));
 				}
 			}
 		}
