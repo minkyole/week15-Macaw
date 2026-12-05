@@ -7,6 +7,7 @@
 #pragma once
 
 #include "FClientSession.h"
+#include "RoomBrowser.h"
 #include "Core/FEditorPlayChannel.h"
 #include "Core/FrameTimer.h"
 #include "Engine/Engine.h"
@@ -100,7 +101,17 @@ namespace Game {
          * @note 단독 실행 장면에는 활성 카메라가 있어야 합니다.
          */
         bool Initialize(const Game::FLaunchOptions& Options, Core::FString& Error);
-        bool LoadNetworkWorld(const Game::FLaunchOptions& Options, Core::FString& Scene, Core::FString& Error);
+        bool StartStandalone(const Core::FString& Scene, Core::FString& Error);
+        bool OpenNetworkConnection(std::string_view Endpoint, Core::FString& Error);
+        bool LoadNetworkScene(std::string_view Offer, Core::FString& Error);
+        void ClearGameWorld();
+        void LeaveRoom(Core::FString Reason);
+
+        bool RunRoomBrowserFrame(Core::FTime DeltaTime, Core::FString& Error);
+        void HandleRoomCommand(const Game::FRoomBrowser::FCommand& Command);
+        void PollRoomBrowser();
+        void ResetRoomConnection();
+        void ShowLoadingFrame(const Core::FString& Message);
 
         /**
          * @brief 오류를 기록하고 오류 대화상자를 표시합니다.
@@ -152,6 +163,12 @@ namespace Game {
 
         Game::FNetDriver mNetDriver{};
         std::unique_ptr<Game::FNetConnection> mServerConnection{};
+        Game::FRoomBrowser mRoomBrowser{};
+        Engine::FWidgetDrawList mMenuDrawList{};
+        std::chrono::steady_clock::time_point mRoomDeadline{};
+        Game::ENetMessage mRoomRequest{};
+        Core::FString mConnectedEndpoint{};
+        bool mIsRoomConnection{};
         Game::FClientSession mClientSession{};
         Core::FEditorPlayChannel mEditorChannel{};
         Core::FEditorPlayChannel::FWorldSnapshot mServerWorld{};

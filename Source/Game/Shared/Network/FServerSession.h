@@ -1,11 +1,13 @@
 #pragma once
 
 #include "CoreUObject/TObjectRef.h"
+#include "Engine/FWorldHandle.h"
 #include "Network/NetProtocol.h"
 #include "Network/NetTransport.h"
 
 #include <chrono>
 #include <deque>
+#include <optional>
 #include <vector>
 
 namespace Engine {
@@ -60,6 +62,7 @@ namespace Game {
             Core::TArray<Game::FServerSession::FPawnChannel> mPawnChannels{};
             Uint32 mNextPawnChannelId{1};
             Uint32 mReplicatedPawnChannelId{};
+            std::optional<Uint8> mLastLobbyState{};
         };
 
     public:
@@ -69,13 +72,26 @@ namespace Game {
         FServerSession& operator=(const FServerSession&) = delete;
 
     public:
+        bool Start(Engine::FWorldHandle World, Core::FString& Error);
         bool Listen(const Game::FLaunchOptions& Options, Core::FString& Error);
         std::uint16_t GetListenPort() const;
+        std::size_t GetPlayerCount() const;
+        bool HasConnections() const;
+        bool IsJoinable() const;
+        bool ShouldReturnToLobby() const;
+        void ConfigureLobby(const Core::FString& LobbyScene, const Core::FString& MatchScene);
+        bool Travel(Engine::FWorldHandle World, Core::FString& Error);
+        void CancelTravel();
+        bool Admit(std::unique_ptr<Game::FNetConnection>& Connection, Core::FString& Error);
+
         bool Tick(float DeltaTime, Core::FString& Error);
         bool ReplicatePawns(Core::FString& Error);
 
     private:
         bool RefreshMap(Core::FString& Error);
+        bool OfferLogin(Game::FServerSession::FPeer& Peer, const Engine::UWorld& World, Core::FString& Error);
+        Uint64 GetRoomHost() const;
+        bool CanStartMatch() const;
         bool ReplicatePeerPawns(Game::FServerSession::FPeer& Peer, std::span<const Game::FPawnState> Pawns, Uint64 ServerTimeMicroseconds, Core::FString& Error);
         bool PollPeer(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
@@ -92,15 +108,20 @@ namespace Game {
         Engine::UEngine& mEngine;
         const Engine::FProject& mProject;
         Game::FNetDriver mDriver{};
+        Engine::FWorldHandle mWorldHandle{};
         std::vector<Game::FServerSession::FPeer> mPeers{};
         std::chrono::steady_clock::time_point mPawnSnapshotOrigin{};
         std::chrono::steady_clock::time_point mNextPawnSnapshot{};
         Core::FString mMapOffer{};
+        Core::FString mLobbyScene{};
+        Core::FString mMatchScene{};
         Uint64 mGeneration{};
         Uint64 mLastPlayerId{};
         float mMoveAccumulator{};
         bool mHasLocalPlayer{};
         bool mHasLuaNetworkGame{};
+        bool mIsLobby{};
+        bool mMatchStarting{};
     };
 
 }

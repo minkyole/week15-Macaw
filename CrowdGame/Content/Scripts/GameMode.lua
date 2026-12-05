@@ -1125,15 +1125,21 @@ end
 function BeginPlay()
     if NetMode == "Client" then return end
     Config.IsLobby = World.FindActor("Lobby") ~= nil
+    local RoomLobbyScene = NetworkAuthority and World.GetSessionValue("Macaw.MultiplayerLobbyScene")
     if Config.IsLobby then
         Config.PlayerRole = "Hunter"
         Config.BotHiders = 0
         Shared.Lobby = {InputBlocked = false}
+        if RoomLobbyScene then Shared.NetworkGame = Game.Network end
     else
         Shared.Lobby = nil
         ApplyLobbySettings()
         if NetworkAuthority then
             Config.BotHiders = 0
+            if RoomLobbyScene then
+                Config.LobbyScene = RoomLobbyScene
+                Config.Rounds = Config.Rounds or 3
+            end
             Shared.NetworkGame = Game.Network
         end
     end
