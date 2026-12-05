@@ -229,7 +229,15 @@ namespace Renderer {
             // 같은 GUID의 프록시를 교체할 때 기존 렌더 항목의 GPU 버퍼를 재사용합니다.
             CasterChanged = CasterChanged || IsShadowCaster(*Primitive.mProxy);
             StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
+            const Uint32 PreviousListFlags{GetListFlags(Primitive)};
             Primitive.mProxy = std::move(Proxy);
+
+            // 스킨 캐시 출력은 스키닝 프록시에만 있어야 스킨 캐시가 스키닝 목록만 돌아도 됩니다.
+            if (Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Primitive.mProxy) == nullptr) {
+                Primitive.mSkinCache.mValid = false;
+            }
+
+            mPrimitiveListsDirty = mPrimitiveListsDirty || GetListFlags(Primitive) != PreviousListFlags;
             StaticCasterChanged = StaticCasterChanged || (IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive));
             Primitive.mShadowRevision = Core::FRevision::Next();
             Primitive.mLandscapeHeightmapConstants = std::move(LandscapeHeightmapConstants);
@@ -246,10 +254,8 @@ namespace Renderer {
             StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
             mIndices.emplace(Id, mPrimitives.size());
             mPrimitives.push_back(std::move(Primitive));
+            mPrimitiveListsDirty = true;
         }
-
-        // 교체된 프록시는 정점 방식이 달라질 수 있으므로 어느 쪽이든 다시 모읍니다.
-        mMovableCastersDirty = true;
 
         if (CasterChanged) {
             mCasterRevision = Core::FRevision::Next();
@@ -293,7 +299,7 @@ namespace Renderer {
 
         if (!Primitive.mMoved) {
             Primitive.mMoved = true;
-            mMovableCastersDirty = true;
+            mPrimitiveListsDirty = true;
         }
     }
 
@@ -360,7 +366,7 @@ namespace Renderer {
 
         mPrimitives.pop_back();
         mIndices.erase(Position);
-        mMovableCastersDirty = true;
+        mPrimitiveListsDirty = true;
     }
 
     /**
@@ -381,19 +387,95 @@ namespace Renderer {
      * @brief 움직이는 캐스터의 장면 배열 위치를 반환합니다.
      */
     std::span<const Index_t> Renderer::FScene::GetMovableCasters() const {
-        if (mMovableCastersDirty) {
-            mMovableCasters.clear();
+        RefreshPrimitiveLists();
+        return mMovableCasters;
+    }
 
-            for (Index_t Index{}; Index < mPrimitives.size(); ++Index) {
-                if (IsMovableCaster(mPrimitives[Index])) {
-                    mMovableCasters.push_back(Index);
-                }
-            }
+    /**
+     * @brief 지형 프리미티브의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetLandscapePrimitives() const {
+        RefreshPrimitiveLists();
+        return mLandscapes;
+    }
 
-            mMovableCastersDirty = false;
+    /**
+     * @brief 스키닝 프록시 프리미티브의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetSkinnedPrimitives() const {
+        RefreshPrimitiveLists();
+        return mSkinned;
+    }
+
+    /**
+     * @brief 그림자 캐스터 개수를 반환합니다.
+     */
+    Uint32 Renderer::FScene::GetShadowCasterCount() const {
+        RefreshPrimitiveLists();
+        return mShadowCasterCount;
+    }
+
+    namespace {
+        constexpr Uint32 MovableCasterFlag{1u << 0};
+        constexpr Uint32 LandscapeFlag{1u << 1};
+        constexpr Uint32 SkinnedFlag{1u << 2};
+        constexpr Uint32 ShadowCasterFlag{1u << 3};
+    }
+
+    Uint32 Renderer::FScene::GetListFlags(const Renderer::FScenePrimitive& Primitive) {
+        const Engine::FPrimitiveSceneProxy& Proxy{*Primitive.mProxy};
+        Uint32 Flags{};
+
+        if (IsMovableCaster(Primitive)) {
+            Flags |= MovableCasterFlag;
         }
 
-        return mMovableCasters;
+        if (Proxy.GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
+            Flags |= LandscapeFlag;
+        }
+
+        if (Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(Proxy) != nullptr) {
+            Flags |= SkinnedFlag;
+        }
+
+        if (IsShadowCaster(Proxy)) {
+            Flags |= ShadowCasterFlag;
+        }
+
+        return Flags;
+    }
+
+    void Renderer::FScene::RefreshPrimitiveLists() const {
+        if (!mPrimitiveListsDirty) {
+            return;
+        }
+
+        mMovableCasters.clear();
+        mLandscapes.clear();
+        mSkinned.clear();
+        mShadowCasterCount = 0;
+
+        for (Index_t Index{}; Index < mPrimitives.size(); ++Index) {
+            const Uint32 Flags{GetListFlags(mPrimitives[Index])};
+
+            if ((Flags & MovableCasterFlag) != 0) {
+                mMovableCasters.push_back(Index);
+            }
+
+            if ((Flags & LandscapeFlag) != 0) {
+                mLandscapes.push_back(Index);
+            }
+
+            if ((Flags & SkinnedFlag) != 0) {
+                mSkinned.push_back(Index);
+            }
+
+            if ((Flags & ShadowCasterFlag) != 0) {
+                ++mShadowCasterCount;
+            }
+        }
+
+        mPrimitiveListsDirty = false;
     }
 
     /**

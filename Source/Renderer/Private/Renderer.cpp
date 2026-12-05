@@ -2326,15 +2326,20 @@ namespace Renderer {
         bool HasLandscape{};
         bool HasLandscapeHoles{};
 
-        for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
-            const Engine::EVertexFactoryType FactoryType{Primitive.GetVertexFactoryType()};
-            HasSkinned |= FactoryType == Engine::EVertexFactoryType::Skinned;
-            HasSkinCached |= FactoryType == Engine::EVertexFactoryType::SkinCached;
-            HasLandscape |= FactoryType == Engine::EVertexFactoryType::Landscape && Primitive.mLandscapeHoleMask == nullptr;
-            HasLandscapeHoles |= Primitive.mLandscapeHoleMask != nullptr;
+        // 그림자 맵이 없으면 깊이 셰이더가 필요 없습니다. 스키닝·스킨 캐시 정점은 스키닝 목록에만, 구멍 마스크는 지형에만 있으므로 두 목록만 봅니다.
+        if (!Maps.empty()) {
+            const auto& Primitives{Scene.GetPrimitives()};
 
-            if (HasSkinned && HasSkinCached && HasLandscape && HasLandscapeHoles) {
-                break;
+            for (const Index_t Index : Scene.GetSkinnedPrimitives()) {
+                const Engine::EVertexFactoryType FactoryType{Primitives[Index].GetVertexFactoryType()};
+                HasSkinned |= FactoryType == Engine::EVertexFactoryType::Skinned;
+                HasSkinCached |= FactoryType == Engine::EVertexFactoryType::SkinCached;
+            }
+
+            for (const Index_t Index : Scene.GetLandscapePrimitives()) {
+                const bool Holes{Primitives[Index].mLandscapeHoleMask != nullptr};
+                HasLandscape |= !Holes;
+                HasLandscapeHoles |= Holes;
             }
         }
 

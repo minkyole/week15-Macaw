@@ -45,12 +45,11 @@ namespace Renderer {
         Core::TArray<Core::FGuid> ShadowCasters{};
 
         // 컬링 전에 내부 LOD를 모두 결정해야 화면 밖 이웃도 에지 계산에 참여합니다.
-        for (const auto& Primitive : Scene.GetPrimitives()) {
-            const auto& Proxy{*Primitive.mProxy};
-            if (Proxy.GetVertexFactoryType() != Engine::EVertexFactoryType::Landscape) {
-                continue;
-            }
+        // 장면 전체 대신 지형 목록만 돌아, 지형이 없는 장면에서는 순회 비용이 없습니다.
+        const auto& Primitives{Scene.GetPrimitives()};
 
+        for (const Index_t PrimitiveIndex : Scene.GetLandscapePrimitives()) {
+            const auto& Proxy{*Primitives[PrimitiveIndex].mProxy};
             const auto& Landscape{static_cast<const Engine::FLandscapeComponentSceneProxy&>(Proxy)};
             const auto& Location{Landscape.GetTileLocation()};
             FLandscapeTileLod TileLod{ComputeLandscapeLod(Landscape, View)};
