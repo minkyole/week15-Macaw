@@ -33,6 +33,28 @@ namespace Renderer {
      */
     class FScene final : public Engine::FSceneInterface {
     public:
+        struct FPrimitiveVisibilityData {
+        public:
+            explicit FPrimitiveVisibilityData(const Engine::FPrimitiveSceneProxy& Proxy);
+
+        public:
+            const FBox& GetBounds() const;
+            void SetBounds(const FBox& Bounds);
+
+            bool IsMeshPassCandidate() const;
+            bool HasParticles() const;
+            bool CastsShadow() const;
+            bool ReceivesShadow() const;
+
+        private:
+            FBox mBounds{};
+            bool mMesh{};
+            bool mParticles{};
+            bool mCastShadow{};
+            bool mReceiveShadow{};
+        };
+
+    public:
 
         /**
          * @brief FScene의 초기 상태와 전달받은 의존성을 구성합니다.
@@ -146,6 +168,8 @@ namespace Renderer {
          * @return 소유 객체가 유지하는 값의 참조입니다.
          */
         const Core::TArray<Renderer::FScenePrimitive>& GetPrimitives() const;
+
+        std::span<const FPrimitiveVisibilityData> GetPrimitiveVisibilityData() const;
 
         /**
          * @brief 누적 변환 업로드 횟수를 반환하고 카운터를 초기화합니다.
@@ -325,6 +349,7 @@ namespace Renderer {
          * @brief 장면이 소유한 렌더 프리미티브입니다.
          */
         Core::TArray<Renderer::FScenePrimitive> mPrimitives{};
+        Core::TArray<FPrimitiveVisibilityData> mPrimitiveVisibilityData{};
 
         /**
          * @brief 프리미티브 GUID에서 밀집 배열 인덱스로의 조회 맵입니다.

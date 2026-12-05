@@ -63,7 +63,7 @@ namespace Renderer {
         static Core::FStat BuildTime{"render", "View visibility CPU", Core::EStatUnit::Milliseconds};
         const Core::FScopedStatTimer BuildTimer{BuildTime};
 
-        const auto& Primitives{Scene.GetPrimitives()};
+        const auto Primitives{Scene.GetPrimitiveVisibilityData()};
         const Renderer::FViewFrustum Frustum{ViewProjection};
 
         mViewProjection = ViewProjection;
@@ -73,8 +73,8 @@ namespace Renderer {
         mValid = true;
 
         for (Index_t Index{}; Index < Primitives.size(); ++Index) {
-            const Engine::FPrimitiveSceneProxy& Proxy{*Primitives[Index].mProxy};
-            const bool InFrustum{Frustum.Intersects(Proxy.mBounds)};
+            const auto& Primitive{Primitives[Index]};
+            const bool InFrustum{Frustum.Intersects(Primitive.GetBounds())};
             mInFrustum[Index] = InFrustum;
 
             if (InFrustum) {
@@ -82,13 +82,13 @@ namespace Renderer {
             }
 
             // 파티클은 인스턴스마다 경계가 따로 있어 패스가 직접 판정하고, 글자·스프라이트는 메시 패스가 그리지 않습니다.
-            if (Proxy.mParticles != nullptr) {
+            if (Primitive.HasParticles()) {
                 mDrawnPrimitives.push_back(Index);
 
                 continue;
             }
 
-            if (!InFrustum || Proxy.mText.has_value() || Proxy.mSprite.has_value()) {
+            if (!InFrustum || !Primitive.IsMeshPassCandidate()) {
                 continue;
             }
 
