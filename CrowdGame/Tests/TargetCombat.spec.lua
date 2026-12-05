@@ -43,7 +43,7 @@ local env=setmetatable({Shared={},Vector=Vector,Transform=Transform,World={
     Raycast=function(from,dir) if dir.z==-1 then return {IsHit=true,Position=Vector.new(from.x,from.y,0),Distance=from.z} end
         return {IsHit=wall,Distance=0.2} end,
     SpawnDecal=function(name,path,pose,extent)
-        assert(path=='Textures/TargetTaunt.png' and extent.x<extent.y)
+        assert(path=='Textures/TargetTaunt.png' and extent.x>0 and extent.y>0 and extent.z>0)
         local d={valid=true};function d:IsValid() return self.valid end;function d:SetActorTransform(p) self.pose=p end;return d
     end,
     DestroyActor=function(a) a.valid=false;destroyed=destroyed+1 end,
