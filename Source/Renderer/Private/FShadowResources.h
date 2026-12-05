@@ -168,7 +168,8 @@ namespace Renderer {
             FVector mCenter{};
             float mRadius{};
             Core::TArray<Index_t> mStatic{}; ///< 구와 겹치는 정적 캐스터의 장면 배열 위치입니다.
-            Core::TArray<Index_t> mLandscape{}; ///< 이번 프레임 후보 중 지형 컴포넌트의 장면 배열 위치이며, 타일의 지형 LOD 서명을 만들 때 씁니다.
+            Core::FRevision mLandscapeLayout{}; ///< mLandscape를 모을 때의 FScene::GetLandscapeLayoutRevision 값입니다.
+            Core::TArray<Index_t> mLandscape{}; ///< 구와 겹치는 지형 캐스터의 장면 배열 위치이며, 타일의 지형 LOD 서명을 만들 때 씁니다.
             Core::TArray<Index_t> mAll{}; ///< 이번 프레임의 정적·움직이는 후보를 합쳐 오름차순으로 정렬한 위치입니다.
             Uint64 mLastFrame{}; ///< 마지막으로 쓴 mFrameNumber이며 오래 쓰지 않은 광원을 지울 때 봅니다.
         };

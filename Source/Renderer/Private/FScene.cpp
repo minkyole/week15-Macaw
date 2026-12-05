@@ -222,6 +222,7 @@ namespace Renderer {
         const auto Position{mIndices.find(Id)};
         bool CasterChanged{IsShadowCaster(*Proxy)};
         bool StaticCasterChanged{};
+        bool LandscapeChanged{Proxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape};
 
         if (Position != mIndices.end()) {
             Renderer::FScenePrimitive& Primitive{mPrimitives[Position->second]};
@@ -229,6 +230,7 @@ namespace Renderer {
             // 같은 GUID의 프록시를 교체할 때 기존 렌더 항목의 GPU 버퍼를 재사용합니다.
             CasterChanged = CasterChanged || IsShadowCaster(*Primitive.mProxy);
             StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
+            LandscapeChanged = LandscapeChanged || Primitive.mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape;
             const Uint32 PreviousListFlags{GetListFlags(Primitive)};
             Primitive.mProxy = std::move(Proxy);
 
@@ -265,6 +267,10 @@ namespace Renderer {
             mStaticCasterRevision = Core::FRevision::Next();
         }
 
+        if (LandscapeChanged) {
+            mLandscapeRevision = Core::FRevision::Next();
+        }
+
     }
 
     /**
@@ -286,6 +292,10 @@ namespace Renderer {
         Primitive.mProxy->mWorld = World;
         Primitive.mProxy->mBounds = Bounds;
         Primitive.mShadowRevision = Core::FRevision::Next();
+
+        if (Primitive.mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
+            mLandscapeRevision = Core::FRevision::Next();
+        }
 
         Upload(Primitive);
 
@@ -394,6 +404,14 @@ namespace Renderer {
     }
 
     /**
+     * @brief 지형이 아닌 움직이는 캐스터의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetMovableNonLandscapeCasters() const {
+        RefreshPrimitiveLists();
+        return mMovableNonLandscapeCasters;
+    }
+
+    /**
      * @brief 지형 프리미티브의 장면 배열 위치를 반환합니다.
      */
     std::span<const Index_t> Renderer::FScene::GetLandscapePrimitives() const {
@@ -453,6 +471,7 @@ namespace Renderer {
         }
 
         mMovableCasters.clear();
+        mMovableNonLandscapeCasters.clear();
         mLandscapes.clear();
         mSkinned.clear();
         mShadowCasterCount = 0;
@@ -463,6 +482,10 @@ namespace Renderer {
 
             if ((Flags & MovableCasterFlag) != 0) {
                 mMovableCasters.push_back(Index);
+
+                if ((Flags & LandscapeFlag) == 0) {
+                    mMovableNonLandscapeCasters.push_back(Index);
+                }
             }
 
             if ((Flags & LandscapeFlag) != 0) {
@@ -536,6 +559,14 @@ namespace Renderer {
     Core::FRevision Renderer::FScene::GetStaticCasterLayoutRevision() const {
         RefreshPrimitiveLists();
         return mPrimitiveListsRevision.GetValue() > mStaticCasterRevision.GetValue() ? mPrimitiveListsRevision : mStaticCasterRevision;
+    }
+
+    /**
+     * @brief 지형의 배열 위치나 경계가 바뀔 수 있는 변경의 리비전을 반환합니다.
+     */
+    Core::FRevision Renderer::FScene::GetLandscapeLayoutRevision() const {
+        RefreshPrimitiveLists();
+        return mPrimitiveListsRevision.GetValue() > mLandscapeRevision.GetValue() ? mPrimitiveListsRevision : mLandscapeRevision;
     }
 
     Uint64 Renderer::FScene::GetShadowStateRevision(const Renderer::FScenePrimitive& Primitive) {

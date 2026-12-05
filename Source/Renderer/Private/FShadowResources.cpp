@@ -599,10 +599,11 @@ namespace Renderer {
             const Uint32 Requested{std::bit_ceil(static_cast<Uint32>(std::clamp(Light.mShadowResolution * Light.mShadowResolutionScale, 64.0f, 8192.0f)))};
             Uint32 Size{Requested};
             Core::TArray<Renderer::FShadowAtlasBlock> Blocks{};
-            const Renderer::FShadowAtlasAllocator Saved{mAllocator};
+            // 모든 면이 들어가지 않으면 이 광원의 할당을 되돌립니다. 할당기 전체를 복사하지 않고 바뀐 노드만 되돌립니다.
+            const Renderer::FShadowAtlasAllocator::FCheckpoint Saved{mAllocator.Checkpoint()};
 
             while (Size >= 64) {
-                mAllocator = Saved;
+                mAllocator.Rollback(Saved);
 
                 Blocks.clear();
 
@@ -624,7 +625,7 @@ namespace Renderer {
             }
 
             if (Blocks.size() != Count) {
-                mAllocator = Saved;
+                mAllocator.Rollback(Saved);
                 ++Stats.mShadowDroppedLights;
 
                 continue;
@@ -827,8 +828,10 @@ namespace Renderer {
         static Core::FStat StaticRebuilds{"shadow", "Static caster candidates rebuilt lights"};
         const auto& Primitives{Scene.GetPrimitives()};
         const Core::FRevision StaticLayout{Scene.GetStaticCasterLayoutRevision()};
-        const std::span<const Index_t> MovableCasters{Scene.GetMovableCasters()};
+        const Core::FRevision LandscapeLayout{Scene.GetLandscapeLayoutRevision()};
+        const std::span<const Index_t> MovableCasters{Scene.GetMovableNonLandscapeCasters()};
         Core::TArray<Index_t> MovableCandidates{};
+        Core::TArray<Index_t> DynamicCandidates{};
 
         // Build는 한 광원의 타일(점광원 6면, 스포트 1장)을 연속으로 쌓으므로 광원 단위로 묶어 처리합니다.
         for (Index_t First{}; First < mTiles.size();) {
@@ -845,13 +848,28 @@ namespace Renderer {
             }
 
             // 광원 구 밖의 캐스터는 어느 면에도 들어갈 수 없으므로 후보에서 뺍니다.
-            // 정적 캐스터는 배치나 광원 구가 바뀔 때만 장면을 훑고, 움직이는 캐스터는 매 프레임 움직이는 캐스터 목록에서만 고릅니다.
+            // 정적 캐스터는 배치나 광원 구가 바뀔 때만 장면을 훑고, 지형은 지형 배치나 광원 구가 바뀔 때만 지형 목록을 훑습니다.
+            // 위치나 포즈가 실제로 바뀌는 나머지 움직이는 캐스터만 매 프레임 그 목록에서 고릅니다.
             const FVector& Center{mTileDepths[First].mLightPosition};
             const float Radius{mTileDepths[First].mLightRadius};
             FLightCasters& Casters{mLightCasters[mTiles[First].mLightId]};
             Casters.mLastFrame = mFrameNumber;
 
-            if (Casters.mStaticLayout != StaticLayout || !(Casters.mCenter == Center) || Casters.mRadius != Radius) {
+            const bool SphereChanged{!(Casters.mCenter == Center) || Casters.mRadius != Radius};
+
+            if (Casters.mLandscapeLayout != LandscapeLayout || SphereChanged) {
+                Casters.mLandscape.clear();
+
+                for (const Index_t Index : Scene.GetLandscapePrimitives()) {
+                    if (Renderer::FScene::IsShadowDepthCaster(Primitives[Index]) && IntersectsSphere(Primitives[Index].mProxy->mBounds, Center, Radius)) {
+                        Casters.mLandscape.push_back(Index);
+                    }
+                }
+
+                Casters.mLandscapeLayout = LandscapeLayout;
+            }
+
+            if (Casters.mStaticLayout != StaticLayout || SphereChanged) {
                 StaticRebuilds.Add();
                 Casters.mStatic.clear();
 
@@ -869,22 +887,18 @@ namespace Renderer {
             }
 
             MovableCandidates.clear();
-            Casters.mLandscape.clear();
 
             for (const Index_t Index : MovableCasters) {
                 if (Renderer::FScene::IsShadowDepthCaster(Primitives[Index]) && IntersectsSphere(Primitives[Index].mProxy->mBounds, Center, Radius)) {
                     MovableCandidates.push_back(Index);
-
-                    // 지형은 모핑 때문에 움직이는 캐스터로 분류되므로 여기서 골라 타일의 지형 LOD 서명에 씁니다.
-                    if (Primitives[Index].mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
-                        Casters.mLandscape.push_back(Index);
-                    }
                 }
             }
 
-            // 두 목록 모두 오름차순이므로 합쳐도 장면 배열 순서가 유지되어, 장면 전체를 돌 때와 같은 순서로 드로 명령이 쌓입니다.
-            Casters.mAll.resize(Casters.mStatic.size() + MovableCandidates.size());
-            std::merge(Casters.mStatic.begin(), Casters.mStatic.end(), MovableCandidates.begin(), MovableCandidates.end(), Casters.mAll.begin());
+            // 세 목록 모두 오름차순이므로 합쳐도 장면 배열 순서가 유지되어, 장면 전체를 돌 때와 같은 순서로 드로 명령이 쌓입니다.
+            DynamicCandidates.resize(Casters.mLandscape.size() + MovableCandidates.size());
+            std::merge(Casters.mLandscape.begin(), Casters.mLandscape.end(), MovableCandidates.begin(), MovableCandidates.end(), DynamicCandidates.begin());
+            Casters.mAll.resize(Casters.mStatic.size() + DynamicCandidates.size());
+            std::merge(Casters.mStatic.begin(), Casters.mStatic.end(), DynamicCandidates.begin(), DynamicCandidates.end(), Casters.mAll.begin());
 
             bool Reused{true};
 
