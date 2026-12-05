@@ -24,6 +24,7 @@ namespace Engine {
     Engine::UProjectileMovementComponent::UProjectileMovementComponent()
 		: mInitialVelocity{(10_mps).GetBase(), 0.0f, (5_mps).GetBase()},
 		  mMaxSpeed{100_mps} {
+        GetPrimaryComponentTick().SetCanEverTick(true);
     }
 
     /**

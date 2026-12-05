@@ -34,15 +34,19 @@ namespace Editor {
         Stop(true);
     }
 
-    bool FMultiplayerPlaySession::Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, bool DebugDrawing, std::uint16_t ListenPort, Core::FString& Error) {
+    bool FMultiplayerPlaySession::Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, bool DebugDrawing, std::uint16_t ListenPort, Core::FString& Error, bool RoomServer) {
         const bool DedicatedServer{ListenPort == 0};
         if (!Prepare(Project, ClientCount, DedicatedServer, Error)) {
             return false;
         }
 
+        mRoomServer = RoomServer;
         mChannel.SetDebugDrawingEnabled(DebugDrawing);
         if (DedicatedServer) {
-            const auto Arguments{L" --map \"" + Core::FilePath::FromUtf8(Scene).wstring() + L"\" --editor-session " + Core::FilePath::FromUtf8(mSessionId.ToString()).wstring()};
+            std::wstring Arguments{L" --map \"" + Core::FilePath::FromUtf8(Scene).wstring() + L"\" --editor-session " + Core::FilePath::FromUtf8(mSessionId.ToString()).wstring()};
+            if (mRoomServer) {
+                Arguments += L" --editor-room-flow 1";
+            }
             mServer = Launch(mRuntimeDirectory / ServerExecutable, Arguments, true, Error);
             if (mServer == nullptr) {
                 Reset();
@@ -200,7 +204,10 @@ namespace Editor {
     }
 
     bool FMultiplayerPlaySession::LaunchClients(const Core::FString& Endpoint, Core::FString& Error) {
-        const std::wstring Arguments{std::format(L" --connect {} --editor-session {}", Core::FilePath::FromUtf8(Endpoint).wstring(), Core::FilePath::FromUtf8(mSessionId.ToString()).wstring())};
+        std::wstring Arguments{std::format(L" --connect {} --editor-session {}", Core::FilePath::FromUtf8(Endpoint).wstring(), Core::FilePath::FromUtf8(mSessionId.ToString()).wstring())};
+        if (mRoomServer) {
+            Arguments += L" --editor-room-flow 1";
+        }
         const auto Executable{mRuntimeDirectory / GameExecutable};
         for (Uint32 Index{}; Index < mClientCount; ++Index) {
             const HANDLE Client{Launch(Executable, Arguments, false, Error)};
@@ -221,12 +228,14 @@ namespace Editor {
     Core::FString FMultiplayerPlaySession::GetStatus() const {
         switch (mPhase) {
         case EPhase::Starting:
-            return mServer != nullptr ? "Starting dedicated server" : "Starting listen server clients";
-        case EPhase::Running:
+            return mRoomServer ? "Starting local room server" : (mServer != nullptr ? "Starting dedicated server" : "Starting listen server clients");
+        case EPhase::Running: {
             if (!mRemoteEndpoint.empty()) {
                 return std::format("Remote Server {} ({} clients)", mRemoteEndpoint, mClients.size());
             }
-            return std::format("{} ({} clients)", mServer != nullptr ? "Dedicated Server" : "Listen Server", mClients.size());
+            const char* ServerMode{mRoomServer ? "Local Room Server" : (mServer != nullptr ? "Dedicated Server" : "Listen Server")};
+            return std::format("{} ({} clients)", ServerMode, mClients.size());
+        }
         case EPhase::Stopping:
             return "Stopping multiplayer";
         case EPhase::Idle:
@@ -294,6 +303,7 @@ namespace Editor {
         mWorldSnapshot = {};
         mNextSnapshot = {};
         mPhase = EPhase::Idle;
+        mRoomServer = false;
     }
 
 }

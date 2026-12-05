@@ -13,7 +13,9 @@
 
 namespace Engine {
 
-	AHUD::AHUD() = default;
+	AHUD::AHUD() {
+		GetPrimaryActorTick().SetCanEverTick(true);
+	}
 
 	AHUD::~AHUD() {
 		ClearWidgets();

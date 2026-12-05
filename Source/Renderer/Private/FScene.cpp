@@ -222,6 +222,7 @@ namespace Renderer {
         const auto Position{mIndices.find(Id)};
         bool CasterChanged{IsShadowCaster(*Proxy)};
         bool StaticCasterChanged{};
+        bool LandscapeChanged{Proxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape};
 
         if (Position != mIndices.end()) {
             Renderer::FScenePrimitive& Primitive{mPrimitives[Position->second]};
@@ -229,7 +230,16 @@ namespace Renderer {
             // 같은 GUID의 프록시를 교체할 때 기존 렌더 항목의 GPU 버퍼를 재사용합니다.
             CasterChanged = CasterChanged || IsShadowCaster(*Primitive.mProxy);
             StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
+            LandscapeChanged = LandscapeChanged || Primitive.mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape;
+            const Uint32 PreviousListFlags{GetListFlags(Primitive)};
             Primitive.mProxy = std::move(Proxy);
+
+            // 스킨 캐시 출력은 스키닝 프록시에만 있어야 스킨 캐시가 스키닝 목록만 돌아도 됩니다.
+            if (Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Primitive.mProxy) == nullptr) {
+                Primitive.mSkinCache.mValid = false;
+            }
+
+            mPrimitiveListsDirty = mPrimitiveListsDirty || GetListFlags(Primitive) != PreviousListFlags;
             StaticCasterChanged = StaticCasterChanged || (IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive));
             Primitive.mShadowRevision = Core::FRevision::Next();
             Primitive.mLandscapeHeightmapConstants = std::move(LandscapeHeightmapConstants);
@@ -246,6 +256,7 @@ namespace Renderer {
             StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
             mIndices.emplace(Id, mPrimitives.size());
             mPrimitives.push_back(std::move(Primitive));
+            mPrimitiveListsDirty = true;
         }
 
         if (CasterChanged) {
@@ -255,6 +266,11 @@ namespace Renderer {
         if (StaticCasterChanged) {
             mStaticCasterRevision = Core::FRevision::Next();
         }
+
+        if (LandscapeChanged) {
+            mLandscapeRevision = Core::FRevision::Next();
+        }
+
     }
 
     /**
@@ -277,6 +293,10 @@ namespace Renderer {
         Primitive.mProxy->mBounds = Bounds;
         Primitive.mShadowRevision = Core::FRevision::Next();
 
+        if (Primitive.mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
+            mLandscapeRevision = Core::FRevision::Next();
+        }
+
         Upload(Primitive);
 
         if (IsShadowCaster(*Primitive.mProxy)) {
@@ -288,7 +308,11 @@ namespace Renderer {
             }
         }
 
-        Primitive.mMoved = true;
+
+        if (!Primitive.mMoved) {
+            Primitive.mMoved = true;
+            mPrimitiveListsDirty = true;
+        }
     }
 
     /**
@@ -354,6 +378,7 @@ namespace Renderer {
 
         mPrimitives.pop_back();
         mIndices.erase(Position);
+        mPrimitiveListsDirty = true;
     }
 
     /**
@@ -371,6 +396,117 @@ namespace Renderer {
     }
 
     /**
+     * @brief 움직이는 캐스터의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetMovableCasters() const {
+        RefreshPrimitiveLists();
+        return mMovableCasters;
+    }
+
+    /**
+     * @brief 지형이 아닌 움직이는 캐스터의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetMovableNonLandscapeCasters() const {
+        RefreshPrimitiveLists();
+        return mMovableNonLandscapeCasters;
+    }
+
+    /**
+     * @brief 지형 프리미티브의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetLandscapePrimitives() const {
+        RefreshPrimitiveLists();
+        return mLandscapes;
+    }
+
+    /**
+     * @brief 스키닝 프록시 프리미티브의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetSkinnedPrimitives() const {
+        RefreshPrimitiveLists();
+        return mSkinned;
+    }
+
+    /**
+     * @brief 그림자 캐스터 개수를 반환합니다.
+     */
+    Uint32 Renderer::FScene::GetShadowCasterCount() const {
+        RefreshPrimitiveLists();
+        return mShadowCasterCount;
+    }
+
+    namespace {
+        constexpr Uint32 MovableCasterFlag{1u << 0};
+        constexpr Uint32 LandscapeFlag{1u << 1};
+        constexpr Uint32 SkinnedFlag{1u << 2};
+        constexpr Uint32 ShadowCasterFlag{1u << 3};
+    }
+
+    Uint32 Renderer::FScene::GetListFlags(const Renderer::FScenePrimitive& Primitive) {
+        const Engine::FPrimitiveSceneProxy& Proxy{*Primitive.mProxy};
+        Uint32 Flags{};
+
+        if (IsMovableCaster(Primitive)) {
+            Flags |= MovableCasterFlag;
+        }
+
+        if (Proxy.GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
+            Flags |= LandscapeFlag;
+        }
+
+        if (Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(Proxy) != nullptr) {
+            Flags |= SkinnedFlag;
+        }
+
+        if (IsShadowCaster(Proxy)) {
+            Flags |= ShadowCasterFlag;
+        }
+
+        return Flags;
+    }
+
+    void Renderer::FScene::RefreshPrimitiveLists() const {
+        if (!mPrimitiveListsDirty) {
+            return;
+        }
+
+        mMovableCasters.clear();
+        mMovableNonLandscapeCasters.clear();
+        mLandscapes.clear();
+        mSkinned.clear();
+        mShadowCasterCount = 0;
+        mStaticCasterCount = 0;
+
+        for (Index_t Index{}; Index < mPrimitives.size(); ++Index) {
+            const Uint32 Flags{GetListFlags(mPrimitives[Index])};
+
+            if ((Flags & MovableCasterFlag) != 0) {
+                mMovableCasters.push_back(Index);
+
+                if ((Flags & LandscapeFlag) == 0) {
+                    mMovableNonLandscapeCasters.push_back(Index);
+                }
+            }
+
+            if ((Flags & LandscapeFlag) != 0) {
+                mLandscapes.push_back(Index);
+            }
+
+            if ((Flags & SkinnedFlag) != 0) {
+                mSkinned.push_back(Index);
+            }
+
+            if ((Flags & ShadowCasterFlag) != 0) {
+                ++mShadowCasterCount;
+                mStaticCasterCount += (Flags & MovableCasterFlag) == 0 ? 1u : 0u;
+            }
+        }
+
+        mPrimitiveListsRevision = Core::FRevision::Next();
+        mPrimitiveListsDirty = false;
+    }
+
+    /**
      * @brief 누적 변환 업로드 횟수를 반환하고 카운터를 초기화합니다.
      */
     Core::FRevision Renderer::FScene::GetIdentity() const {
@@ -381,29 +517,9 @@ namespace Renderer {
      * @brief 그림자 깊이 결과에 영향을 주는 캐스터 상태의 리비전을 반환합니다.
      */
     Core::FRevision Renderer::FScene::GetCasterRevision() const {
-        Core::FRevision Revision{mCasterRevision};
-
-        const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
-            if (Material != nullptr && Material->GetBlendModeRevision().GetValue() > Revision.GetValue()) {
-                Revision = Material->GetBlendModeRevision();
-            }
-        }};
-
-        for (const Renderer::FScenePrimitive& Primitive : mPrimitives) {
-            if (!IsShadowCaster(*Primitive.mProxy)) {
-                continue;
-            }
-
-            if (Primitive.mProxy->mMaterial != nullptr) {
-                IncludeMaterial(Primitive.mProxy->mMaterial.Get());
-            } else {
-                for (const auto& Material : Primitive.mProxy->mMaterials) {
-                    IncludeMaterial(Material.Get());
-                }
-            }
-        }
-
-        return Revision;
+        // 리비전은 전역에서 커지기만 하므로 둘 중 큰 값이 바뀌면 어느 쪽이든 바뀐 것입니다.
+        const Core::FRevision Blend{Asset::UMaterial::GetLatestBlendModeRevision()};
+        return Blend.GetValue() > mCasterRevision.GetValue() ? Blend : mCasterRevision;
     }
 
     /**
@@ -420,43 +536,37 @@ namespace Renderer {
     bool Renderer::FScene::IsMovableCaster(const Renderer::FScenePrimitive& Primitive) {
         const Engine::EVertexFactoryType FactoryType{Primitive.mProxy->GetVertexFactoryType()};
 
-        return Primitive.mMoved || FactoryType == Engine::EVertexFactoryType::Skinned || FactoryType == Engine::EVertexFactoryType::SkinCached;
+        // 지형은 카메라 거리에 따라 실수 LOD로 모핑해 거의 매 프레임 실루엣이 바뀌므로 정적 캐시에 넣지 않고 매 프레임 그립니다.
+        return Primitive.mMoved || FactoryType == Engine::EVertexFactoryType::Skinned || FactoryType == Engine::EVertexFactoryType::SkinCached || FactoryType == Engine::EVertexFactoryType::Landscape;
     }
 
     /**
      * @brief 정적 캐스터와 그 머티리얼 블렌드 모드 변경을 반영한 리비전을 반환합니다.
      */
     Core::FRevision Renderer::FScene::GetStaticCasterRevision(Uint32* StaticCasterCount) const {
-        Core::FRevision Revision{mStaticCasterRevision};
-        Uint32 Count{};
-
-        const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
-            if (Material != nullptr && Material->GetBlendModeRevision().GetValue() > Revision.GetValue()) {
-                Revision = Material->GetBlendModeRevision();
-            }
-        }};
-
-        for (const Renderer::FScenePrimitive& Primitive : mPrimitives) {
-            if (!IsShadowCaster(*Primitive.mProxy) || IsMovableCaster(Primitive)) {
-                continue;
-            }
-
-            ++Count;
-
-            if (Primitive.mProxy->mMaterial != nullptr) {
-                IncludeMaterial(Primitive.mProxy->mMaterial.Get());
-            } else {
-                for (const auto& Material : Primitive.mProxy->mMaterials) {
-                    IncludeMaterial(Material.Get());
-                }
-            }
-        }
-
         if (StaticCasterCount != nullptr) {
-            *StaticCasterCount = Count;
+            RefreshPrimitiveLists();
+            *StaticCasterCount = mStaticCasterCount;
         }
 
-        return Revision;
+        const Core::FRevision Blend{Asset::UMaterial::GetLatestBlendModeRevision()};
+        return Blend.GetValue() > mStaticCasterRevision.GetValue() ? Blend : mStaticCasterRevision;
+    }
+
+    /**
+     * @brief 정적 캐스터의 배열 위치나 경계가 바뀔 수 있는 변경의 리비전을 반환합니다.
+     */
+    Core::FRevision Renderer::FScene::GetStaticCasterLayoutRevision() const {
+        RefreshPrimitiveLists();
+        return mPrimitiveListsRevision.GetValue() > mStaticCasterRevision.GetValue() ? mPrimitiveListsRevision : mStaticCasterRevision;
+    }
+
+    /**
+     * @brief 지형의 배열 위치나 경계가 바뀔 수 있는 변경의 리비전을 반환합니다.
+     */
+    Core::FRevision Renderer::FScene::GetLandscapeLayoutRevision() const {
+        RefreshPrimitiveLists();
+        return mPrimitiveListsRevision.GetValue() > mLandscapeRevision.GetValue() ? mPrimitiveListsRevision : mLandscapeRevision;
     }
 
     Uint64 Renderer::FScene::GetShadowStateRevision(const Renderer::FScenePrimitive& Primitive) {

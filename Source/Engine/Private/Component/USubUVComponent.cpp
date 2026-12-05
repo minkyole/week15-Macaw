@@ -26,6 +26,7 @@ namespace Engine {
     Engine::USubUVComponent::USubUVComponent()
 		: mFramesPerSecond{12_Hz} {
         SetEditorTickable(true);
+        GetPrimaryComponentTick().SetCanEverTick(true);
     }
 
     /**

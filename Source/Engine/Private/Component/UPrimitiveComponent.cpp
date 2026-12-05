@@ -53,6 +53,7 @@ namespace Engine {
         }
 
         Engine::UActorComponent::RegisterComponent(World);
+        Engine::UWorld::MarkRaycastStructureChanged();
 
         if (GetWorld() == World) {
             MarkRenderStateDirty();
@@ -75,6 +76,7 @@ namespace Engine {
         mRenderTransformDirty = false;
 
         Engine::UActorComponent::UnregisterComponent();
+        Engine::UWorld::MarkRaycastStructureChanged();
     }
 
     /**
@@ -86,6 +88,17 @@ namespace Engine {
         }
 
         MarkRenderTransformDirty();
+
+        // 월드의 광선 검사 후보가 다음 검사 전에 이 프리미티브의 경계만 다시 계산하게 합니다.
+        if (Engine::UWorld* World{GetWorld()}; World != nullptr && World->mRaycastBuiltRevision != 0) {
+            World->mRaycastMoved.push_back(this);
+
+            // 검사 없이 이동만 쌓이면 목록이 끝없이 커지므로, 후보 수를 넘으면 다음 검사 때 처음부터 모읍니다.
+            if (World->mRaycastMoved.size() > World->mRaycastEntries.size()) {
+                World->mRaycastMoved.clear();
+                World->mRaycastBuiltRevision = 0;
+            }
+        }
 
         // 시뮬레이션 결과를 반영하는 중이 아니면 바디를 새 트랜스폼으로 옮깁니다. 스케일은 형상 크기에 반영되어 있으므로 바뀌면 다시 만듭니다.
         if (!mSyncingFromPhysics && mBodyInstance.IsValidBodyInstance()) {
@@ -417,7 +430,14 @@ namespace Engine {
      * @brief 다른 컴포넌트와 겹칠 때 겹침 이벤트를 만들지 설정합니다.
      */
     void Engine::UPrimitiveComponent::SetGenerateOverlapEvents(bool Generate) {
+        if (mGenerateOverlapEvents == Generate) {
+            return;
+        }
+
         mGenerateOverlapEvents = Generate;
+
+        // 월드가 캐시한 겹침 후보 목록을 다음 갱신 때 다시 모으게 합니다.
+        Engine::UWorld::MarkRaycastStructureChanged();
     }
 
     /**

@@ -1602,6 +1602,7 @@ function NetworkView.Tick(DeltaTime, Snapshot, Replicas)
         Shared.Sound.TickFootsteps(DeltaTime, Walkers, Own and Own:IsValid() and Own:GetActorLocation() or nil)
         Shared.Sound.TickAmbience(DeltaTime)
     end
+    if Shared.Round.State == "Lobby" then return end
     NetworkInput(Entry)
     UpdateHUD(Step)
 end

@@ -45,12 +45,11 @@ namespace Renderer {
         Core::TArray<Core::FGuid> ShadowCasters{};
 
         // 컬링 전에 내부 LOD를 모두 결정해야 화면 밖 이웃도 에지 계산에 참여합니다.
-        for (const auto& Primitive : Scene.GetPrimitives()) {
-            const auto& Proxy{*Primitive.mProxy};
-            if (Proxy.GetVertexFactoryType() != Engine::EVertexFactoryType::Landscape) {
-                continue;
-            }
+        // 장면 전체 대신 지형 목록만 돌아, 지형이 없는 장면에서는 순회 비용이 없습니다.
+        const auto& Primitives{Scene.GetPrimitives()};
 
+        for (const Index_t PrimitiveIndex : Scene.GetLandscapePrimitives()) {
+            const auto& Proxy{*Primitives[PrimitiveIndex].mProxy};
             const auto& Landscape{static_cast<const Engine::FLandscapeComponentSceneProxy&>(Proxy)};
             const auto& Location{Landscape.GetTileLocation()};
             FLandscapeTileLod TileLod{ComputeLandscapeLod(Landscape, View)};
@@ -105,18 +104,43 @@ namespace Renderer {
             }
         }
 
-        // 에지 계산까지 끝난 상태로 그림자 캐시를 비교합니다.
-        Core::TMap<Core::FGuid, FLandscapeTileLod, Core::FGuidHash> CasterLods{};
+        // 에지 계산까지 끝난 상태로 컴포넌트마다 그림자 LOD를 비교합니다.
+        // 한 컴포넌트의 LOD가 바뀌어도 그 컴포넌트를 그리는 그림자 타일만 다시 그리도록 리비전을 컴포넌트별로 둡니다.
+        // LOD는 카메라 거리의 연속 함수라 카메라가 움직이면 매 프레임 조금씩 바뀝니다. 언리얼 LandscapeRender.cpp의 ShouldInvalidateShadows처럼
+        // 마지막으로 그림자를 무효화한 LOD에서 충분히 멀어졌을 때만 리비전을 올리고, 그 사이에는 그때 그린 그림자 깊이를 그대로 씁니다.
+        constexpr float ShadowLodTolerance{0.25f};
+        const auto MovedPastTolerance{[](const FLandscapeTileLod& Last, const FLandscapeTileLod& Current) {
+            if (Last.mBaseQuads != Current.mBaseQuads || Last.mMaxLod != Current.mMaxLod) {
+                return true;
+            }
+
+            float Drift{std::abs(Last.mInteriorLod - Current.mInteriorLod)};
+
+            for (Index_t Edge{}; Edge < Current.mEdgeLods.size(); ++Edge) {
+                Drift = std::max(Drift, std::abs(Last.mEdgeLods[Edge] - Current.mEdgeLods[Edge]));
+            }
+
+            return Drift >= ShadowLodTolerance;
+        }};
+
         for (const Core::FGuid& ComponentId : ShadowCasters) {
-            CasterLods.emplace(ComponentId, Result.mByComponent.at(ComponentId));
+            const FLandscapeTileLod& TileLod{Result.mByComponent.at(ComponentId)};
+            FLandscapeShadowState& State{mCasterShadowStates[ComponentId]};
+
+            if (!State.mRevision.IsValid() || MovedPastTolerance(State.mLod, TileLod)) {
+                State.mLod = TileLod;
+                State.mRevision = Core::FRevision::Next();
+            }
         }
 
-        if (CasterLods != mPreviousCasterLods) {
-            mPreviousCasterLods = std::move(CasterLods);
-            mShadowRevision = Core::FRevision::Next();
+        // 제거되었거나 더 이상 그림자를 드리우지 않는 컴포넌트의 상태는 지웁니다.
+        if (mCasterShadowStates.size() != ShadowCasters.size()) {
+            std::erase_if(mCasterShadowStates, [&Result](const auto& Entry) {
+                return !Result.mByComponent.contains(Entry.first);
+            });
         }
 
-        Result.mShadowRevision = mShadowRevision;
+        Result.mShadowStates = &mCasterShadowStates;
         return Result;
     }
 

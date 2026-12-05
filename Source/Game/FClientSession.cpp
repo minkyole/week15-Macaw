@@ -115,6 +115,8 @@ namespace Game {
 
         mPawnChannels.clear();
         mGameSnapshot.clear();
+        mRoomNotice.clear();
+        mLobbyState.reset();
         mGamePresentationStarted = false;
         mLocalPlayerController = Controller;
         mServerControllerId = State.mControllerId;
@@ -126,7 +128,15 @@ namespace Game {
         return true;
     }
 
-    bool FClientSession::Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& Error) {
+    std::optional<Uint8> FClientSession::GetLobbyState() const {
+        return mLobbyState;
+    }
+
+    const Core::FString& FClientSession::GetRoomNotice() const {
+        return mRoomNotice;
+    }
+
+    bool FClientSession::Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& TravelOffer, Core::FString& Error) {
         if (!Connection.Poll()) {
             Error = "Disconnected from the server.";
             return false;
@@ -136,6 +146,19 @@ namespace Game {
         Core::TArray<Game::FPawnBunch> Bunches{};
         std::optional<Game::FOwnerMoveState> OwnerMove{};
         while (Connection.Read(Message)) {
+            if (Message.mType == Game::ENetMessage::Travel && !Message.mPayload.empty()) {
+                TravelOffer = std::move(Message.mPayload);
+                return true;
+            }
+            if (Message.mType == Game::ENetMessage::LobbyState && Message.mPayload.size() == 1) {
+                mLobbyState = static_cast<Uint8>(Message.mPayload.front());
+                mRoomNotice.clear();
+                continue;
+            }
+            if (Message.mType == Game::ENetMessage::RoomError) {
+                mRoomNotice = std::move(Message.mPayload);
+                continue;
+            }
             if (Message.mType == Game::ENetMessage::GameSnapshot) {
                 mGameSnapshot = std::move(Message.mPayload);
                 continue;

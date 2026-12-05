@@ -17,6 +17,7 @@
 #include "Engine/FSceneInterface.h"
 #include "Engine/FSkeletalMeshSceneProxy.h"
 #include "Engine/UWorld.h"
+#include "Engine/Component/UCameraComponent.h"
 #include "Engine/Animation/UAnimSingleNodeInstance.h"
 #include "Engine/Animation/UAnimGraphInstance.h"
 #include "Engine/Animation/FAnimNode_AssetPlayerBase.h"
@@ -78,6 +79,7 @@ namespace Engine {
      */
     USkeletalMeshComponent::USkeletalMeshComponent() {
         SetEditorTickable(true);
+        GetPrimaryComponentTick().SetCanEverTick(true);
         mPostPhysicsTick.AddPrerequisite(GetPrimaryComponentTick());
     }
 
@@ -1067,6 +1069,11 @@ namespace Engine {
         mPrevRootBoneMatrix = GetClothRootBoneWorldMatrix();
         mClothTeleportMode = PhysicsRuntime::EClothingTeleportMode::None;
 
+        // 먼 천이 같은 프레임에 몰려 진행하지 않도록 만든 순서대로 시작 프레임을 하나씩 밀어 둡니다(언리얼 URO의 ShiftBucket과 같은 역할).
+        static Uint32 NextClothUpdateFrame{};
+        mClothUpdateFrame = NextClothUpdateFrame++;
+        mClothSkippedTime = 0.0f;
+
         UpdateClothSimulationContext({});
 
         for (Index_t AssetIndex{}; AssetIndex < MeshClothingAssets.size(); ++AssetIndex) {
@@ -1120,7 +1127,68 @@ namespace Engine {
             }
         }
 
-        UpdateClothStateAndSimulate(DeltaTime);
+        // 먼 천은 몇 프레임에 한 번만 진행합니다. 건너뛴 프레임에는 마지막 결과를 그대로 그리고 렌더 상태도 다시 만들지 않습니다.
+        mClothSkippedTime += DeltaTime;
+        const Uint32 Interval{GetClothUpdateInterval()};
+
+        if (Interval > 1 && ++mClothUpdateFrame % Interval != 0) {
+            return;
+        }
+
+        // 건너뛴 시간이 쌓였으면 순간 이동 판정 기준을 넘지 않도록 물리 한 번의 최대 시간(1/30초)으로 자릅니다. 먼 천은 조금 느리게 움직이는 대신 관성을 유지합니다.
+        constexpr float MaxSkippedClothTime{1.0f / 30.0f};
+        const float ElapsedTime{mClothSkippedTime > DeltaTime ? std::max(DeltaTime, std::min(mClothSkippedTime, MaxSkippedClothTime)) : DeltaTime};
+        mClothSkippedTime = 0.0f;
+        UpdateClothStateAndSimulate(ElapsedTime);
+    }
+
+    namespace {
+        /**
+         * @brief 먼 천의 진행 간격 최적화가 켜져 있는지 나타냅니다.
+         */
+        bool GClothUpdateRateOptimization{true};
+    }
+
+    void USkeletalMeshComponent::SetClothUpdateRateOptimization(bool Enabled) {
+        GClothUpdateRateOptimization = Enabled;
+    }
+
+    bool USkeletalMeshComponent::IsClothUpdateRateOptimizationEnabled() {
+        return GClothUpdateRateOptimization;
+    }
+
+    /**
+     * @brief 활성 카메라와의 거리로 천 진행 간격을 정합니다. 언리얼 URO처럼 멀수록 간격을 늘리고 최대 4 프레임으로 둡니다.
+     */
+    Uint32 USkeletalMeshComponent::GetClothUpdateInterval() const {
+        if (!GClothUpdateRateOptimization) {
+            return 1;
+        }
+
+        const Engine::UWorld* const World{GetWorld()};
+        const Engine::UCameraComponent* const Camera{World != nullptr ? World->GetActiveCamera() : nullptr};
+        FTransform CameraTransform{};
+        FTransform MeshTransform{};
+
+        if (Camera == nullptr || !Camera->GetWorldMatrix().TryGetTransform(CameraTransform) || !GetWorldMatrix().TryGetTransform(MeshTransform)) {
+            return 1;
+        }
+
+        // 거리 경계(m)와 그 안에서 쓸 간격입니다. 가장 바깥은 언리얼의 BaseNonRenderedUpdateRate 기본값 4와 같습니다.
+        constexpr float NearDistance{20.0f};
+        constexpr float MiddleDistance{40.0f};
+        constexpr float FarDistance{80.0f};
+        const float DistanceSquared{(CameraTransform.mLocation - MeshTransform.mLocation).LengthSquared()};
+
+        if (DistanceSquared < NearDistance * NearDistance) {
+            return 1;
+        }
+
+        if (DistanceSquared < MiddleDistance * MiddleDistance) {
+            return 2;
+        }
+
+        return DistanceSquared < FarDistance * FarDistance ? 3 : 4;
     }
 
     /**

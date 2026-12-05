@@ -21,6 +21,7 @@
 #include "Engine/Subsystem/FSubsystemCollection.h"
 #include "Engine/Tick/FTickTaskManager.h"
 #include "Engine/FWindField.h"
+#include "Core/Math/FBox.h"
 
 #include <concepts>
 #include <optional>
@@ -468,6 +469,12 @@ namespace Engine {
         Engine::FWorldHit Raycast(const FVector& Origin, const FVector& Direction, const Engine::AActor* Ignored) const;
 
         /**
+         * @brief 레벨·액터·컴포넌트 구성이나 프리미티브 메시가 바뀌어 모든 월드의 광선 검사 경계 캐시를 다시 모아야 함을 알립니다.
+         * @note 겹침 이벤트 후보 목록도 같은 리비전으로 다시 모으므로, 겹침 이벤트 설정이 바뀔 때도 호출합니다.
+         */
+        static void MarkRaycastStructureChanged();
+
+        /**
          * @brief 이름으로 살아 있는 액터를 찾습니다.
          * @param[in] Name 아웃라이너에 보이는 액터 이름입니다.
          * @return 찾은 액터의 비소유 주소이며, 없으면 nullptr입니다.
@@ -554,6 +561,12 @@ namespace Engine {
 
 		// 시작 시점에 이미 겹친 쌍을 이벤트 없이 초기 상태로 기록
 		void SyncInitialOverlaps();
+
+        /**
+         * @brief 겹침 이벤트를 켠 프리미티브를 레벨·액터·컴포넌트 순서로 반환하며, 구성 리비전이 바뀌었을 때만 다시 모읍니다.
+         * @return 다음 구성 변경 전까지 유효한 후보 목록입니다.
+         */
+        const Core::TArray<Engine::UPrimitiveComponent*>& GetOverlapCandidates();
 
 		// 전달받은 시작 태그에 해당하는 PlayerStart로 플레이어 배치
 		void ApplyIncomingPlayerStart();
@@ -721,6 +734,45 @@ namespace Engine {
          * @brief 프레임 말 갱신을 기다리는 컴포넌트 핸들입니다.
          */
         Core::TArray<CoreUObject::TObjectRef<Engine::UPrimitiveComponent>> mDirtyComponents{};
+
+        /**
+         * @brief 광선 검사 후보 하나입니다. 월드 경계로 먼저 거르고, 통과한 것만 메시 삼각형을 검사합니다.
+         */
+        struct FRaycastEntry {
+            FBox mBounds{};
+            Engine::UPrimitiveComponent* mComponent{};
+            Engine::AActor* mActor{};
+        };
+
+        /**
+         * @brief 활성 레벨의 프리미티브 컴포넌트를 장면 순회 순서대로 담은 광선 검사 후보입니다.
+         */
+        mutable Core::TArray<FRaycastEntry> mRaycastEntries{};
+
+        /**
+         * @brief 스태틱 메시·지형이 아니어서 검사마다 경계를 다시 계산하는 후보 위치입니다. 스켈레탈 메시는 포즈로 형상이 바뀝니다.
+         */
+        mutable Core::TArray<Index_t> mRaycastRefreshedEntries{};
+
+        /**
+         * @brief 마지막 광선 검사 뒤 변환이 바뀐 프리미티브이며, 다음 검사 전에 경계만 다시 계산합니다.
+         */
+        mutable Core::TArray<Engine::UPrimitiveComponent*> mRaycastMoved{};
+
+        /**
+         * @brief mRaycastEntries를 모을 때의 구성 리비전이며, 0이면 아직 모으지 않았습니다.
+         */
+        mutable Uint64 mRaycastBuiltRevision{};
+
+        /**
+         * @brief 활성 레벨에서 겹침 이벤트를 켠 프리미티브이며, 장면 전체를 매 프레임 순회하지 않으려고 캐시합니다.
+         */
+        Core::TArray<Engine::UPrimitiveComponent*> mOverlapCandidates{};
+
+        /**
+         * @brief mOverlapCandidates를 모을 때의 구성 리비전이며, 0이면 아직 모으지 않았습니다.
+         */
+        Uint64 mOverlapBuiltRevision{};
 
         /**
          * @brief 지난 갱신에서 겹쳐 있던 컴포넌트 쌍이며, 주소가 작은 컴포넌트가 앞에 옵니다.
