@@ -2372,7 +2372,7 @@ namespace Renderer {
                 CascadeScope.reset();
             }
 
-            const Renderer::FShadowTileStamp Stamp{mShadowResources->MakeTileStamp(Index, DepthShaderRevision, LandscapeLods.mShadowRevision)};
+            const Renderer::FShadowTileStamp Stamp{mShadowResources->MakeTileStamp(Index, DepthShaderRevision, mShadowResources->GetTileLandscapeSignature(Index, Scene, LandscapeLods))};
 
             if (mShadowResources->IsTileCurrent(Index, Stamp)) {
                 ++mStats.mShadowCachedTiles;

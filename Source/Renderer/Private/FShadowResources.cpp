@@ -12,6 +12,7 @@
 #include "FScene.h"
 #include "FScenePrimitive.h"
 #include "FViewVisibility.h"
+#include "FLandscapeViewLods.h"
 #include "CoreUObject/Reflection/NewObject.h"
 #include "Core/GuidHash.h"
 #include "Core/Stats.h"
@@ -841,10 +842,16 @@ namespace Renderer {
             }
 
             MovableCandidates.clear();
+            Casters.mLandscape.clear();
 
             for (const Index_t Index : MovableCasters) {
                 if (Renderer::FScene::IsShadowDepthCaster(Primitives[Index]) && IntersectsSphere(Primitives[Index].mProxy->mBounds, Center, Radius)) {
                     MovableCandidates.push_back(Index);
+
+                    // 지형은 모핑 때문에 움직이는 캐스터로 분류되므로 여기서 골라 타일의 지형 LOD 서명에 씁니다.
+                    if (Primitives[Index].mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
+                        Casters.mLandscape.push_back(Index);
+                    }
                 }
             }
 
@@ -1012,10 +1019,46 @@ namespace Renderer {
     /**
      * @brief 그림자 맵 하나의 깊이 내용을 결정하는 현재 입력 스탬프를 만듭니다.
      */
-    Renderer::FShadowTileStamp Renderer::FShadowResources::MakeTileStamp(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeLodRevision) const {
+    Renderer::FShadowTileStamp Renderer::FShadowResources::MakeTileStamp(Index_t Index, Uint64 DepthShaderRevision, Uint64 LandscapeLods) const {
         const FTileDepth& Tile{mTileDepths[Index]};
 
-        return {Tile.mBlock, mMaps[Index].mViewProjection, Tile.mCasterSignature, DepthShaderRevision, Tile.mBiasPreset, Tile.mSlopeBiasPreset, LandscapeLodRevision};
+        return {Tile.mBlock, mMaps[Index].mViewProjection, Tile.mCasterSignature, DepthShaderRevision, Tile.mBiasPreset, Tile.mSlopeBiasPreset, LandscapeLods};
+    }
+
+    /**
+     * @brief 타일 절두체에 든 지형 캐스터의 그림자 리비전만 섞어, 다른 곳의 지형 LOD 변화로 캐시가 버려지지 않게 합니다.
+     */
+    Uint64 Renderer::FShadowResources::GetTileLandscapeSignature(Index_t Index, const Renderer::FScene& Scene, const Renderer::FLandscapeViewLods& LandscapeLods) const {
+        if (Index >= mTileDepths.size() || mTileDepths[Index].mDirectionalCull.has_value() || LandscapeLods.mShadowStates == nullptr) {
+            return 0;
+        }
+
+        const auto Found{mLightCasters.find(mTiles[Index].mLightId)};
+
+        if (Found == mLightCasters.end() || Found->second.mLastFrame != mFrameNumber) {
+            return 0;
+        }
+
+        const auto& Primitives{Scene.GetPrimitives()};
+        const Renderer::FViewFrustum Frustum{mMaps[Index].mViewProjection};
+        Uint64 Sum{};
+        Uint64 Count{};
+
+        // 캐스터 서명과 같은 절두체 검사를 써서, 깊이 패스가 실제로 그리는 지형만 섞습니다.
+        for (const Index_t Candidate : Found->second.mLandscape) {
+            const Engine::FPrimitiveSceneProxy& Proxy{*Primitives[Candidate].mProxy};
+
+            if (!Frustum.Intersects(Proxy.mBounds)) {
+                continue;
+            }
+
+            const auto State{LandscapeLods.mShadowStates->find(Proxy.mId)};
+            const Uint64 Revision{State != LandscapeLods.mShadowStates->end() ? State->second.mRevision.GetValue() : 0};
+            Sum += MixBits(static_cast<Uint64>(Core::FGuidHash{}(Proxy.mId)) ^ MixBits(Revision));
+            ++Count;
+        }
+
+        return MixBits(Sum + MixBits(Count + 1));
     }
 
     /**

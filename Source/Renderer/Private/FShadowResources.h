@@ -31,6 +31,7 @@ namespace Renderer {
 
     class FScene;
     class FViewVisibility;
+    struct FLandscapeViewLods;
 
     /**
      * @brief 그림자 샘플링에 필요한 광원 행렬과 아틀라스·캐스케이드 정보입니다.
@@ -167,6 +168,7 @@ namespace Renderer {
             FVector mCenter{};
             float mRadius{};
             Core::TArray<Index_t> mStatic{}; ///< 구와 겹치는 정적 캐스터의 장면 배열 위치입니다.
+            Core::TArray<Index_t> mLandscape{}; ///< 이번 프레임 후보 중 지형 컴포넌트의 장면 배열 위치이며, 타일의 지형 LOD 서명을 만들 때 씁니다.
             Core::TArray<Index_t> mAll{}; ///< 이번 프레임의 정적·움직이는 후보를 합쳐 오름차순으로 정렬한 위치입니다.
             Uint64 mLastFrame{}; ///< 마지막으로 쓴 mFrameNumber이며 오래 쓰지 않은 광원을 지울 때 봅니다.
         };
@@ -226,7 +228,17 @@ namespace Renderer {
          * @param[in] DepthShaderRevision 깊이를 그릴 깊이 전용 정점 셰이더의 리비전입니다.
          * @return 블록, 광원 행렬, 캐스터와 셰이더의 리비전, 바이어스 프리셋을 묶은 스탬프입니다.
          */
-        Renderer::FShadowTileStamp MakeTileStamp(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeLodRevision) const;
+        Renderer::FShadowTileStamp MakeTileStamp(Index_t Index, Uint64 DepthShaderRevision, Uint64 LandscapeLods) const;
+
+        /**
+         * @brief 점·스포트 광원 타일의 절두체에 든 그림자 캐스터 지형 컴포넌트의 그림자 리비전을 섞은 서명을 반환합니다.
+         * @details 장면 어딘가의 지형 LOD가 바뀌어도, 이 타일이 그리는 지형의 LOD가 그대로면 서명이 같아 캐시를 유지합니다.
+         * @param[in] Index GetMaps 기준 그림자 맵 인덱스입니다.
+         * @param[in] Scene 지형 프록시 경계를 조회할 렌더 장면입니다.
+         * @param[in] LandscapeLods 이번 뷰의 지형 LOD와 컴포넌트별 그림자 리비전입니다.
+         * @return 지형 LOD 서명이며, 방향광 캐스케이드나 후보를 모으지 않은 타일은 0입니다.
+         */
+        Uint64 GetTileLandscapeSignature(Index_t Index, const Renderer::FScene& Scene, const Renderer::FLandscapeViewLods& LandscapeLods) const;
 
         /**
          * @brief 아틀라스 타일이 이미 같은 입력으로 그려져 있는지 검사합니다.
