@@ -11,6 +11,7 @@
 #include "Engine/Component/UCharacterMovementComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/FWorldContext.h"
+#include "Engine/UGameInstance.h"
 #include "Engine/UWorld.h"
 
 #include <algorithm>
@@ -453,7 +454,18 @@ namespace Game {
     bool FServerSession::HandleMessage(FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message) {
         if (Message.mType == Game::ENetMessage::StartMatch) {
             if (Message.mPayload.empty() && Peer.mState == EState::Joined && mIsLobby && Peer.mPlayerId == GetRoomHost() && CanStartMatch()) {
-                mMatchStarting = World.OpenScene(mMatchScene);
+                // 로비 스크립트가 방장이 고른 맵을 "Macaw.MatchScene" 세션 값으로 남기면 그 맵으로 시작합니다.
+                Core::FString ChosenScene{};
+                const auto* Instance{World.GetGameInstance()};
+                if (Instance != nullptr && Instance->TryGetSessionValue("Macaw.MatchScene", ChosenScene) && !ChosenScene.empty() && ChosenScene != mMatchScene) {
+                    mMatchStarting = World.OpenScene(ChosenScene);
+                    if (!mMatchStarting) {
+                        MACAW_LOG(LogServerSession, Warning, "Cannot open the chosen match scene {}; using {}.", ChosenScene, mMatchScene);
+                    }
+                }
+                if (!mMatchStarting) {
+                    mMatchStarting = World.OpenScene(mMatchScene);
+                }
                 if (!mMatchStarting) {
                     return Peer.mConnection->Queue(Game::ENetMessage::RoomError, "게임 맵을 열 수 없습니다.");
                 }

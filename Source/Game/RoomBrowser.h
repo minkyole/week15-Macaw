@@ -34,6 +34,8 @@ namespace Game {
 
     public:
         void Initialize(Asset::UTexture2D* Background, const Core::FString& Endpoint, bool HasTitle);
+        // 크레딧 화면에 보일 줄입니다. "# "로 시작하면 제목, 빈 줄은 간격입니다.
+        void SetCredits(Core::TArray<Core::FString> Lines);
         void ShowTitle();
         void ShowServer();
         void ShowRooms();
@@ -54,7 +56,8 @@ namespace Game {
             Title,
             Server,
             Rooms,
-            Create
+            Create,
+            Credits
         };
 
     private:
@@ -64,6 +67,7 @@ namespace Game {
         void DrawServer(Engine::FWidgetDrawList& DrawList);
         void DrawRooms(Engine::FWidgetDrawList& DrawList);
         void DrawCreate(Engine::FWidgetDrawList& DrawList);
+        void DrawCredits(Engine::FWidgetDrawList& DrawList);
         void NavigateBack();
         void SubmitRoomName();
         void DrawPanel(Engine::FWidgetDrawList& DrawList, const Engine::FWidgetRect& Rect) const;
@@ -75,6 +79,7 @@ namespace Game {
     private:
         CoreUObject::TObjectRef<Asset::UTexture2D> mBackground{};
         Core::TArray<Game::FRoomInfo> mRooms{};
+        Core::TArray<Core::FString> mCredits{};
         std::wstring mEndpoint{};
         std::wstring mRoomInput{};
         Core::FString mRoomName{};

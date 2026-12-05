@@ -8,6 +8,7 @@
 #include "Engine/UWorld.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <string>
 #include <unordered_map>
@@ -61,6 +62,12 @@ namespace Engine {
         Uint64 NextHandle{1};
         std::unordered_map<Uint64, FSound> Sounds{};
         std::unique_ptr<ma_sound> Music{};
+
+        // 상태 기록: 몇 초마다 재생 수와 리스너 위치를 로그로 남겨, 소리가 끊길 때 원인을 볼 수 있게 합니다.
+        Uint32 StartedSinceReport{};
+        Uint32 FailedSinceReport{};
+        FVector ListenerLocation{};
+        std::chrono::steady_clock::time_point NextReport{};
 
         ~FImpl() {
             for (auto& Entry : Sounds) {
@@ -130,8 +137,10 @@ namespace Engine {
 
         Uint64 Start(std::unique_ptr<ma_sound> Sound, const UWorld* World, const AActor* Actor) {
             if (!Sound || ma_sound_start(Sound.get()) != MA_SUCCESS) {
+                ++FailedSinceReport;
                 return 0;
             }
+            ++StartedSinceReport;
 
             const Uint64 Handle{NextHandle++};
             FSound Entry{};
@@ -277,6 +286,7 @@ namespace Engine {
         if (!mImpl->Initialized || !Location.IsFinite()) {
             return;
         }
+        mImpl->ListenerLocation = Location;
         const ma_vec3f Position{ToAudio(Location)};
         const ma_vec3f Forward{ToAudio(Rotation.RotateVector(FVector{1.0f, 0.0f, 0.0f}))};
         ma_engine_listener_set_position(&mImpl->Device, 0, Position.x, Position.y, Position.z);
@@ -324,6 +334,35 @@ namespace Engine {
                 continue;
             }
             ++It;
+        }
+
+        const auto Now{std::chrono::steady_clock::now()};
+        if (Now >= mImpl->NextReport) {
+            mImpl->NextReport = Now + std::chrono::seconds{5};
+            Uint32 Playing{};
+            Uint32 Audible{};
+            for (const auto& Entry : mImpl->Sounds) {
+                if (Entry.second.Sound && ma_sound_is_playing(Entry.second.Sound.get())) {
+                    ++Playing;
+                    if (ma_sound_is_spatialization_enabled(Entry.second.Sound.get()) == MA_FALSE) {
+                        ++Audible;
+                    } else {
+                        const ma_vec3f P{ma_sound_get_position(Entry.second.Sound.get())};
+                        const ma_vec3f L{ToAudio(mImpl->ListenerLocation)};
+                        const float Distance{std::sqrt((P.x - L.x) * (P.x - L.x) + (P.y - L.y) * (P.y - L.y) + (P.z - L.z) * (P.z - L.z))};
+                        if (Distance <= ma_sound_get_max_distance(Entry.second.Sound.get())) {
+                            ++Audible;
+                        }
+                    }
+                }
+            }
+            const FVector& L{mImpl->ListenerLocation};
+            MACAW_LOG(LogTemp, Log, "Audio: {} sounds ({} playing, {} in range), started {}, failed {}, music {}, listener ({:.1f}, {:.1f}, {:.1f}), device {}",
+                mImpl->Sounds.size(), Playing, Audible, mImpl->StartedSinceReport, mImpl->FailedSinceReport,
+                mImpl->Music && ma_sound_is_playing(mImpl->Music.get()) ? "on" : "off", L.x, L.y, L.z,
+                ma_device_get_state(ma_engine_get_device(&mImpl->Device)) == ma_device_state_started ? "started" : "stopped");
+            mImpl->StartedSinceReport = 0;
+            mImpl->FailedSinceReport = 0;
         }
     }
 
