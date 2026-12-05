@@ -348,6 +348,22 @@ namespace Game {
         auto* Background{HasTitle ? mProject.GetAssets()->LoadTexture("UI/LoadingScreen.png", BackgroundError) : nullptr};
         const Core::FString Endpoint{std::format("{}:{}", Options.mHost.empty() ? "127.0.0.1" : Options.mHost, Options.mPort)};
         mRoomBrowser.Initialize(Background, Endpoint, HasTitle);
+        // 제목 화면의 크레딧은 콘텐츠의 Credits.txt(UTF-8)에서 읽습니다. 팀원이 빌드 없이 고칠 수 있습니다.
+        Core::FString CreditsError{};
+        if (const auto CreditsPath{mProject.GetAssets()->ResolvePath(Core::FilePath::FromUtf8("Credits.txt"), CreditsError)}; !CreditsPath.empty()) {
+            std::ifstream CreditsFile{CreditsPath, std::ios::binary};
+            Core::TArray<Core::FString> Lines{};
+            for (std::string Line; std::getline(CreditsFile, Line);) {
+                if (!Line.empty() && Line.back() == '') {
+                    Line.pop_back();
+                }
+                if (Lines.empty() && Line.starts_with("ï»¿")) {
+                    Line.erase(0, 3);
+                }
+                Lines.push_back(std::move(Line));
+            }
+            mRoomBrowser.SetCredits(std::move(Lines));
+        }
         if (HasTitle && mCapture.mDirectory.empty() && (Options.mEditorRoomFlow || mEditorChannel.GetPort() == 0)) {
             mRoomBrowser.ShowTitle();
             return true;

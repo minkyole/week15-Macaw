@@ -1038,6 +1038,24 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
 		return sol::nullopt;
 	};
+	// 로컬 플레이어의 조준(컨트롤) 회전입니다. 네트워크 클라이언트처럼 엔진 카메라 붐을 쓸 때 조준 방향을 알 수 있습니다.
+	// 예: local Forward = World.GetControlRotation():RotateVector(Vector.new(1, 0, 0))
+	World["GetControlRotation"] = [this]() -> sol::optional<FQuat> {
+		if (const Engine::APlayerController* Controller{mWorld.GetFirstPlayerController()}) {
+			return FQuat{Controller->GetControlRotation()};
+		}
+
+		return sol::nullopt;
+	};
+	// 로컬 플레이어 입력을 UI 전용으로 바꿉니다("UIOnly"면 이동·시점이 멈춤, "GameOnly"면 되돌림). 설정창을 띄울 때 씁니다.
+	World["SetPlayerInputMode"] = [this](const Core::FString& Mode) {
+		Engine::APlayerController* Controller{mWorld.GetFirstPlayerController()};
+		if (Controller == nullptr) {
+			return false;
+		}
+
+		return Controller->SetInputMode(Mode == "UIOnly" ? Engine::EPlayerInputMode::UIOnly : Engine::EPlayerInputMode::GameOnly);
+	};
 	World["GetHUD"] = [this]() -> sol::optional<FActorRef> {
 		if (Engine::AHUD* Hud{mWorld.GetHUD()}) {
 			return FActorRef{CoreUObject::MakeObjectRef(Hud)};

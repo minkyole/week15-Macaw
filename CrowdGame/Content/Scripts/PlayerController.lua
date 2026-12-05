@@ -7,7 +7,7 @@
 -- 테스트 P 역할 바꾸고 라운드 다시 시작 · Backspace 시작 위치로
 
 local NetMode = World and World.GetNetMode and World.GetNetMode() or "Standalone"
-local NetworkView = {Visuals = {}, NoticeId = 0}
+local NetworkView = {Visuals = {}, NoticeId = 0, PendingShots = {}}
 
 local Settings = {
     -- 걷기·달리기 속도는 Mixamo 애니메이션의 원래 이동 속도입니다. 바꾸면 Animation/BS_Locomotion.masset 샘플도 같이 맞추세요.
@@ -1004,6 +1004,13 @@ end
 local function HunterInput()
     State.mGunOut = ControlDown(Key.MouseRight)
 
+    -- 로비: 조준하지 않고 좌클릭하면 발차기 연습을 합니다.
+    if Config.IsLobby and not State.mGunOut and ControlPressed(Key.MouseLeft) and State.mAnimMode ~= "Once" then
+        StopAction()
+        Game.RequestSlap(State.mEntry)
+        PlayAction(Config.Anim.Slap, false)
+    end
+
     if State.mGunOut and ControlPressed(Key.MouseLeft) then
         if State.mEntry.Ammo <= 0 then
             Flash("탄약이 없어요")
@@ -1315,7 +1322,7 @@ local function UpdateHUD(Step)
     end
 
     if Config.IsLobby then
-        if State.mGunOut and not Shared.Lobby.InputBlocked then
+        if State.mGunOut and not (Shared.Lobby and Shared.Lobby.InputBlocked) then
             Img("Crosshair", "Crosshair", {Width = 48, Height = 48, Z = 5})
         end
         EndHUD()
@@ -1361,6 +1368,7 @@ local function ReadNetworkSnapshot(Snapshot)
                 Message = Fields[6], Final = tonumber(Fields[7]) == 1, RestartLeft = tonumber(Fields[8])}
             NetworkView.Hiders, NetworkView.Hunters = tonumber(Fields[9]), tonumber(Fields[10])
             Config.Rounds = tonumber(Fields[11])
+            Config.IsLobby = Fields[2] == "Lobby"
         elseif Fields[1] == "S" then
             State.mEntry = {Role = Fields[3], PendingRole = OptionalText(Fields[4]), Score = tonumber(Fields[5]), Ammo = tonumber(Fields[6]),
                 DownLeft = tonumber(Fields[7]), AmmoRecover = tonumber(Fields[8]), IdleTime = tonumber(Fields[9]), Action = OptionalText(Fields[10]),
@@ -1369,9 +1377,23 @@ local function ReadNetworkSnapshot(Snapshot)
                 TargetArmLeft = tonumber(Fields[18]), TotalScore = tonumber(Fields[19])}
             NetworkView.Facility = OptionalText(Fields[20])
             NetworkView.PlayerId = tonumber(Fields[2])
+            -- 역할이 바뀌면 싱글플레이(OnRoleChanged)와 같은 안내를 띄웁니다.
+            local Role = Fields[3]
+            if NetworkView.Role ~= nil and Role ~= NetworkView.Role and (Role == "Hunter" or Role == "Hider") and not Config.IsLobby then
+                Flash(Role == "Hunter" and "헌터가 되었어요. 하이더를 찾아 잡으세요" or "하이더가 되었어요. 군중 속에 섞이세요", 3)
+            end
+            NetworkView.Role = Role
             local NoticeId = tonumber(Fields[21])
             if NoticeId ~= NetworkView.NoticeId and OptionalText(Fields[22]) then Flash(Fields[22]) end
             NetworkView.NoticeId = NoticeId
+        elseif Fields[1] == "L" then
+            NetworkView.Match = {Host = tonumber(Fields[2]), Indexes = {tonumber(Fields[3]), tonumber(Fields[4]), tonumber(Fields[5]), tonumber(Fields[6])}}
+        elseif Fields[1] == "E" then
+            -- 서버 스크립트가 다시 시작되면 이벤트 Id도 처음부터 다시 셉니다.
+            if NetworkView.Epoch ~= Fields[2] then
+                if NetworkView.Epoch ~= nil then NetworkView.SoundId, NetworkView.ShotId = 0, 0 end
+                NetworkView.Epoch = Fields[2]
+            end
         elseif Fields[1] == "A" then
             local Id = tonumber(Fields[2])
             if Id and Id > (NetworkView.SoundId or 0) then
@@ -1380,18 +1402,30 @@ local function ReadNetworkSnapshot(Snapshot)
                 end
                 NetworkView.SoundId = Id
             end
+        elseif Fields[1] == "F" then
+            local Id = tonumber(Fields[2])
+            if Id and Id > (NetworkView.ShotId or 0) then
+                if not FirstSnapshot then
+                    table.insert(NetworkView.PendingShots, {PlayerId = tonumber(Fields[3]),
+                        From = Vector.new(tonumber(Fields[4]), tonumber(Fields[5]), tonumber(Fields[6])),
+                        To = Vector.new(tonumber(Fields[7]), tonumber(Fields[8]), tonumber(Fields[9])), Hit = tonumber(Fields[10]) == 1})
+                end
+                NetworkView.ShotId = Id
+            end
         elseif Fields[1] == "B" then
             table.insert(NetworkView.Board, {Name = Fields[2], Role = Fields[3], Score = tonumber(Fields[4]), Down = tonumber(Fields[5]) == 1})
         elseif Fields[1] == "P" then
             table.insert(NetworkView.Actors, {Key = "P" .. Fields[2], PlayerId = tonumber(Fields[2]), Model = OptionalText(Fields[3]),
                 Animation = OptionalText(Fields[4]), Loop = tonumber(Fields[5]) == 1, Rate = 1, Targeted = tonumber(Fields[6]) == 1,
-                Marker = Fields[7], AnimationId = Fields[8], Down = tonumber(Fields[9]) == 1, Aiming = tonumber(Fields[10]) == 1})
+                Marker = Fields[7], AnimationId = Fields[8], Down = tonumber(Fields[9]) == 1, Aiming = tonumber(Fields[10]) == 1,
+                Shaking = tonumber(Fields[11]) == 1, Knock = Vector.new(tonumber(Fields[12]) or 0, tonumber(Fields[13]) or 0, 0)})
         elseif Fields[1] == "N" then
             ActiveNpcs[Fields[2]] = true
             table.insert(NetworkView.Actors, {Key = "N" .. Fields[2], Name = Fields[2],
                 Location = Vector.new(tonumber(Fields[3]), tonumber(Fields[4]), tonumber(Fields[5])), Yaw = tonumber(Fields[6]),
                 Animation = OptionalText(Fields[7]), Loop = tonumber(Fields[8]) == 1, Rate = tonumber(Fields[9]),
-                Targeted = tonumber(Fields[10]) == 1, Marker = Fields[11], AnimationId = Fields[12], Down = tonumber(Fields[13]) == 1})
+                Targeted = tonumber(Fields[10]) == 1, Marker = Fields[11], AnimationId = Fields[12], Down = tonumber(Fields[13]) == 1,
+                Knock = Vector.new(tonumber(Fields[14]) or 0, tonumber(Fields[15]) or 0, 0)})
         end
     end
     if FirstSnapshot then
@@ -1452,6 +1486,57 @@ local function UpdateNetworkNpcTransform(Visual, Data, Step, SnapshotChanged)
     local Pose = Visual.Actor:GetActorTransform()
     Pose.Location, Pose.Rotation = Visual.Location, Quat.new(UnitZ, Visual.Yaw)
     Visual.Actor:SetActorTransform(Pose)
+end
+
+-- 서버에서 쓰러진 캐릭터를 이 화면에서도 래그돌로 쓰러뜨리고, 쓰러뜨린 쪽 반대로 밉니다.
+local function UpdateNetworkRagdoll(Visual, Data)
+    if Data.Down == (Visual.Ragdoll or false) or not Visual.Mesh then return end
+    if Data.Down then
+        Visual.Ragdoll = Visual.Mesh:SetRagdoll(true)
+        if Visual.Ragdoll then
+            local Probe = {Mesh = Visual.Mesh, Model = Visual.Model}
+            if Game.Bone and Game.Bone(Probe, "Hips") and (Data.Knock.x ~= 0 or Data.Knock.y ~= 0) then
+                Visual.Mesh:AddImpulseToBody(Probe.Bones.Hips, Data.Knock * 2.5 + Vector.new(0, 0, 1.2), true)
+            end
+        end
+        Visual.Ragdoll = true
+    else
+        Visual.Mesh:SetRagdoll(false)
+        Visual.Ragdoll = false
+        Visual.Animation = nil -- 일어날 때 서버가 정한 애니메이션을 다시 틀게 합니다.
+    end
+end
+
+-- 오래 가만히 있어 노출된 하이더는 몸을 떱니다. 엔진이 위치를 다시 덮어쓰면 그 값을 새 기준으로 삼습니다.
+local function UpdateNetworkShake(Visual, Data)
+    local Pose = Visual.Actor:GetActorTransform()
+    local Forward = Pose.Rotation:RotateVector(UnitX)
+    local Current = math.atan2(Forward.y, Forward.x)
+    if Visual.ShakeBase == nil or math.abs(WrapAngle(Current - (Visual.ShakeBase + (Visual.ShakeOffset or 0)))) > 0.001 then
+        Visual.ShakeBase = Current
+        Visual.ShakeOffset = 0
+    end
+    local Offset = (Data.Shaking and not Data.Down) and math.sin((State.mClock or 0) * 55) * 0.07 or 0
+    if Offset ~= 0 or (Visual.ShakeOffset or 0) ~= 0 then
+        Pose.Rotation = Quat.new(UnitZ, Visual.ShakeBase + Offset)
+        Visual.Actor:SetActorTransform(Pose)
+        Visual.ShakeOffset = Offset
+    end
+end
+
+-- 플레이어가 떨어지다 멈추면 착지 소리를 냅니다(클라이언트 이동은 엔진 캐릭터가 하므로 높이 변화로 판단합니다).
+local function UpdateNetworkLanding(Visual, Step)
+    local Z = Visual.Actor:GetActorLocation().z
+    if Visual.LastZ and Step > 0 then
+        local Speed = (Z - Visual.LastZ) / Step
+        if Speed < -2.5 then
+            Visual.Falling = true
+        elseif Visual.Falling and Speed > -0.3 then
+            Visual.Falling = false
+            Cue("SFX_Player_Land_Light_Dirt", Visual.Actor:GetActorLocation())
+        end
+    end
+    Visual.LastZ = Z
 end
 
 local function UpdateNetworkMarkers(Visual, Data)
@@ -1528,6 +1613,11 @@ local function UpdateNetworkActors(Step, Replicas, SnapshotChanged)
                 if Data.Location then Visual.Mesh:TickClientAnimation(Step) end
                 if Data.PlayerId then UpdateNetworkGun(Visual, Data) end
             end
+            UpdateNetworkRagdoll(Visual, Data)
+            if Data.PlayerId then
+                UpdateNetworkShake(Visual, Data)
+                if not Data.Down then UpdateNetworkLanding(Visual, Step) end
+            end
             UpdateNetworkMarkers(Visual, Data)
         end
     end
@@ -1542,7 +1632,9 @@ local function UpdateNetworkActors(Step, Replicas, SnapshotChanged)
 end
 
 local function NetworkInput(Entry)
-    local Playing = Shared.Round.State == "Playing" and not Game.IsDown(Entry)
+    -- 로비 설정창이 열려 있으면 조준·사격을 받지 않습니다.
+    local Blocked = Config.IsLobby and Shared.Lobby and Shared.Lobby.InputBlocked
+    local Playing = (Shared.Round.State == "Playing" or Config.IsLobby) and not Game.IsDown(Entry) and not Blocked
     State.mGunOut = Playing and Entry.Role == "Hunter" and ControlDown(Key.MouseRight)
     local Requests = Shared.NetworkActions
     if State.mGunOut ~= NetworkView.GunOut then
@@ -1551,14 +1643,16 @@ local function NetworkInput(Entry)
         end
         NetworkView.GunOut = State.mGunOut
     end
-    if Shared.Round.State ~= "Playing" or Game.IsDown(Entry) then
+    if ControlPressed(Key.Backspace) and not Game.IsDown(Entry) then table.insert(Requests, "Reset") end
+    if not Playing then
         State.mEmoteMenu = nil
         return
     end
 
     if Entry.Role == "Hunter" then
         if State.mGunOut and ControlPressed(Key.MouseLeft) then table.insert(Requests, "Shoot") end
-        if ControlPressed(Key.T) then table.insert(Requests, "Mark") end
+        if Config.IsLobby and not State.mGunOut and ControlPressed(Key.MouseLeft) then table.insert(Requests, "Slap") end
+        if not Config.IsLobby and ControlPressed(Key.T) then table.insert(Requests, "Mark") end
     elseif Entry.Role == "Hider" then
         if ControlPressed(Key.R) then
             State.mEmoteMenu = {X = 0, Y = 0}
@@ -1592,7 +1686,31 @@ function NetworkView.Tick(DeltaTime, Snapshot, Replicas)
     State.mClock = (State.mClock or 0) + Step
     local Entry = assert(State.mEntry, "Missing owning player state")
     State.mAction = Entry.Action and Config.Facilities[Entry.Action] and "Facility" or Entry.Action
+    -- 엔진 카메라 붐은 캐릭터를 이동 방향으로만 돌립니다. 조준 중에는 내 캐릭터가 조준 방향을 보게 해서 총구가 앞을 향하게 합니다.
+    local OwnPawn = NetworkView.PlayerId and Replicas[NetworkView.PlayerId]
+    local Control = State.mGunOut and World.GetControlRotation and World.GetControlRotation()
+    if Control and OwnPawn and OwnPawn:IsValid() then
+        local Forward = Control:RotateVector(UnitX)
+        if Forward.x * Forward.x + Forward.y * Forward.y > 0.0001 then
+            local Pose = OwnPawn:GetActorTransform()
+            Pose.Rotation = Quat.new(UnitZ, math.atan2(Forward.y, Forward.x))
+            OwnPawn:SetActorTransform(Pose)
+        end
+    end
     UpdateNetworkActors(DeltaTime, Replicas, SnapshotChanged)
+    -- 서버가 판정한 사격을 이펙트로 그립니다. 쏜 사람의 총이 보이면 총구에서 시작합니다.
+    for _, Shot in ipairs(NetworkView.PendingShots) do
+        local Visual = NetworkView.Visuals["P" .. tostring(Shot.PlayerId)]
+        local Path = Shot.To - Shot.From
+        local Length = Path:Length()
+        if Length > 0.05 then
+            local Direction = Path * (1 / Length)
+            local From = Visual and Visual.Gun and Visual.Gun:IsValid() and Visual.Gun:GetActorLocation() or Shot.From
+            FireShotFx(From + Direction * 0.2, Shot.To, Shot.Hit)
+        end
+    end
+    NetworkView.PendingShots = {}
+    UpdateShotFx(Step)
     if Shared.Sound then
         local Walkers = {}
         for Key, Visual in pairs(NetworkView.Visuals) do
@@ -1602,7 +1720,12 @@ function NetworkView.Tick(DeltaTime, Snapshot, Replicas)
         Shared.Sound.TickFootsteps(DeltaTime, Walkers, Own and Own:IsValid() and Own:GetActorLocation() or nil)
         Shared.Sound.TickAmbience(DeltaTime)
     end
-    if Shared.Round.State == "Lobby" then return end
+    -- 로비 맵이면 Lobby.lua의 설정대·출발대 상호작용과 설정창을 돌립니다(입력 처리보다 먼저).
+    if Config.IsLobby and Shared.LobbyClient then
+        local Match = NetworkView.Match
+        Shared.LobbyClient.Tick(DeltaTime, {Location = OwnPawn and OwnPawn:IsValid() and OwnPawn:GetActorLocation() or nil,
+            IsHost = Match ~= nil and Match.Host == NetworkView.PlayerId, Indexes = Match and Match.Indexes})
+    end
     NetworkInput(Entry)
     UpdateHUD(Step)
 end
