@@ -11,6 +11,8 @@
 local Anim = {
     -- 임시 애니메이션입니다. Mixamo에서 맞는 동작을 받아 오면 경로만 바꾸세요(목록은 팀 공유 페이지 "CrowdGame 구현 정리").
     Down = "Animations/ActionAdventure/hard landing.masset",
+    -- 멀티 클라이언트는 물리를 돌리지 않아 래그돌이 쓰러지지 않으므로, 쓰러진 동안은 이 동작(누운 채로 멈춤)으로 보여 줍니다.
+    KnockedDown = "Animations/Mixamo/Standing React Death Backward.masset",
     GetUp = "Animations/ActionAdventure/cover to stand.masset",
     Slap = "Animations/Capoeira/martelo 2.masset",
     SlapReact = "Animations/ActionAdventure/stand to cover.masset",
@@ -52,11 +54,16 @@ Shared.Config = {
     TargetRange = 1.6,
     TargetArmTime = 10,       -- 등에 표시한 뒤 NPC 공격이 활성화되기까지
     TargetTexture = "Textures/TargetTaunt.png",
+    TargetExtent = Vector.new(0.3, 0.25, 0.25),
     NpcAttackRange = 1.8,
     NpcAttackCooldown = 6,
     RagdollRecoverGrace = 2,  -- 기상 직후 연속 피격 방지
     RagdollTime = 5,
-    DisguiseCooldown = 60,
+    DisguiseCooldown = 20,
+    -- 서버가 헌터의 사격 원점을 잡을 때 쓰는 클라이언트 카메라 값입니다.
+    -- 네트워크 클라이언트는 조준할 때 엔진 카메라 붐(높이 0.5m)을 이 길이와 옆 이동으로 바꿉니다(PlayerController의 World.SetPlayerCameraArm).
+    -- 혼자 플레이의 조준 시점(Settings.AimDistance, AimSide)과 같은 값입니다.
+    AimCamera = {Height = 0.5, Side = 0.55, Distance = 2.0, Probe = 0.2},
     TauntCooldown = 15,
     TauntRange = 30,          -- 이 거리 안의 헌터가 가까울수록 점수가 높음
     TauntMaxScore = 50,
@@ -105,13 +112,279 @@ Shared.Config = {
 }
 
 local Config = Shared.Config
+
+-- 멀티 로비에서 방장이 고르는 경기 설정입니다(클라이언트도 이 표로 항목 이름을 그립니다).
+-- 값과 기본값은 혼자 플레이 로비(Lobby.lua)의 같은 항목과 맞춥니다. 고른 값은 "CrowdGame.<Key>" 세션 값으로 남아 게임 맵이 읽습니다.
+Config.MatchOptions = {
+    {Key = "Map", Label = "맵", Default = 2, Values = {
+        {Value = "Maps/Main.masset", Text = "연습장"},
+        {Value = "Maps/Village120.masset", Text = "마을 (작게)"},
+        {Value = "Maps/Village160.masset", Text = "마을 (보통)"},
+        {Value = "Maps/VillageFull.masset", Text = "마을 (전체)"},
+    }},
+    {Key = "NpcCount", Label = "NPC 수", Default = 5, Values = {}},
+    {Key = "TimeLimit", Label = "시간 제한", Default = 8, Values = {}},
+    {Key = "Rounds", Label = "라운드 수", Default = 3, Values = {}},
+}
+for Count = 5, 60, 5 do
+    table.insert(Config.MatchOptions[2].Values, {Value = tostring(Count), Text = Count .. "명"})
+end
+for Seconds = 60, 600, 30 do
+    local Minutes = math.floor(Seconds / 60)
+    table.insert(Config.MatchOptions[3].Values, {Value = tostring(Seconds), Text = Seconds % 60 == 0 and (Minutes .. "분") or (Minutes .. "분 30초")})
+end
+for Rounds = 1, 10 do
+    table.insert(Config.MatchOptions[4].Values, {Value = tostring(Rounds), Text = Rounds .. "라운드"})
+end
 local UnitZ = Vector.new(0, 0, 1)
 local NetMode = World.GetNetMode and World.GetNetMode() or "Standalone"
 local NetworkAuthority = NetMode == "DedicatedServer" or NetMode == "ListenServer"
 
+------------------------------------------------------------------ 시네마틱(대사)
+-- 「코치님, 잠깐만요!」 인트로와 엔딩입니다. 대사는 여기만 고치면 됩니다(PlayerController.lua가 재생).
+--   Who  : 말하는 사람(비우면 해설·지문으로 보임)
+--   Text : 자막
+--   Time : 이 줄을 보여 줄 초(없으면 Shared.Cinematics.LineTime)
+--   Camera: 장면 카메라. "Sweep"(높은 곳에서 군중을 지나 내 캐릭터 뒤로), "Orbit"(내 캐릭터 둘레를 낮게 돎), "Rise"(내 캐릭터 옆에서 천천히 위로)
+-- 인트로는 첫 라운드가 시작될 때, 엔딩은 마지막 라운드가 끝날 때 각자 화면에서만 재생합니다(판정에는 영향 없음).
+-- 인트로 길이만큼 첫 라운드 시간이 늘어나고, 엔딩 길이만큼 로비로 돌아가기 전에 기다립니다.
+-- 대사·컷·행동은 이 표로 편집합니다. 배경 무대는 플레이어와 분리된 로컬 연출용 배우를 사용합니다.
+Shared.Cinematics = {
+    LineTime = 3.0, Title = "코치님, 잠깐만요!", BannerTime = 5,
+    Credits = {"크래프톤 정글 테크랩 4기", "제작", "이민규 / 권동현 / 김승범 / 정상윤"},
+    Names = {A = "이민규", B = "권동현", C = "김승범", D = "정상윤"},
+    Intro = {
+        Chapter = "레퍼런스 체크하고 오겠습니다", Stage = "Lab",
+        Lines = {
+            {Who="교육생 A", Text="이번 주 과제 얼마나 진행했지?", Speaker="A", Shot="Desk"},
+            {Who="교육생 B", Text="필수과제는 다 했는데 선택과제는 남았어.", Speaker="B", Shot="Desk", Time=3.4},
+            {Who="교육생 A", Text="필수과제만 다 하면 되는 거 아니야?", Speaker="A", Shot="Close"},
+            {Who="교육생 B", Text="근데 전 기수 선배들은 다 했대.", Speaker="B", Shot="Close"},
+            {Text="GTA6 - 출시 카운트다운", Shot="Screen", Card="Countdown", Action="Alert", Time=3},
+            {Text="GTA6 - 지금 플레이 가능", Shot="Wide", Card="Launch", Action="Alert", Time=1.8},
+            {Who="교육생 B", Text="GTA6는 해야 되는데...", Speaker="B", Shot="Close"},
+            {Who="교육생 A", Text="하면 하지.", Speaker="A", Shot="Close", Time=1.8},
+            {Who="교육생 C", Text="코치님 오시면?", Speaker="C", Shot="Close", Time=2},
+            {Who="교육생 D", Text="이번 주 과제 내용이 GTA6에 다 들어 있대.", Speaker="D", Shot="Desk", Time=3.4},
+            {Who="교육생 A", Text="그러면 우리 잠깐 레퍼런스 체크하고 돌아올까?", Speaker="A", Shot="Wide", Time=3.6},
+            {Who="교육생 D", Text="그래. 궁금해해야 된다니까.", Speaker="D", Shot="Close", Time=2.6},
+            {Text="레퍼런스 체크하고 오겠습니다.", Shot="Screen", Card="Note", Action="Portal", Time=2.2},
+            {Text="미국 서부 마을 · 레퍼런스 체크 중", Stage="West", Shot="Arrival", Action="Escape", Time=2.2},
+            {Who="코치님", Text="레퍼런스 테스트를 하러 갔다고?", Stage="Lab", Speaker="CoachA", Shot="Coach", Action="Inspect", Time=3},
+            {Text="위치 추적 완료", Shot="Screen", Card="Identity", Time=4.5},
+            {Who="코치님 A", Text="취업하실 생각이 없으신 건가요?", Speaker="CoachA", Shot="Coach", Time=3},
+            {Who="코치님 B", Text="걸리면 남은 기간은 주말 없이 코딩할 준비 하시길 바랍니다.", Speaker="CoachB", Shot="Coach", Time=4.2},
+            {Text="코치님 접속", Stage="West", Shot="Boots", Action="CoachArrival", Time=2},
+            {Who="교육생", Text="코치님 접속하셨다. NPC인 척해!", Speaker="A", Shot="Wide", Action="Blend", Time=2.5},
+            {Text="", Shot="Handoff", Time=2},
+        },
+        Goals={Hider="군중에 섞여 코치님을 피하세요!", Hunter="도망친 교육생을 찾아 테크랩으로 복귀시키세요!"}, GoalTime=3,
+    },
+    HunterWin = {
+        Chapter="강제 테크랩 복귀", Stage="Lab",
+        Lines={
+            {Text="토요일 오후 · 테크랩 교육실", Shot="Wide", Card="Weekend", Time=2.5},
+            {Who="교육생", Text="게임하고 싶다... GTA 하고 싶어... 증바람 하고 싶어...", Speaker="A", Shot="Desk", Action="Exhausted", Time=4.5},
+            {Text="", Speaker="CoachA", Shot="CoachReveal", Action="Guard", Time=2},
+            {Who="코치님", Text="AI에 잡아먹히면 안 됩니다. 열심히 공부하세요.", Speaker="CoachA", Shot="Coach", Time=4},
+            {Text="타닥타닥...", Shot="Wide", Action="Typing", Time=2},
+        }, Banner="강제 테크랩 복귀",
+    },
+    HiderWin = {
+        Chapter="딱 한 판만 더", Stage="Studio",
+        Lines={
+            {Text="GTA 개발 회사 · 첫 출근", Shot="Wide", Card="Studio", Time=2.2},
+            {Who="교육생 A", Text="우리가 GTA 만드는 회사에 취업할 줄은 꿈에도 몰랐어.", Speaker="A", Shot="Close", Time=4},
+            {Who="교육생 B", Text="그러니까. 게임 좀 했을 뿐인데 이렇게 될 줄이야.", Speaker="B", Shot="Close", Time=3.5},
+            {Who="교육생 C", Text="취업 어렵다는 거 다 호들갑이었네. 역시 놀아도 된다니까!", Speaker="C", Shot="Close", Time=4.2},
+            {Text="입사를 축하합니다!", Shot="Wide", Action="Celebrate", Time=3},
+            {Text="", Speaker="A", Shot="DreamBlur", Action="Dream", Time=2},
+            {Who="코치님", Text="지금 주무시는 건가요?", Stage="Lab", Speaker="CoachA", Shot="Wake", Action="Wake", Time=2.8},
+            {Who="코치님", Text="잠은 외출 사용하고 주무시길 바랍니다.", Speaker="CoachA", Shot="Coach", Time=3.4},
+            {Who="교육생 A", Text="꿈이었다니... 이럴 수가.", Speaker="A", Shot="Close", Action="Disbelief", Time=2.2},
+            {Who="교육생 B", Text="이럴 수가.", Speaker="B", Shot="Close", Time=1.1},
+            {Who="교육생 C", Text="이럴 수가.", Speaker="C", Shot="Close", Time=1.1},
+            {Who="교육생 D", Text="이럴 수가.", Speaker="D", Shot="Close", Time=2.2},
+        }, Banner="꿈에서도 레퍼런스 체크 중",
+    },
+}
+
+function Shared.Cinematics.Length(Scene)
+    local Total = 2
+    for _, Line in ipairs(Scene.Lines) do Total = Total + (Line.Time or Shared.Cinematics.LineTime) end
+    return Total + (Scene.GoalTime or 0) + (Scene.Banner and Shared.Cinematics.BannerTime or 0)
+end
+
+
 local Characters = {}   -- UUID -> Entry
 local Order = {}        -- 등록 순서(점수판, 결정적 순회용)
 local Facilities = {}
+
+------------------------------------------------------------------ 소리
+-- 파일은 Content/Audio/<폴더>/<이름>_01.wav 형식이고, 재생할 때 변형 중 하나를 고릅니다(출처는 Audio/CREDITS.md).
+-- 판정에서 나는 소리(Sound.Emit)는 서버가 스냅샷 "A" 줄로 클라이언트에 보내고, 클라이언트가 같은 자리에서 재생합니다.
+-- 발소리·UI·환경음처럼 보기 좋으라고 내는 소리는 각자 자기 화면에서만 냅니다.
+
+local Sound = {Events = {}, Shots = {}, NextId = 1, Clock = 0, Steps = {}}
+-- 서버 스크립트가 다시 실행되면(장면 전환) Id가 1부터 다시 시작하므로, 클라이언트가 알아채도록 실행마다 다른 값을 둡니다.
+Sound.Epoch = tostring(Sound):match("0x(%x+)") or tostring(math.random(1, 1000000000))
+Shared.Sound = Sound
+
+-- 이름 = {폴더, 변형 수, 음량, 최소 거리, 최대 거리}
+Sound.Catalog = {
+    SFX_Player_Step_Walk_Dirt = {"Player", 6, 0.45, 1.5, 25}, SFX_Player_Step_Run_Dirt = {"Player", 6, 0.6, 1.5, 30},
+    SFX_Player_Step_Walk_Gravel = {"Player", 6, 0.45, 1.5, 25}, SFX_Player_Step_Run_Gravel = {"Player", 6, 0.6, 1.5, 30},
+    SFX_Player_Step_Walk_Sand = {"Player", 6, 0.4, 1.5, 25}, SFX_Player_Step_Run_Sand = {"Player", 6, 0.55, 1.5, 30},
+    SFX_Player_Step_Walk_Wood = {"Player", 6, 0.5, 1.5, 25}, SFX_Player_Step_Run_Wood = {"Player", 6, 0.65, 1.5, 30},
+    SFX_Player_Step_Walk_Rock = {"Player", 6, 0.45, 1.5, 25}, SFX_Player_Step_Run_Rock = {"Player", 6, 0.6, 1.5, 30},
+    SFX_Player_Land_Light_Dirt = {"Player", 4, 0.6, 1.5, 25}, SFX_Player_Land_Heavy_Dirt = {"Player", 4, 0.9, 2, 35},
+    SFX_Combat_Revolver_Shot_Player = {"Combat", 5, 1.0, 6, 120}, SFX_Combat_Revolver_Shot_NPC = {"Combat", 5, 0.9, 6, 120},
+    SFX_Combat_Revolver_Draw = {"Combat", 3, 0.6, 1.5, 20}, SFX_Combat_Revolver_Holster = {"Combat", 3, 0.5, 1.5, 20},
+    SFX_Combat_Revolver_Hammer = {"Combat", 4, 0.7, 1.5, 20},
+    SFX_Combat_Impact_Dirt = {"Combat", 5, 0.8, 2, 40}, SFX_Combat_Impact_Wood = {"Combat", 5, 0.8, 2, 40},
+    SFX_Combat_Impact_Stone = {"Combat", 5, 0.8, 2, 40}, SFX_Combat_Impact_Metal = {"Combat", 5, 0.8, 2, 40},
+    SFX_Horse_Call_Whistle = {"Horse", 2, 1.0, 4, 60},
+    SFX_Tack_Saddle_Seat_Leather = {"Tack", 3, 0.6, 1.5, 15},
+    AMB_Desert_Wind_Calm_Loop = {"Ambience", 2, 0.3}, AMB_Desert_Wind_Gust = {"Ambience", 5, 0.35},
+    AMB_Town_Day_Loop = {"Ambience", 2, 0.2}, AMB_Fire_Camp_Loop = {"Ambience", 2, 0.8, 1.5, 15},
+    UI_Focus_Move = {"UI", 3, 0.5}, UI_Select_Confirm = {"UI", 3, 0.6}, UI_Back_Cancel = {"UI", 3, 0.5},
+    UI_Action_Disabled = {"UI", 3, 0.55}, UI_Inventory_Open = {"UI", 2, 0.5}, UI_Item_Pickup = {"UI", 4, 0.6},
+    UI_Item_Equip = {"UI", 3, 0.6}, UI_Quest_Accept = {"UI", 3, 0.6}, UI_Quest_Update = {"UI", 3, 0.6},
+    UI_Quest_Complete = {"UI", 2, 0.7},
+}
+Sound.Music = "Audio/Music/MUS_Saloon_Piano_InWorld_01.wav"
+
+local CanHear = NetMode ~= "DedicatedServer" and Audio ~= nil
+
+function Sound.Path(Name, Variant)
+    local Entry = Sound.Catalog[Name]
+    if not Entry then return nil end
+    return string.format("Audio/%s/%s_%02d.wav", Entry[1], Name, Variant or math.random(Entry[2]))
+end
+
+-- 이 화면에서만 냅니다. Location이 없으면 2D(귀 앞), 있으면 그 자리의 3D 소리입니다. 핸들을 돌려줍니다.
+function Sound.Play(Name, Location, Options)
+    if not CanHear then return nil end
+    local Entry = Sound.Catalog[Name]
+    local Path = Sound.Path(Name)
+    if not Path then return nil end
+    Options = Options or {}
+    local Params = {Volume = (Options.Volume or 1) * Entry[3], Pitch = Options.Pitch or (0.95 + math.random() * 0.1),
+                    Loop = Options.Loop, MinDistance = Entry[4], MaxDistance = Entry[5]}
+    local Ok, Handle
+    if Options.Actor then
+        Ok, Handle = pcall(Audio.PlaySoundAttached, Path, Options.Actor, Params)
+    elseif Location then
+        Ok, Handle = pcall(Audio.PlaySoundAtLocation, Path, Location, Params)
+    else
+        Ok, Handle = pcall(Audio.PlaySound, Path, Params)
+    end
+    return Ok and Handle or nil
+end
+
+-- 판정에서 나는 소리입니다. 여기서 내고, 서버면 접속한 클라이언트에게도 보냅니다.
+function Sound.Emit(Name, Location)
+    Sound.Play(Name, Location)
+    if NetworkAuthority and Location then
+        table.insert(Sound.Events, {Id = Sound.NextId, Name = Name, Location = Location, Time = Sound.Clock})
+        Sound.NextId = Sound.NextId + 1
+    end
+end
+
+-- 사격 이펙트(빔·탄착)를 클라이언트에 보냅니다. From은 쏜 위치, To는 맞은 곳(안 맞았으면 최대 거리)입니다.
+function Sound.EmitShot(PlayerId, From, To, Hit)
+    if not NetworkAuthority then return end
+    table.insert(Sound.Shots, {Id = Sound.NextId, PlayerId = PlayerId or 0, From = From, To = To, Hit = Hit, Time = Sound.Clock})
+    Sound.NextId = Sound.NextId + 1
+end
+
+function Sound.TickEvents(DeltaTime)
+    Sound.Clock = Sound.Clock + DeltaTime
+    for _, List in ipairs({Sound.Events, Sound.Shots}) do
+        while List[1] and Sound.Clock - List[1].Time > 1.5 do
+            table.remove(List, 1)
+        end
+    end
+end
+
+-- 바닥 이름으로 발소리 재질을 고릅니다.
+local Surfaces = {
+    {"Wood", {"Floor", "Wood", "Plank", "Porch", "Stair", "Box", "Barrel", "Deck", "Bridge"}},
+    {"Sand", {"Sand", "Dune"}},
+    {"Rock", {"Rock", "Stone", "Mountain", "Cliff", "Concrete"}},
+    {"Gravel", {"Gravel", "Road"}},
+}
+
+function Sound.Surface(Location, Ignored)
+    local Hit = World.Raycast(Location + Vector.new(0, 0, 0.5), Vector.new(0, 0, -1), Ignored)
+    if not (Hit.IsHit and Hit.Distance < 3 and Hit.Actor) then return "Dirt" end
+    local Name = Hit.Actor:GetName()
+    for _, Surface in ipairs(Surfaces) do
+        for _, Word in ipairs(Surface[2]) do
+            if Name:find(Word, 1, true) then return Surface[1] end
+        end
+    end
+    return "Dirt"
+end
+
+-- 움직이는 캐릭터의 발소리입니다. Actors = {키 = 액터}. 듣는 사람에게서 먼 캐릭터는 건너뜁니다.
+function Sound.TickFootsteps(DeltaTime, Actors, Listener)
+    if not CanHear or DeltaTime <= 0 then return end
+    local Seen = {}
+    for Key, ActorRef in pairs(Actors) do
+        if ActorRef:IsValid() then
+            Seen[Key] = true
+            local Here = ActorRef:GetActorLocation()
+            local Step = Sound.Steps[Key]
+            if not Step then
+                Step = {Last = Here, Distance = 0}
+                Sound.Steps[Key] = Step
+            end
+            local Moved = Vector.new(Here.x - Step.Last.x, Here.y - Step.Last.y, 0):Length()
+            local Speed = Moved / DeltaTime
+            Step.Last = Here
+            if Speed < 0.4 or Speed > 9 or (Listener and (Here - Listener):Length() > 30) then
+                Step.Distance = Speed < 0.4 and 0.45 or Step.Distance
+            else
+                Step.Distance = Step.Distance + Moved
+                local Run = Speed > 2.8
+                local Stride = Run and 1.45 or 0.8
+                if Step.Distance >= Stride then
+                    Step.Distance = 0
+                    local Surface = Sound.Surface(Here, ActorRef)
+                    Sound.Play("SFX_Player_Step_" .. (Run and "Run_" or "Walk_") .. Surface, Here)
+                end
+            end
+        end
+    end
+    for Key in pairs(Sound.Steps) do
+        if not Seen[Key] then Sound.Steps[Key] = nil end
+    end
+end
+
+-- 사막 바람·마을 소리와 음악을 깔고, 가끔 돌풍을 냅니다. 시설 모닥불에는 불 소리를 붙입니다.
+function Sound.StartAmbience()
+    if not CanHear or Sound.Ambience then return end
+    Sound.Ambience = {GustLeft = 8 + math.random() * 10}
+    Sound.Play("AMB_Desert_Wind_Calm_Loop", nil, {Loop = true, Pitch = 1})
+    Sound.Play("AMB_Town_Day_Loop", nil, {Loop = true, Pitch = 1})
+    pcall(Audio.PlayMusic, Sound.Music, 0.18, true, 0)
+    for _, ActorRef in ipairs(World.FindActorsByPrefix("Facility_Fire")) do
+        Sound.Play("AMB_Fire_Camp_Loop", ActorRef:GetActorLocation(), {Loop = true, Pitch = 1})
+    end
+end
+
+function Sound.TickAmbience(DeltaTime)
+    -- 스크립트 실행 순서와 상관없이(클라이언트는 플레이어 스크립트가 먼저 시작될 수 있음) 첫 Tick에 깝니다.
+    if not Sound.Ambience then Sound.StartAmbience() end
+    local State = Sound.Ambience
+    if not State then return end
+    State.GustLeft = State.GustLeft - DeltaTime
+    if State.GustLeft <= 0 then
+        State.GustLeft = 15 + math.random() * 20
+        Sound.Play("AMB_Desert_Wind_Gust", nil, {Volume = 0.6 + math.random() * 0.4})
+    end
+end
 
 Shared.Round = {State = "Waiting", TimeLeft = Config.TimeLimit, Winner = nil, Message = "", HintsGiven = 0, Number = 0, Final = false}
 local Round = Shared.Round
@@ -235,6 +508,8 @@ local function SetRole(Entry, Role)
     Entry.AmmoRecover = 0
     Entry.Cooldowns = {}
     Entry.Exposed, Entry.Marked, Entry.Noise, Entry.IdleTime = 0, 0, 0, 0
+    -- 하이더일 때 받은 타깃 표식이 헌터가 된 뒤에도 남아 NPC에게 맞지 않도록 지웁니다.
+    if Game.ClearTarget then Game.ClearTarget(Entry) end
     Entry.OnRoleChanged(Entry, Role)
 end
 
@@ -252,6 +527,8 @@ local function Bone(Entry, Part)
     end
     return Entry.Bones[Part] and Entry.Mesh:GetBoneWorldTransform(Entry.Bones[Part]) or nil
 end
+
+Game.Bone = Bone
 
 local function EndRagdoll(Entry)
     if not Entry.Ragdoll then return end
@@ -306,7 +583,14 @@ local function KnockDown(Entry, Seconds, Reason, Ragdoll, Attacker)
     Entry.Action = nil
     Entry.DownLeft = Seconds
     Entry.Aiming = false
+    Entry.KnockX, Entry.KnockY = 0, 0
+    if Attacker and Attacker.Actor and Attacker.Actor:IsValid() then
+        local Away = Entry.Actor:GetActorLocation() - Attacker.Actor:GetActorLocation()
+        local Length = Vector.new(Away.x, Away.y, 0):Length()
+        if Length > 0.01 then Entry.KnockX, Entry.KnockY = Away.x / Length, Away.y / Length end
+    end
     if Ragdoll then StartRagdoll(Entry, Attacker) end
+    Sound.Emit("SFX_Player_Land_Heavy_Dirt", Entry.Actor:GetActorLocation())
     Entry.OnDown(Entry, Seconds, Reason)
 end
 
@@ -436,6 +720,16 @@ function Game.RequestShoot(Shooter, Origin, Direction)
     end
     local Hit = World.Raycast(Origin, Direction, Shooter.Actor)
     local Target = Hit.IsHit and Game.Find(Hit.Actor) or nil
+    Sound.EmitShot(Shooter.PlayerId, Origin, Origin + Direction * (Hit.IsHit and Hit.Distance or 80), Hit.IsHit)
+    Sound.Emit(Shooter.Kind == "Player" and "SFX_Combat_Revolver_Shot_Player" or "SFX_Combat_Revolver_Shot_NPC",
+        Shooter.Actor:GetActorLocation() + Vector.new(0, 0, 1.2))
+    if Hit.IsHit and Target == nil and Hit.Position then
+        local Material = ({Wood = "Wood", Rock = "Stone", Gravel = "Stone"})[Sound.Surface(Hit.Position + Vector.new(0, 0, -0.4))] or "Dirt"
+        local Name = Hit.Actor and Hit.Actor:GetName() or ""
+        if Name:find("Metal", 1, true) or Name:find("Pail", 1, true) or Name:find("Lantern", 1, true) then Material = "Metal"
+        elseif Name:find("Wood", 1, true) or Name:find("Barrel", 1, true) or Name:find("Fence", 1, true) then Material = "Wood" end
+        Sound.Emit("SFX_Combat_Impact_" .. Material, Hit.Position)
+    end
     if Target == nil or Target == Shooter or IsDown(Target) then
         return nil
     end
@@ -445,6 +739,9 @@ function Game.RequestShoot(Shooter, Origin, Direction)
         Shooter.Ammo = Shooter.Ammo + Config.AmmoPerCatch
         Target.PendingRole = "Hunter"
         KnockDown(Target, Config.RagdollTime, "Caught", true, Shooter)
+    elseif Config.IsLobby and Round.State == "Lobby" and Target.Kind == "Player" then
+        -- 로비 사격 연습: 다른 플레이어를 맞히면 쓰러뜨립니다(점수·역할 변화 없음).
+        KnockDown(Target, Config.RagdollTime, "Shot", true, Shooter)
     elseif Target.Role == "None" then
         -- 오인 사격당한 NPC. 일어난 뒤 따라갈지는 여기서 정하고, 실제로 따라가는 것은 NPC AI가 합니다.
         if math.random() < Config.NpcFollowChance then
@@ -479,7 +776,9 @@ end
 
 -- 앞쪽 가장 가까운 인물을 때립니다. 헌터를 맞혔을 때만 재사용 대기시간을 씁니다.
 function Game.RequestSlap(Slapper, Direction)
-    if Round.State ~= "Playing" or Slapper.Role ~= "Hider" or IsDown(Slapper) or Game.CooldownLeft(Slapper, "Slap") > 0 then
+    -- 로비에서는 역할과 상관없이 발차기 연습을 할 수 있고 쿨타임도 없습니다.
+    local Lobby = Config.IsLobby and Round.State == "Lobby"
+    if (Round.State ~= "Playing" and not Lobby) or (Slapper.Role ~= "Hider" and not Lobby) or IsDown(Slapper) or Game.CooldownLeft(Slapper, "Slap") > 0 then
         return nil
     end
 
@@ -499,7 +798,7 @@ function Game.RequestSlap(Slapper, Direction)
         return nil
     end
 
-    if Target.Role == "Hunter" then
+    if Target.Role == "Hunter" and not Lobby then
         Slapper.Cooldowns.Slap = Config.SlapCooldown
     end
     KnockDown(Target, Config.RagdollTime, "Slapped", true, Slapper)
@@ -515,7 +814,7 @@ local function HasLineOfSight(A, B)
     return not Hit.IsHit or Hit.Actor == B.Actor or (Hit.Actor and Game.Find(Hit.Actor) == B) or Hit.Distance >= D - 0.1
 end
 
-local function TargetPose(Entry)
+function Game.TargetPose(Entry)
     local Pose = Transform.new()
     local ActorPose = Entry.Actor:GetActorTransform()
     local Spine = Bone(Entry, "Spine2") or Bone(Entry, "Spine1") or Bone(Entry, "Spine")
@@ -549,9 +848,11 @@ function Game.RequestTarget(Hider, Direction)
         end
     end
     if not Target then return nil end
-    local Decal = World.SpawnDecal("Target_" .. Target.Id, Config.TargetTexture, TargetPose(Target), Vector.new(0.3, 0.25, 0.25))
-    if not Decal and not NetworkAuthority then return nil end
-    Target.TargetDecal, Target.Targeted, Target.TargetArmLeft = Decal, true, Config.TargetArmTime
+    if NetMode ~= "DedicatedServer" then
+        Target.TargetDecal = World.SpawnDecal("Target_" .. Target.Id, Config.TargetTexture, Game.TargetPose(Target), Config.TargetExtent)
+        if not Target.TargetDecal and not NetworkAuthority then return nil end
+    end
+    Target.Targeted, Target.TargetArmLeft = true, Config.TargetArmTime
     return Target
 end
 
@@ -608,6 +909,7 @@ function Game.RequestTaunt(Hider)
     Hider.Score = Hider.Score + Points
     Hider.Noise = Config.TauntNoiseTime
     Hider.Cooldowns.Taunt = Config.TauntCooldown
+    Sound.Emit("SFX_Horse_Call_Whistle", Hider.Actor:GetActorLocation() + Vector.new(0, 0, 1.5))
     return Points
 end
 
@@ -634,6 +936,11 @@ local function EndRound(Winner, Message)
     Round.Message = Message
     Round.RestartLeft = Config.RestartDelay
     Round.Final = Config.Rounds ~= nil and Round.Number >= Config.Rounds
+    -- 마지막 라운드는 엔딩 시네마틱을 보여 준 뒤 결과를 몇 초 더 보여 주고 로비로 갑니다.
+    if Round.Final then
+        local Ending = Winner == "Hider" and Shared.Cinematics.HiderWin or Shared.Cinematics.HunterWin
+        Round.RestartLeft = math.max(Config.RestartDelay, Shared.Cinematics.Length(Ending) + 6)
+    end
     for Entry in Game.Each() do
         Entry.TotalScore = (Entry.TotalScore or 0) + Entry.Score
     end
@@ -649,6 +956,11 @@ end
 
 function Game.StartRound(PlayerRole)
     local Players = NetworkAuthority and MatchPlayers()
+    if Players and Config.IsLobby then
+        -- 멀티 로비: 모두 헌터로 두고 사격 연습만 합니다(탄약은 줄지 않음).
+        for _, Entry in ipairs(Players) do SetRole(Entry, "Hunter") end
+        return
+    end
     if Players and #Players < 2 then
         Round.State = "Waiting"
         Round.TimeLeft = Config.TimeLimit
@@ -661,6 +973,11 @@ function Game.StartRound(PlayerRole)
     Round.Final = false
     Round.State = "Playing"
     Round.TimeLeft = Config.TimeLimit
+    -- 첫 라운드는 각자 화면에서 인트로 시네마틱이 도는 동안 조작을 못 하므로 그만큼 시간을 더 줍니다.
+    -- IntroLeft는 스냅숏 "R" 줄로 클라이언트에 가서, 클라이언트가 인트로를 같은 시각에 시작하고 끝냅니다.
+    Round.IntroLeft = not Config.WesternPractice and Round.Number == 1
+        and Shared.Cinematics.Length(Shared.Cinematics.Intro) or 0
+    Round.TimeLeft = Round.TimeLeft + Round.IntroLeft
     Round.Winner = nil
     Round.Message = ""
     Round.HintsGiven = 0
@@ -737,6 +1054,7 @@ local function UpdateRound(DeltaTime)
     end
 
     Round.TimeLeft = math.max(0, Round.TimeLeft - DeltaTime)
+    Round.IntroLeft = math.max(0, (Round.IntroLeft or 0) - DeltaTime)
 
     -- 거리 감지: 절반이 지났을 때, 종료 HintAtRemaining초 전.
     local HintTimes = {Config.TimeLimit / 2, Config.HintAtRemaining}
@@ -775,7 +1093,7 @@ local function UpdateCharacter(Entry, DeltaTime)
     Entry.RecoverGrace = math.max(0, Entry.RecoverGrace - DeltaTime)
     if Entry.Targeted and Round.State == "Playing" then
         Entry.TargetArmLeft = math.max(0, Entry.TargetArmLeft - DeltaTime)
-        if Entry.TargetDecal and Entry.TargetDecal:IsValid() then Entry.TargetDecal:SetActorTransform(TargetPose(Entry)) end
+        if Entry.TargetDecal and Entry.TargetDecal:IsValid() then Entry.TargetDecal:SetActorTransform(Game.TargetPose(Entry)) end
     end
     Entry.Exposed = math.max(0, Entry.Exposed - DeltaTime)
     Entry.Marked = math.max(0, Entry.Marked - DeltaTime)
@@ -802,7 +1120,12 @@ local function UpdateCharacter(Entry, DeltaTime)
             if Entry.PendingRole then
                 local Role = Entry.PendingRole
                 Entry.PendingRole = nil
-                Entry.Score = 0
+                -- 잡히기 전까지 하이더로 번 점수는 총점에 넣고, 헌터 점수는 새로 셉니다.
+                -- 라운드가 이미 끝났으면 EndRound가 총점에 넣었으므로 그대로 둡니다(두 번 더하지 않도록).
+                if Round.State == "Playing" then
+                    Entry.TotalScore = (Entry.TotalScore or 0) + Entry.Score
+                    Entry.Score = 0
+                end
                 SetRole(Entry, Role)
             end
             Entry.OnGetUp(Entry)
@@ -940,14 +1263,25 @@ Game.Network = Network
 function Network.Join(Pawn, PlayerId)
     local Entry = Game.Find(Pawn) or Game.Register(Pawn, "Player")
     Entry.PlayerId = PlayerId
+    Entry.SpawnTransform = Pawn:GetActorTransform()
     Entry.Model = Config.Models[#Config.Models]
-    Entry.OnDown = function(DownEntry)
+    Entry.OnDown = function(DownEntry, _, Reason)
         DownEntry.Animation = Config.Anim.Down
         DownEntry.AnimationLoop = false
         DownEntry.AnimationId = (DownEntry.AnimationId or 0) + 1
+        -- 싱글플레이(PlayerController의 OnDown)와 같은 이유 안내를 보냅니다.
+        DownEntry.Notice = Reason == "Caught" and "잡혔어요! 곧 헌터로 일어나요" or Reason == "NpcAttack" and "NPC에게 공격당했어요! 5초 뒤 일어나요"
+            or Reason == "Slapped" and "공격당했어요! 5초 뒤 일어나요" or Reason == "Shot" and "총에 맞았어요! 5초 뒤 일어나요" or "쓰러졌어요"
+        DownEntry.NoticeId = (DownEntry.NoticeId or 0) + 1
     end
     Entry.OnGetUp = function(UpEntry)
         UpEntry.Animation = nil
+    end
+    if Config.IsLobby then
+        SetRole(Entry, "Hunter")
+    elseif Round.State == "Playing" then
+        -- 두 명이 모이면 라운드가 바로 시작되므로, 그 뒤에 들어온 플레이어는 하이더로 합류합니다.
+        SetRole(Entry, "Hider")
     end
     return ""
 end
@@ -996,20 +1330,104 @@ local function NetworkUseFacility(Entry)
     Entry.Animation, Entry.AnimationLoop = Facility.Animation, true
 end
 
+------------------------------------------------------------------ 멀티 로비 설정
+
+local function SaveMatchOption(Option, Index)
+    Option.Index = Index
+    local Value = Option.Values[Index].Value
+    World.SetSessionValue("CrowdGame." .. Option.Key, Value)
+    -- 서버(C++)가 게임을 시작할 때 이 맵을 엽니다.
+    if Option.Key == "Map" then World.SetSessionValue("Macaw.MatchScene", Value) end
+end
+
+-- 로비를 열 때 지난 설정(없으면 기본값)을 불러와 바로 저장해 둡니다. 화면에 보이는 값과 실제로 쓰일 값이 같도록.
+local function LoadMatchOptions()
+    for _, Option in ipairs(Config.MatchOptions) do
+        local Saved, Index = World.GetSessionValue("CrowdGame." .. Option.Key), Option.Default
+        for ValueIndex, Choice in ipairs(Option.Values) do
+            if Choice.Value == Saved then Index = ValueIndex end
+        end
+        SaveMatchOption(Option, Index)
+    end
+end
+
+-- 방장은 서버(C++)와 같이 PlayerId가 가장 작은 플레이어입니다.
+local function RoomHost()
+    local Host
+    for _, Entry in ipairs(MatchPlayers()) do
+        if Entry.PlayerId and (Host == nil or Entry.PlayerId < Host.PlayerId) then Host = Entry end
+    end
+    return Host
+end
+
+-- 클라이언트가 "Set<Key>Up" / "Set<Key>Down"을 보내면 방장일 때만 값을 바꿉니다.
+local function ChangeMatchOption(Entry, Action)
+    local Key, Way = Action:match("^Set(%a+)(Up)$")
+    if not Key then Key, Way = Action:match("^Set(%a+)(Down)$") end
+    if not Key then return false end
+    if Entry ~= RoomHost() then
+        NetworkNotice(Entry, "방장만 게임 설정을 바꿀 수 있어요")
+        return true
+    end
+    for _, Option in ipairs(Config.MatchOptions) do
+        if Option.Key == Key and Option.Index then
+            SaveMatchOption(Option, (Option.Index - 1 + (Way == "Up" and 1 or -1)) % #Option.Values + 1)
+        end
+    end
+    return true
+end
+
 function Network.Action(Pawn, _, Action, Direction)
     local Entry = Game.Find(Pawn)
-    if not Entry or Round.State ~= "Playing" or IsDown(Entry) then return "" end
+    if Entry and Action == "Reset" and not IsDown(Entry) and Entry.SpawnTransform then
+        Game.LeaveFacility(Entry)
+        Entry.Action, Entry.Animation = nil, nil
+        Pawn:SetActorTransform(Entry.SpawnTransform)
+        return ""
+    end
+    if not Entry or IsDown(Entry) then return "" end
+    if Round.State == "Lobby" then
+        -- 멀티 로비: 방장의 설정 변경, 발차기 연습, 헌터 사격 연습(조준·발사)만 받습니다.
+        if ChangeMatchOption(Entry, Action) then return "" end
+        if Action == "Slap" then
+            if Game.CooldownLeft(Entry, "SlapSwing") == 0 then
+                Entry.Cooldowns.SlapSwing = 0.6
+                Entry.Aiming = false
+                Entry.Action, Entry.Animation, Entry.AnimationLoop = nil, Config.Anim.Slap, false
+                Entry.AnimationId = (Entry.AnimationId or 0) + 1
+                local Facing = Vector.new(Direction.x, Direction.y, 0)
+                Game.RequestSlap(Entry, Facing:Length() > 0.01 and Facing:Normalized() or nil)
+            end
+            return ""
+        end
+        if Entry.Role ~= "Hunter" or (Action ~= "AimOn" and Action ~= "AimOff" and Action ~= "Shoot") then return "" end
+    elseif Round.State ~= "Playing" or (Round.IntroLeft or 0) > 0 then
+        -- 인트로 시네마틱이 도는 동안에는 행동을 받지 않습니다.
+        return ""
+    end
 
     local PlanarAim = Vector.new(Direction.x, Direction.y, 0)
     PlanarAim = PlanarAim:Length() > 0.01 and PlanarAim:Normalized() or nil
     if Entry.Role == "Hunter" then
+        -- 조준하거나 쏠 때 몸을 조준 방향으로 돌려, 다른 플레이어에게도 총구가 쏘는 쪽을 향해 보이게 합니다.
+        if PlanarAim and (Action == "AimOn" or Action == "Shoot") then
+            local Pose = Pawn:GetActorTransform()
+            Pose.Rotation = Quat.new(UnitZ, math.atan2(PlanarAim.y, PlanarAim.x))
+            Pawn:SetActorTransform(Pose)
+        end
         if Action == "AimOn" or Action == "AimOff" then
             Entry.Aiming = Action == "AimOn"
             return ""
         end
-        local Capsule = Pawn:GetComponentByClass("UCapsuleComponent")
-        local Height = Capsule and Capsule:GetCapsuleHalfHeight() * 0.65 or 0.5
-        local Origin = Pawn:GetActorLocation() + Vector.new(0, 0, Height)
+        -- 클라이언트 화면의 조준점과 맞도록 카메라 위치(PlayerController의 조준 카메라)에서 쏩니다.
+        -- 몸에서 쏘면 어깨 너머 카메라와 시차가 생겨 십자선 위치와 다른 곳에 맞습니다.
+        -- 클라이언트 카메라 붐과 같게 계산합니다: 머리 위 기준점에서 뒤로 막힐 때까지 당긴 뒤 시선의 오른쪽으로 옮깁니다.
+        local Pivot = Pawn:GetActorLocation() + Vector.new(0, 0, Config.AimCamera.Height)
+        local Back = Direction * -1
+        local Behind = World.Raycast(Pivot, Back, Pawn)
+        local Arm = Behind.IsHit and math.max(0.25, math.min(Config.AimCamera.Distance, Behind.Distance - Config.AimCamera.Probe)) or Config.AimCamera.Distance
+        local Origin = Pivot + Back * Arm
+        if PlanarAim then Origin = Origin + Vector.new(-PlanarAim.y, PlanarAim.x, 0) * Config.AimCamera.Side end
         if Action == "Shoot" and Game.CooldownLeft(Entry, "Shoot") == 0 then
             if Entry.Ammo <= 0 then
                 NetworkNotice(Entry, "탄약이 없어요")
@@ -1023,8 +1441,12 @@ function Network.Action(Pawn, _, Action, Direction)
                 end
             end
         elseif Action == "Mark" then
-            local Target = Game.RequestMark(Entry, Origin, Direction)
-            NetworkNotice(Entry, Target and "용의자를 표시했어요" or "표시할 사람을 바라보세요")
+            if Game.CooldownLeft(Entry, "Mark") > 0 then
+                NetworkNotice(Entry, string.format("표시는 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Mark"))))
+            else
+                local Target = Game.RequestMark(Entry, Origin, Direction)
+                NetworkNotice(Entry, Target and "용의자를 표시했어요" or "표시할 사람을 바라보세요")
+            end
         end
     elseif Entry.Role == "Hider" then
         if Action == "Slap" then
@@ -1042,6 +1464,8 @@ function Network.Action(Pawn, _, Action, Direction)
             if Model then
                 Entry.Mesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset", "Characters/" .. Model .. "/" .. Model .. "_Skeleton.masset")
                 NetworkNotice(Entry, "변장했어요")
+            else
+                NetworkNotice(Entry, string.format("변장은 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Disguise"))))
             end
         elseif Action == "Taunt" then
             local Points = Game.RequestTaunt(Entry)
@@ -1049,6 +1473,8 @@ function Network.Action(Pawn, _, Action, Direction)
                 Entry.Action, Entry.Animation, Entry.AnimationLoop = nil, Config.Anim.Taunt, false
                 Entry.AnimationId = (Entry.AnimationId or 0) + 1
                 NetworkNotice(Entry, string.format("도발 +%d점", Points))
+            else
+                NetworkNotice(Entry, string.format("도발은 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Taunt"))))
             end
         elseif Action == "Facility" then
             NetworkUseFacility(Entry)
@@ -1090,7 +1516,7 @@ function Network.Snapshot(Pawn)
     local Rows = {}
     local Hiders, Hunters = CountRoles()
     SnapshotRow(Rows, "R", Round.State, Round.TimeLeft, Round.Number, Round.Winner, Round.Message, Round.Final and 1 or 0,
-        Round.RestartLeft or 0, Hiders, Hunters, Config.Rounds)
+        Round.RestartLeft or 0, Hiders, Hunters, Config.Rounds, Round.IntroLeft or 0)
 
     local Facility = Viewer.Role == "Hider" and Game.NearbyFacility(Viewer)
     SnapshotRow(Rows, "S", Viewer.PlayerId, Viewer.Role, Viewer.PendingRole, Viewer.Score, Viewer.Ammo, Viewer.DownLeft,
@@ -1098,6 +1524,12 @@ function Network.Snapshot(Pawn)
         Game.CooldownLeft(Viewer, "Slap"), Game.CooldownLeft(Viewer, "Disguise"), Viewer.Hint and Viewer.Hint.Text,
         Viewer.Exposed, Viewer.Targeted and 1 or 0, Viewer.TargetArmLeft, Viewer.TotalScore or 0,
         Facility and (Facility.Label or "같은 동작 하기"), Viewer.NoticeId or 0, Viewer.Notice)
+    if Config.IsLobby then
+        local Host = RoomHost()
+        local Indexes = {}
+        for Index, Option in ipairs(Config.MatchOptions) do Indexes[Index] = Option.Index or Option.Default end
+        SnapshotRow(Rows, "L", Host and Host.PlayerId or 0, Indexes[1], Indexes[2], Indexes[3], Indexes[4])
+    end
 
     local Board = {}
     for Entry in Game.Each() do
@@ -1108,11 +1540,13 @@ function Network.Snapshot(Pawn)
                 Role = ShowRole and (Entry.PendingRole or Entry.Role) or "", Score = Entry.Score, Down = IsDown(Entry)})
             SnapshotRow(Rows, "P", Entry.PlayerId, Entry.Model, Entry.Animation, Entry.AnimationLoop and 1 or 0,
                 Entry.Targeted and 1 or 0, Marker, Entry.AnimationId or 0, IsDown(Entry) and 1 or 0,
-                Entry.Aiming and Round.State == "Playing" and 1 or 0)
+                Entry.Aiming and (Round.State == "Playing" or Round.State == "Lobby") and 1 or 0,
+                Entry.Exposed > 0 and Entry.Role == "Hider" and 1 or 0, Entry.KnockX or 0, Entry.KnockY or 0)
         else
             local Location = Entry.Actor:GetActorLocation()
             SnapshotRow(Rows, "N", Entry.Name, Location.x, Location.y, Location.z, Yaw(Entry.Actor), Entry.Animation,
-                Entry.AnimationLoop and 1 or 0, Entry.AnimationRate or 1, Entry.Targeted and 1 or 0, Marker, Entry.AnimationId or 0, IsDown(Entry) and 1 or 0)
+                Entry.AnimationLoop and 1 or 0, Entry.AnimationRate or 1, Entry.Targeted and 1 or 0, Marker, Entry.AnimationId or 0, IsDown(Entry) and 1 or 0,
+                Entry.KnockX or 0, Entry.KnockY or 0)
         end
     end
 
@@ -1123,21 +1557,38 @@ function Network.Snapshot(Pawn)
     for _, Row in ipairs(Board) do
         SnapshotRow(Rows, "B", Row.Name, Row.Role, Row.Score, Row.Down and 1 or 0)
     end
+    -- 최근 소리·사격 이벤트. 클라이언트는 처음 보는 Id만 재생합니다.
+    SnapshotRow(Rows, "E", Sound.Epoch)
+    for _, Shot in ipairs(Sound.Shots) do
+        SnapshotRow(Rows, "F", Shot.Id, Shot.PlayerId, Shot.From.x, Shot.From.y, Shot.From.z, Shot.To.x, Shot.To.y, Shot.To.z, Shot.Hit and 1 or 0)
+    end
+    for _, Event in ipairs(Sound.Events) do
+        SnapshotRow(Rows, "A", Event.Id, Event.Name, Event.Location.x, Event.Location.y, Event.Location.z)
+    end
     return table.concat(Rows)
 end
 
 function BeginPlay()
     if NetMode == "Client" then return end
     Config.IsLobby = World.FindActor("Lobby") ~= nil
+    local RoomLobbyScene = NetworkAuthority and World.GetSessionValue("Macaw.MultiplayerLobbyScene")
     if Config.IsLobby then
         Config.PlayerRole = "Hunter"
         Config.BotHiders = 0
         Shared.Lobby = {InputBlocked = false}
+        if RoomLobbyScene then
+            Shared.NetworkGame = Game.Network
+            LoadMatchOptions()
+        end
     else
         Shared.Lobby = nil
         ApplyLobbySettings()
         if NetworkAuthority then
             Config.BotHiders = 0
+            if RoomLobbyScene then
+                Config.LobbyScene = RoomLobbyScene
+                Config.Rounds = Config.Rounds or 3
+            end
             Shared.NetworkGame = Game.Network
         end
     end
@@ -1153,10 +1604,26 @@ function Tick(DeltaTime)
         end
     end
 
+    if (Round.IntroLeft or 0) > 0 then
+        Round.TimeLeft = math.max(0, Round.TimeLeft - DeltaTime)
+        Round.IntroLeft = math.max(0, Round.IntroLeft - DeltaTime)
+        return
+    end
+
     for _, Entry in pairs(Characters) do
         if IsAlive(Entry) then UpdateCharacter(Entry, DeltaTime)
         elseif Entry.Targeted then Game.ClearTarget(Entry) end
     end
     UpdateRound(DeltaTime)
+    if NetworkAuthority then Sound.TickEvents(DeltaTime) end
     if NetMode ~= "DedicatedServer" then UpdateMarkers() end
+    if NetMode ~= "DedicatedServer" and NetMode ~= "Client" then
+        local Walkers = {}
+        for Id, Entry in pairs(Characters) do
+            if IsAlive(Entry) and not Entry.Ragdoll then Walkers[Id] = Entry.Actor end
+        end
+        local Viewer = Game.LocalPlayer()
+        Sound.TickFootsteps(DeltaTime, Walkers, Viewer and IsAlive(Viewer) and Viewer.Actor:GetActorLocation() or nil)
+        Sound.TickAmbience(DeltaTime)
+    end
 end

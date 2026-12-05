@@ -96,7 +96,9 @@ namespace Engine {
         }
     }
 
-    UVehicleMovementComponent::UVehicleMovementComponent() = default;
+    UVehicleMovementComponent::UVehicleMovementComponent() {
+        GetPrimaryComponentTick().SetCanEverTick(true);
+    }
 
     const Core::TArray<FVehicleWheelSettings>& UVehicleMovementComponent::GetWheelSettings() const {
         return mWheelSettings;

@@ -1,5 +1,6 @@
 #include "Engine/APlayerController.h"
 #include "Core/Input.h"
+#include "Input/FPlayerGamepad.h"
 #include "Core/Math/FVector2.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "Engine/ACameraActor.h"
@@ -40,6 +41,13 @@ namespace Engine {
 			return;
 		}
 
+        const auto [PadIndex, Pad] = ReadPlayerGamepad(Input);
+        const bool PadMenu = Input.IsGamepadButtonDown(PadIndex, Core::EGamepadButton::LeftShoulder, Core::EInputRoute::Game);
+        if (Pad.Connected && !mShowMouseCursor && !PadMenu) {
+            const float Step = std::isfinite(DeltaTime) ? std::clamp(DeltaTime, 0.0f, 0.1f) : 0.0f;
+            AddYawInput(Pad.RightStick.x * 160.0f * Step);
+            AddPitchInput(Pad.RightStick.y * 126.0f * Step);
+        }
 		if (mUseMouseLook && !mShowMouseCursor) {
 			const FVector2 MouseDelta{Input.GetMouseDelta(Core::EInputRoute::Game)};
 
@@ -313,7 +321,7 @@ namespace Engine {
 		SetControlRotation(FRotator{-12.0f, Pawn.GetActorTransform().GetRotator().yaw, 0.0f});
 	}
 
-	void APlayerController::ProcessOwningClientInput(const Core::FInput& Input) {
+	void APlayerController::ProcessOwningClientInput(const Core::FInput& Input, float DeltaTime) {
 		mClientMoveDirection = {};
 		mClientSprinting = false;
 		if (GetPawn() == nullptr || !Input.IsGameInputEnabled() || GetInputMode() == Engine::EPlayerInputMode::UIOnly) {
@@ -322,6 +330,13 @@ namespace Engine {
 			return;
 		}
 
+        const auto [PadIndex, Pad] = ReadPlayerGamepad(Input);
+        const bool PadMenu = Input.IsGamepadButtonDown(PadIndex, Core::EGamepadButton::LeftShoulder, Core::EInputRoute::Game);
+        const float Step = std::isfinite(DeltaTime) ? std::clamp(DeltaTime, 0.0f, 0.1f) : 0.0f;
+        if (Pad.Connected && !PadMenu) {
+            SetControlRotation(FRotator{std::clamp(mControlRotation.pitch + Pad.RightStick.y * 126.0f * Step, -65.0f, 30.0f),
+                std::remainder(mControlRotation.yaw + Pad.RightStick.x * 160.0f * Step, 360.0f), 0.0f});
+        }
 		if ((mUseCharacterCamera && ShouldUseMouseLook()) || Input.IsDown(Core::EKey::MouseRight, Core::EInputRoute::Game)) {
 			const float ClientLookSensitivity{mUseCharacterCamera ? GetMouseLookSensitivity() : 0.2f};
 			const auto Delta{Input.GetMouseDelta(Core::EInputRoute::Game)};
@@ -332,9 +347,9 @@ namespace Engine {
 
 		const float Forward{static_cast<float>(Input.IsDown(Core::EKey::W, Core::EInputRoute::Game)) - static_cast<float>(Input.IsDown(Core::EKey::S, Core::EInputRoute::Game))};
 		const float Right{static_cast<float>(Input.IsDown(Core::EKey::D, Core::EInputRoute::Game)) - static_cast<float>(Input.IsDown(Core::EKey::A, Core::EInputRoute::Game))};
-		mClientMoveDirection = FQuat{FRotator{0.0f, mControlRotation.yaw, 0.0f}}.RotateVector(FVector{Forward, Right, 0.0f}.ClampedLength(1.0f));
-		mClientPendingJump |= Input.WasPressed(Core::EKey::Space, Core::EInputRoute::Game);
-		mClientSprinting = Input.IsDown(Core::EKey::Shift, Core::EInputRoute::Game);
+		mClientMoveDirection = PadMenu ? FVector{} : FQuat{FRotator{0.0f, mControlRotation.yaw, 0.0f}}.RotateVector(FVector{Forward + Pad.LeftStick.y, Right + Pad.LeftStick.x, 0.0f}.ClampedLength(1.0f));
+		mClientPendingJump |= !PadMenu && (Input.WasPressed(Core::EKey::Space, Core::EInputRoute::Game) || Input.WasGamepadButtonPressed(PadIndex, Core::EGamepadButton::South, Core::EInputRoute::Game));
+		mClientSprinting = Input.IsDown(Core::EKey::Shift, Core::EInputRoute::Game) || Input.IsGamepadButtonDown(PadIndex, Core::EGamepadButton::RightShoulder, Core::EInputRoute::Game);
 		UpdateOwningClientCamera();
 	}
 

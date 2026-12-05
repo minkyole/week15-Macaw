@@ -1,6 +1,6 @@
 /**
  * @file FViewVisibility.h
- * @brief 카메라 뷰 하나의 절두체·가림 판정을 한 번만 계산해 그림자 준비와 불투명·반투명 패스가 함께 쓰게 합니다.
+ * @brief 카메라 뷰 하나의 절두체 판정을 한 번만 계산해 그림자 준비와 불투명·반투명 패스가 함께 쓰게 합니다.
  * @ingroup Renderer
  */
 
@@ -17,7 +17,6 @@ struct FBox;
 namespace Renderer {
 
     class FScene;
-    class FHzbOcclusionView;
 
     /**
      * @brief 뷰·투영 행렬에서 뽑은 여섯 클립 평면입니다.
@@ -44,7 +43,7 @@ namespace Renderer {
     };
 
     /**
-     * @brief 카메라 뷰 하나에서 절두체 안에 있는 프리미티브와 그중 가려지지 않아 그릴 프리미티브입니다.
+     * @brief 카메라 뷰 하나에서 절두체 안에 있는 프리미티브와 메시 패스의 후보입니다.
      * @details 언리얼 FViewInfo::PrimitiveVisibilityMap(SceneRendering.h)처럼 뷰마다 한 번 판정하고 결과를 패스들이 읽습니다.
      */
     class FViewVisibility {
@@ -53,9 +52,8 @@ namespace Renderer {
          * @brief 장면의 모든 프리미티브를 판정합니다.
          * @param[in] Scene 판정할 장면입니다.
          * @param[in] ViewProjection 카메라 뷰·투영입니다.
-         * @param[in] Occlusion 앞 프레임 HZB이며, 없으면 가림 판정을 하지 않습니다.
          */
-        void Build(const Renderer::FScene& Scene, const FMatrix& ViewProjection, const Renderer::FHzbOcclusionView* Occlusion);
+        void Build(const Renderer::FScene& Scene, const FMatrix& ViewProjection);
 
         /**
          * @brief 판정 결과를 버립니다.
@@ -74,9 +72,15 @@ namespace Renderer {
 
         /**
          * @brief 메시 패스가 그릴 후보의 장면 배열 위치이며 오름차순입니다.
-         * @details 절두체 안에 있고 가려지지 않은 메시와, 인스턴스마다 따로 판정하는 파티클 프리미티브입니다.
+         * @details 절두체 안에 있는 메시와, 인스턴스마다 따로 판정하는 파티클 프리미티브입니다.
          */
         std::span<const Index_t> GetDrawnPrimitives() const;
+
+        /**
+         * @brief 절두체와 겹치는 프리미티브의 장면 배열 위치이며 오름차순입니다.
+         * @details 가림 여부와 상관없이 담으므로, 그림자 수신자처럼 절두체만 보는 판정이 장면 전체 대신 이 목록을 돕니다.
+         */
+        std::span<const Index_t> GetInFrustumPrimitives() const;
 
     private:
         FMatrix mViewProjection{}; ///< 판정에 쓴 뷰·투영입니다.
@@ -84,6 +88,8 @@ namespace Renderer {
         Core::TArray<Uint8> mInFrustum{}; ///< 장면 배열 위치마다 절두체와 겹치면 1입니다.
 
         Core::TArray<Index_t> mDrawnPrimitives{}; ///< 그릴 후보의 장면 배열 위치입니다.
+
+        Core::TArray<Index_t> mInFrustumPrimitives{}; ///< 절두체와 겹치는 프리미티브의 장면 배열 위치입니다.
 
         bool mValid{}; ///< 결과를 쓸 수 있으면 true입니다.
     };

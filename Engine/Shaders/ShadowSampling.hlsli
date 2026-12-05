@@ -49,11 +49,6 @@ Texture2D<float> ShadowAtlas : register(t5);
 StructuredBuffer<FShadowMap> ShadowMaps : register(t6);
 
 /**
- * @brief 그림자 깊이를 비교하는 필터 샘플러입니다.
- */
-SamplerComparisonState ShadowSampler : register(s1);
-
-/**
  * @brief 그림자 캐스케이드 선택에 사용하는 카메라 상수입니다.
  */
 cbuffer ShadowViewConstants : register(b4) {
@@ -301,7 +296,7 @@ float ShadowVisibility(FLight Light, float3 Position, float3 Normal, float2 Pixe
 
     uint Face = {0};
 
-    if (Type == 2) {
+    if (Count == 6) {
         float3 Offset = {Position - Light.mPositionAndRadius.xyz};
         float3 Magnitude = {abs(Offset)};
 

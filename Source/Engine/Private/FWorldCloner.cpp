@@ -5,6 +5,7 @@
  */
 
 #include "Engine/FWorldCloner.h"
+#include "Engine/FStaticLightmap.h"
 #include "Engine/FWorldSerializer.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/UWorld.h"
@@ -199,6 +200,10 @@ namespace Engine {
 
                 return nullptr;
             }
+        }
+
+        if (const auto& Lightmap{SourceWorld->GetStaticLightmap()}; Lightmap != nullptr) {
+            World->SetStaticLightmap(Lightmap->Remap(Remapping));
         }
 
         *Duplication = std::move(Objects);

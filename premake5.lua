@@ -159,6 +159,10 @@ for _, Name in ipairs(ModuleNames) do
         filter {}
     end
 
+    if Name == "Platform" then
+        links { "SDL3" }
+    end
+
     if Name == "Engine" then
         includedirs { "vcpkg_installed/x64-windows/include/luajit" }
         defines { "SOL_ALL_SAFETIES_ON=1" }
@@ -226,6 +230,8 @@ local function ConfigureRuntimeExecutable(Name, Kind, Directory)
     end
 
     links { "Engine", "Renderer", "Platform", "Asset", "Serialization", "RenderCore", "PhysicsRuntime", "CoreUObject", "Core", "lua51", "d3d11", "dxgi", "d3dcompiler", "bcrypt", "user32", "gdi32", "dwmapi", "imm32", "ole32", "windowscodecs", "comdlg32", "shell32" }
+    links { "SDL3" }
+    postbuildcommands { 'powershell -NoProfile -ExecutionPolicy Bypass -File "%{wks.location}/Scripts/StageGamepadRuntime.ps1" -RuntimeDirectory "%{cfg.targetdir}" -WorkspaceRoot "%{wks.location}." -Configuration "%{cfg.buildcfg}"' }
     debugdir "%{wks.location}"
 end
 

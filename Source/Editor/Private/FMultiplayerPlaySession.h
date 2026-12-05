@@ -29,7 +29,7 @@ namespace Editor {
         FMultiplayerPlaySession& operator=(const FMultiplayerPlaySession&) = delete;
 
     public:
-        bool Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, bool DebugDrawing, std::uint16_t ListenPort, Core::FString& Error);
+        bool Start(const std::filesystem::path& Project, const Core::FString& Scene, Uint32 ClientCount, bool DebugDrawing, std::uint16_t ListenPort, Core::FString& Error, bool RoomServer = false);
         bool StartRemote(const std::filesystem::path& Project, const Core::FString& ServerAddress, std::uint16_t Port, Uint32 ClientCount, Core::FString& Error);
         void Stop(bool Wait = false);
         void Update(Editor::FEditorContext& Context);
@@ -61,6 +61,7 @@ namespace Editor {
         std::chrono::steady_clock::time_point mNextSnapshot{};
         Editor::FMultiplayerPlaySession::EPhase mPhase{Editor::FMultiplayerPlaySession::EPhase::Idle};
         Uint32 mClientCount{};
+        bool mRoomServer{};
     };
 
 }

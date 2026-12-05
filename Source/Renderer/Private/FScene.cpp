@@ -9,6 +9,7 @@
 #include "Core/Math/FMatrix.h"
 #include "Core/Math/FBox.h"
 #include "Engine/FSkeletalMeshSceneProxy.h"
+#include "Engine/FStaticLightmap.h"
 #include "Engine/EPrimitiveType.h"
 #include "Asset/UStaticMesh.h"
 #include "Asset/UMaterial.h"
@@ -24,6 +25,38 @@
 
 namespace Renderer {
 
+    FScene::FPrimitiveVisibilityData::FPrimitiveVisibilityData(const Engine::FPrimitiveSceneProxy& Proxy)
+		: mBounds{Proxy.mBounds},
+		  mMesh{!Proxy.mText.has_value() && !Proxy.mSprite.has_value()},
+		  mParticles{Proxy.mParticles != nullptr},
+		  mCastShadow{mMesh && Proxy.mCastShadow},
+		  mReceiveShadow{mMesh && Proxy.mReceiveShadow} {
+    }
+
+    const FBox& FScene::FPrimitiveVisibilityData::GetBounds() const {
+        return mBounds;
+    }
+
+    void FScene::FPrimitiveVisibilityData::SetBounds(const FBox& Bounds) {
+        mBounds = Bounds;
+    }
+
+    bool FScene::FPrimitiveVisibilityData::IsMeshPassCandidate() const {
+        return mMesh;
+    }
+
+    bool FScene::FPrimitiveVisibilityData::HasParticles() const {
+        return mParticles;
+    }
+
+    bool FScene::FPrimitiveVisibilityData::CastsShadow() const {
+        return mCastShadow;
+    }
+
+    bool FScene::FPrimitiveVisibilityData::ReceivesShadow() const {
+        return mReceiveShadow;
+    }
+
     /**
      * @brief FScene의 초기 상태와 전달받은 의존성을 구성합니다.
      */
@@ -36,6 +69,144 @@ namespace Renderer {
      * @brief 객체의 수명을 끝내고 소유한 리소스를 정리합니다.
      */
     Renderer::FScene::~FScene() = default;
+
+    void Renderer::FScene::SetStaticLightmap(const std::shared_ptr<const Engine::FStaticLightmap>& Lightmap) {
+        if (mStaticLightmap == Lightmap) {
+            return;
+        }
+
+        mStaticLightmap = Lightmap;
+        mStaticLightmapView.Reset();
+        mStaticLocalShadowView.Reset();
+        mStaticLocalShadowIndices.clear();
+        if (Lightmap != nullptr) {
+            D3D11_TEXTURE2D_DESC Description{};
+            Description.Width = Lightmap->mWidth;
+            Description.Height = Lightmap->mHeight;
+            Description.MipLevels = 1;
+            Description.ArraySize = 1;
+            Description.Format = DXGI_FORMAT_R8_UNORM;
+            Description.SampleDesc.Count = 1;
+            Description.Usage = D3D11_USAGE_IMMUTABLE;
+            Description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+            D3D11_SUBRESOURCE_DATA Data{};
+            Data.pSysMem = Lightmap->mTexels->data();
+            Data.SysMemPitch = Lightmap->mWidth;
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> Texture{};
+            if (FAILED(mDevice->CreateTexture2D(&Description, &Data, Texture.GetAddressOf())) || FAILED(mDevice->CreateShaderResourceView(Texture.Get(), nullptr, mStaticLightmapView.GetAddressOf()))) {
+                Core::ErrorHandler::Report("Static lighting", "Cannot create the static lightmap texture", Core::ErrorHandler::EErrorLevel::Warning);
+            }
+            if (!Lightmap->mLocalShadows.empty() && !CreateStaticLocalShadowView(*Lightmap)) {
+                Core::ErrorHandler::Report("Static lighting", "Cannot create the baked local shadow texture", Core::ErrorHandler::EErrorLevel::Warning);
+            }
+        }
+
+        for (auto& Primitive : mPrimitives) {
+            if (Primitive.mObjectBuffer.IsCreated()) {
+                UpdateLightmapTransform(Primitive);
+                Primitive.mObjectBuffer.Update(mContext, Primitive.mObjectConstants);
+            }
+        }
+    }
+
+    const Engine::FStaticLightmap* Renderer::FScene::GetStaticLightmap() const {
+        return mStaticLightmapView != nullptr ? mStaticLightmap.get() : nullptr;
+    }
+
+    ID3D11ShaderResourceView* Renderer::FScene::GetStaticLightmapView() const {
+        return mStaticLightmapView.Get();
+    }
+
+    ID3D11ShaderResourceView* Renderer::FScene::GetStaticLocalShadowView() const {
+        return mStaticLocalShadowView.Get();
+    }
+
+    Uint32 Renderer::FScene::GetStaticLocalShadowIndex(const Engine::FLightSceneProxy& Light) const {
+        if (!Light.mCastShadows || Light.mMobility != Engine::EComponentMobility::Stationary || (Light.mType != Engine::ELightType::Point && Light.mType != Engine::ELightType::Rect)) {
+            return 0;
+        }
+        const auto Found{mStaticLocalShadowIndices.find(Light.mId)};
+        if (Found == mStaticLocalShadowIndices.end()) {
+            return 0;
+        }
+        const auto& Baked{mStaticLightmap->mLocalShadows[Found->second]};
+        return Baked.mPosition.DistanceSquared(Light.mPosition) <= 0.000001f && std::abs(Baked.mRadius - Light.mAttenuationRadius.GetBase()) <= 0.001f ? Found->second + 1 : 0;
+    }
+
+    std::size_t Renderer::FScene::GetLightmapResourceBytes() const {
+        const std::size_t DirectionalBytes{mStaticLightmapView != nullptr ? mStaticLightmap->mTexels->size() : 0u};
+        const std::size_t LocalBytes{mStaticLocalShadowView != nullptr ? mStaticLightmap->mLocalDepths->size() * sizeof(std::uint16_t) : 0u};
+        return DirectionalBytes + LocalBytes;
+    }
+
+    bool Renderer::FScene::CreateStaticLocalShadowView(const Engine::FStaticLightmap& Lightmap) {
+        const Uint32 Count{static_cast<Uint32>(Lightmap.mLocalShadows.size())};
+        if (Lightmap.mLocalDepths == nullptr || Count > Engine::MaximumStaticLocalShadows || Lightmap.mLocalDepths->size() != static_cast<std::size_t>(Count) * Engine::StaticLocalShadowTexelCount) {
+            return false;
+        }
+
+        constexpr Uint32 Size{Engine::StaticLocalShadowResolution};
+        D3D11_TEXTURE2D_DESC Description{};
+        Description.Width = Size;
+        Description.Height = Size;
+        Description.MipLevels = 1;
+        Description.ArraySize = Count * Engine::StaticLocalShadowFaces;
+        Description.Format = DXGI_FORMAT_R16_UNORM;
+        Description.SampleDesc.Count = 1;
+        Description.Usage = D3D11_USAGE_IMMUTABLE;
+        Description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        Description.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+
+        Core::TArray<D3D11_SUBRESOURCE_DATA> Faces{Description.ArraySize};
+        for (Index_t Face{}; Face < Faces.size(); ++Face) {
+            Faces[Face].pSysMem = Lightmap.mLocalDepths->data() + Face * Size * Size;
+            Faces[Face].SysMemPitch = Size * sizeof(std::uint16_t);
+        }
+
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> Texture{};
+        D3D11_SHADER_RESOURCE_VIEW_DESC View{};
+        View.Format = Description.Format;
+        View.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBEARRAY;
+        View.TextureCubeArray.MipLevels = 1;
+        View.TextureCubeArray.NumCubes = Count;
+        if (FAILED(mDevice->CreateTexture2D(&Description, Faces.data(), Texture.GetAddressOf())) || FAILED(mDevice->CreateShaderResourceView(Texture.Get(), &View, mStaticLocalShadowView.GetAddressOf()))) {
+            return false;
+        }
+        for (Uint32 Index{}; Index < Count; ++Index) {
+            const auto& Id{Lightmap.mLocalShadows[Index].mLightId};
+            if (Id.IsValid()) {
+                mStaticLocalShadowIndices.emplace(Id, Index);
+            }
+        }
+        return true;
+    }
+
+    void Renderer::FScene::UpdateLightmapTransform(Renderer::FScenePrimitive& Primitive) {
+        auto& Transform{Primitive.mObjectConstants.mLightmapTransform};
+        Transform = {};
+        if (GetStaticLightmap() == nullptr || !Primitive.mProxy->mReceiveShadow || Primitive.mProxy->mMobility != Engine::EComponentMobility::Static) {
+            return;
+        }
+
+        const auto Receiver{mStaticLightmap->mReceivers.find(Primitive.mProxy->mId)};
+        if (Receiver == mStaticLightmap->mReceivers.end() || !Receiver->second.mWorld.Equals(Primitive.mProxy->mWorld, 0.001f)) {
+            return;
+        }
+
+        const auto& Chart{Receiver->second};
+        const auto Factory{Primitive.mProxy->GetVertexFactoryType()};
+        const auto* Mesh{Primitive.mProxy->mMesh.Get()};
+        if (Chart.mLandscape ? Factory != Engine::EVertexFactoryType::Landscape : Factory != Engine::EVertexFactoryType::Static || Mesh == nullptr || Mesh->GetUVChannelCount() < 2) {
+            return;
+        }
+
+        const float Width{static_cast<float>(mStaticLightmap->mWidth)};
+        const float Height{static_cast<float>(mStaticLightmap->mHeight)};
+        const float Range{static_cast<float>(Chart.mSize - Engine::StaticLightmapChartBorder * 2 - 1)};
+        const float Offset{static_cast<float>(Engine::StaticLightmapChartBorder) + 0.5f};
+        Transform = {Range / Width, Range / Height, (static_cast<float>(Chart.mX) + Offset) / Width, (static_cast<float>(Chart.mY) + Offset) / Height};
+    }
 
     /**
      * @brief 컴포넌트 GUID를 키로 높이 안개 프록시를 렌더 장면에 추가하거나 교체합니다.
@@ -222,6 +393,7 @@ namespace Renderer {
         const auto Position{mIndices.find(Id)};
         bool CasterChanged{IsShadowCaster(*Proxy)};
         bool StaticCasterChanged{};
+        bool LandscapeChanged{Proxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape};
 
         if (Position != mIndices.end()) {
             Renderer::FScenePrimitive& Primitive{mPrimitives[Position->second]};
@@ -229,7 +401,17 @@ namespace Renderer {
             // 같은 GUID의 프록시를 교체할 때 기존 렌더 항목의 GPU 버퍼를 재사용합니다.
             CasterChanged = CasterChanged || IsShadowCaster(*Primitive.mProxy);
             StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
+            LandscapeChanged = LandscapeChanged || Primitive.mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape;
+            const Uint32 PreviousListFlags{GetListFlags(Primitive)};
             Primitive.mProxy = std::move(Proxy);
+            mPrimitiveVisibilityData[Position->second] = FPrimitiveVisibilityData{*Primitive.mProxy};
+
+            // 스킨 캐시 출력은 스키닝 프록시에만 있어야 스킨 캐시가 스키닝 목록만 돌아도 됩니다.
+            if (Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Primitive.mProxy) == nullptr) {
+                Primitive.mSkinCache.mValid = false;
+            }
+
+            mPrimitiveListsDirty = mPrimitiveListsDirty || GetListFlags(Primitive) != PreviousListFlags;
             StaticCasterChanged = StaticCasterChanged || (IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive));
             Primitive.mShadowRevision = Core::FRevision::Next();
             Primitive.mLandscapeHeightmapConstants = std::move(LandscapeHeightmapConstants);
@@ -245,7 +427,9 @@ namespace Renderer {
 
             StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
             mIndices.emplace(Id, mPrimitives.size());
+            mPrimitiveVisibilityData.emplace_back(*Primitive.mProxy);
             mPrimitives.push_back(std::move(Primitive));
+            mPrimitiveListsDirty = true;
         }
 
         if (CasterChanged) {
@@ -255,6 +439,11 @@ namespace Renderer {
         if (StaticCasterChanged) {
             mStaticCasterRevision = Core::FRevision::Next();
         }
+
+        if (LandscapeChanged) {
+            mLandscapeRevision = Core::FRevision::Next();
+        }
+
     }
 
     /**
@@ -275,7 +464,12 @@ namespace Renderer {
 
         Primitive.mProxy->mWorld = World;
         Primitive.mProxy->mBounds = Bounds;
+        mPrimitiveVisibilityData[Position->second].SetBounds(Bounds);
         Primitive.mShadowRevision = Core::FRevision::Next();
+
+        if (Primitive.mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
+            mLandscapeRevision = Core::FRevision::Next();
+        }
 
         Upload(Primitive);
 
@@ -288,7 +482,11 @@ namespace Renderer {
             }
         }
 
-        Primitive.mMoved = true;
+
+        if (!Primitive.mMoved) {
+            Primitive.mMoved = true;
+            mPrimitiveListsDirty = true;
+        }
     }
 
     /**
@@ -313,6 +511,7 @@ namespace Renderer {
         auto& Proxy{static_cast<Engine::FSkeletalMeshSceneProxy&>(*Primitive.mProxy)};
         Proxy.SetPose(SkinMatrices, PoseRevision);
         Proxy.mBounds = Bounds;
+        mPrimitiveVisibilityData[Position->second].SetBounds(Bounds);
         Primitive.mShadowRevision = Core::FRevision::Next();
 
         if (!UploadSkinning(Primitive, &Proxy)) {
@@ -349,11 +548,14 @@ namespace Renderer {
 
         if (Index + 1 != mPrimitives.size()) {
             mPrimitives[Index] = std::move(mPrimitives.back());
+            mPrimitiveVisibilityData[Index] = mPrimitiveVisibilityData.back();
             mIndices[mPrimitives[Index].mProxy->mId] = Index;
         }
 
         mPrimitives.pop_back();
+        mPrimitiveVisibilityData.pop_back();
         mIndices.erase(Position);
+        mPrimitiveListsDirty = true;
     }
 
     /**
@@ -370,6 +572,136 @@ namespace Renderer {
         return mPrimitives;
     }
 
+    std::span<const FScene::FPrimitiveVisibilityData> FScene::GetPrimitiveVisibilityData() const {
+        return mPrimitiveVisibilityData;
+    }
+
+    /**
+     * @brief 움직이는 캐스터의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetMovableCasters() const {
+        RefreshPrimitiveLists();
+        return mMovableCasters;
+    }
+
+    const Core::TArray<Index_t>& Renderer::FScene::GetDynamicDirectionalCasters() const {
+        RefreshPrimitiveLists();
+        return mDynamicDirectionalCasters;
+    }
+
+    /**
+     * @brief 지형이 아닌 움직이는 캐스터의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetMovableNonLandscapeCasters() const {
+        RefreshPrimitiveLists();
+        return mMovableNonLandscapeCasters;
+    }
+
+    /**
+     * @brief 지형 프리미티브의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetLandscapePrimitives() const {
+        RefreshPrimitiveLists();
+        return mLandscapes;
+    }
+
+    /**
+     * @brief 스키닝 프록시 프리미티브의 장면 배열 위치를 반환합니다.
+     */
+    std::span<const Index_t> Renderer::FScene::GetSkinnedPrimitives() const {
+        RefreshPrimitiveLists();
+        return mSkinned;
+    }
+
+    /**
+     * @brief 그림자 캐스터 개수를 반환합니다.
+     */
+    Uint32 Renderer::FScene::GetShadowCasterCount() const {
+        RefreshPrimitiveLists();
+        return mShadowCasterCount;
+    }
+
+    namespace {
+        constexpr Uint32 MovableCasterFlag{1u << 0};
+        constexpr Uint32 LandscapeFlag{1u << 1};
+        constexpr Uint32 SkinnedFlag{1u << 2};
+        constexpr Uint32 ShadowCasterFlag{1u << 3};
+        constexpr Uint32 DynamicDirectionalCasterFlag{1u << 4};
+    }
+
+    Uint32 Renderer::FScene::GetListFlags(const Renderer::FScenePrimitive& Primitive) {
+        const Engine::FPrimitiveSceneProxy& Proxy{*Primitive.mProxy};
+        Uint32 Flags{};
+
+        if (IsMovableCaster(Primitive)) {
+            Flags |= MovableCasterFlag;
+        }
+
+        if (Proxy.GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
+            Flags |= LandscapeFlag;
+        }
+
+        if (Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(Proxy) != nullptr) {
+            Flags |= SkinnedFlag;
+        }
+
+        if (IsShadowCaster(Proxy)) {
+            Flags |= ShadowCasterFlag;
+        }
+
+        if (IsShadowDepthCaster(Primitive) && (Proxy.mMobility != Engine::EComponentMobility::Static || (Flags & SkinnedFlag) != 0)) {
+            Flags |= DynamicDirectionalCasterFlag;
+        }
+
+        return Flags;
+    }
+
+    void Renderer::FScene::RefreshPrimitiveLists() const {
+        if (!mPrimitiveListsDirty) {
+            return;
+        }
+
+        mMovableCasters.clear();
+        mMovableNonLandscapeCasters.clear();
+        mDynamicDirectionalCasters.clear();
+        mLandscapes.clear();
+        mSkinned.clear();
+        mShadowCasterCount = 0;
+        mStaticCasterCount = 0;
+
+        for (Index_t Index{}; Index < mPrimitives.size(); ++Index) {
+            const Uint32 Flags{GetListFlags(mPrimitives[Index])};
+
+            if ((Flags & MovableCasterFlag) != 0) {
+                mMovableCasters.push_back(Index);
+
+                if ((Flags & LandscapeFlag) == 0) {
+                    mMovableNonLandscapeCasters.push_back(Index);
+                }
+            }
+
+            if ((Flags & DynamicDirectionalCasterFlag) != 0) {
+                mDynamicDirectionalCasters.push_back(Index);
+            }
+
+            if ((Flags & LandscapeFlag) != 0) {
+                mLandscapes.push_back(Index);
+            }
+
+            if ((Flags & SkinnedFlag) != 0) {
+                mSkinned.push_back(Index);
+            }
+
+            if ((Flags & ShadowCasterFlag) != 0) {
+                ++mShadowCasterCount;
+                mStaticCasterCount += (Flags & MovableCasterFlag) == 0 ? 1u : 0u;
+            }
+        }
+
+        mPrimitiveListsRevision = Core::FRevision::Next();
+        mPrimitiveListsDirty = false;
+    }
+
     /**
      * @brief 누적 변환 업로드 횟수를 반환하고 카운터를 초기화합니다.
      */
@@ -381,29 +713,9 @@ namespace Renderer {
      * @brief 그림자 깊이 결과에 영향을 주는 캐스터 상태의 리비전을 반환합니다.
      */
     Core::FRevision Renderer::FScene::GetCasterRevision() const {
-        Core::FRevision Revision{mCasterRevision};
-
-        const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
-            if (Material != nullptr && Material->GetBlendModeRevision().GetValue() > Revision.GetValue()) {
-                Revision = Material->GetBlendModeRevision();
-            }
-        }};
-
-        for (const Renderer::FScenePrimitive& Primitive : mPrimitives) {
-            if (!IsShadowCaster(*Primitive.mProxy)) {
-                continue;
-            }
-
-            if (Primitive.mProxy->mMaterial != nullptr) {
-                IncludeMaterial(Primitive.mProxy->mMaterial.Get());
-            } else {
-                for (const auto& Material : Primitive.mProxy->mMaterials) {
-                    IncludeMaterial(Material.Get());
-                }
-            }
-        }
-
-        return Revision;
+        // 리비전은 전역에서 커지기만 하므로 둘 중 큰 값이 바뀌면 어느 쪽이든 바뀐 것입니다.
+        const Core::FRevision Blend{Asset::UMaterial::GetLatestBlendModeRevision()};
+        return Blend.GetValue() > mCasterRevision.GetValue() ? Blend : mCasterRevision;
     }
 
     /**
@@ -420,43 +732,37 @@ namespace Renderer {
     bool Renderer::FScene::IsMovableCaster(const Renderer::FScenePrimitive& Primitive) {
         const Engine::EVertexFactoryType FactoryType{Primitive.mProxy->GetVertexFactoryType()};
 
-        return Primitive.mMoved || FactoryType == Engine::EVertexFactoryType::Skinned || FactoryType == Engine::EVertexFactoryType::SkinCached;
+        // 지형은 카메라 거리에 따라 실수 LOD로 모핑해 거의 매 프레임 실루엣이 바뀌므로 정적 캐시에 넣지 않고 매 프레임 그립니다.
+        return Primitive.mMoved || FactoryType == Engine::EVertexFactoryType::Skinned || FactoryType == Engine::EVertexFactoryType::SkinCached || FactoryType == Engine::EVertexFactoryType::Landscape;
     }
 
     /**
      * @brief 정적 캐스터와 그 머티리얼 블렌드 모드 변경을 반영한 리비전을 반환합니다.
      */
     Core::FRevision Renderer::FScene::GetStaticCasterRevision(Uint32* StaticCasterCount) const {
-        Core::FRevision Revision{mStaticCasterRevision};
-        Uint32 Count{};
-
-        const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
-            if (Material != nullptr && Material->GetBlendModeRevision().GetValue() > Revision.GetValue()) {
-                Revision = Material->GetBlendModeRevision();
-            }
-        }};
-
-        for (const Renderer::FScenePrimitive& Primitive : mPrimitives) {
-            if (!IsShadowCaster(*Primitive.mProxy) || IsMovableCaster(Primitive)) {
-                continue;
-            }
-
-            ++Count;
-
-            if (Primitive.mProxy->mMaterial != nullptr) {
-                IncludeMaterial(Primitive.mProxy->mMaterial.Get());
-            } else {
-                for (const auto& Material : Primitive.mProxy->mMaterials) {
-                    IncludeMaterial(Material.Get());
-                }
-            }
-        }
-
         if (StaticCasterCount != nullptr) {
-            *StaticCasterCount = Count;
+            RefreshPrimitiveLists();
+            *StaticCasterCount = mStaticCasterCount;
         }
 
-        return Revision;
+        const Core::FRevision Blend{Asset::UMaterial::GetLatestBlendModeRevision()};
+        return Blend.GetValue() > mStaticCasterRevision.GetValue() ? Blend : mStaticCasterRevision;
+    }
+
+    /**
+     * @brief 정적 캐스터의 배열 위치나 경계가 바뀔 수 있는 변경의 리비전을 반환합니다.
+     */
+    Core::FRevision Renderer::FScene::GetStaticCasterLayoutRevision() const {
+        RefreshPrimitiveLists();
+        return mPrimitiveListsRevision.GetValue() > mStaticCasterRevision.GetValue() ? mPrimitiveListsRevision : mStaticCasterRevision;
+    }
+
+    /**
+     * @brief 지형의 배열 위치나 경계가 바뀔 수 있는 변경의 리비전을 반환합니다.
+     */
+    Core::FRevision Renderer::FScene::GetLandscapeLayoutRevision() const {
+        RefreshPrimitiveLists();
+        return mPrimitiveListsRevision.GetValue() > mLandscapeRevision.GetValue() ? mPrimitiveListsRevision : mLandscapeRevision;
     }
 
     Uint64 Renderer::FScene::GetShadowStateRevision(const Renderer::FScenePrimitive& Primitive) {
@@ -518,6 +824,7 @@ namespace Renderer {
         Renderer::FObjectConstants& Constants{Primitive.mObjectConstants};
         Constants.mWorld = Primitive.mProxy->mWorld;
         Constants.mUVTransform = {Primitive.mProxy->mUVScale.x, Primitive.mProxy->mUVScale.y, Primitive.mProxy->mUVOffset.x, Primitive.mProxy->mUVOffset.y};
+        UpdateLightmapTransform(Primitive);
 
         if (!Constants.mWorld.TryInverse(Constants.mWorldInverse)) {
             Core::ErrorHandler::Fatal("Renderer", "Singular render transform");

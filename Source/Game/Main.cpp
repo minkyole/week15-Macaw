@@ -42,6 +42,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
     Game::FCaptureOptions Capture{};
     std::vector<std::wstring> Bake{};
+    std::filesystem::path LightmapScene{};
     std::vector<wchar_t*> LaunchArguments{Arguments[0]};
     bool ValidArguments{true};
 
@@ -60,6 +61,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         } else if (Argument == L"--bake-landscape" && Index + 7 < ArgumentCount) {
             Bake.assign(Arguments + Index + 1, Arguments + Index + 8);
             Index += 7;
+        } else if (Argument == L"--bake-lightmap") {
+            LightmapScene = Arguments[++Index];
         } else if (Argument == L"--warmup") {
             Capture.mWarmupFrames = static_cast<Uint32>(std::wcstoul(Arguments[++Index], nullptr, 10));
         } else {
@@ -77,14 +80,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     if (ValidOptions) {
         Game::FGameApplication Application{};
 
-        if (!Bake.empty()) {
+        if (!LightmapScene.empty()) {
+            Result = Application.BakeStaticLighting(Options.mProjectFile, LightmapScene);
+        } else if (!Bake.empty()) {
             Result = Application.BakeLandscape(Options.mProjectFile, Bake[0], Bake[1], Core::FilePath::ToGenericUtf8(std::filesystem::path{Bake[2]}), std::stoi(Bake[3]), std::stoi(Bake[4]), std::stof(Bake[5]), std::stof(Bake[6]));
         } else {
             Application.SetCaptureOptions(std::move(Capture));
             Result = Application.Run(Options);
         }
     } else {
-        Core::ErrorHandler::Report("Game", "Usage: MacawGame.exe [--project Project.mproject] [--connect host[:port]] [--capture OutDir [--views Views.txt] [--warmup Frames]] [--bake-landscape SceneIn SceneOut Heightmap ComponentsX ComponentsY X Y]", Core::ErrorHandler::EErrorLevel::Error);
+        Core::ErrorHandler::Report("Game", "Usage: MacawGame.exe [--project Project.mproject] [--connect host[:port]] [--capture OutDir [--views Views.txt] [--warmup Frames]] [--bake-lightmap Scene] [--bake-landscape SceneIn SceneOut Heightmap ComponentsX ComponentsY X Y]", Core::ErrorHandler::EErrorLevel::Error);
     }
 
     CoUninitialize();

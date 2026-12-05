@@ -303,6 +303,18 @@ namespace Engine {
         void ResetClothTeleportMode();
 
         /**
+         * @brief 카메라에서 먼 천을 몇 프레임에 한 번만 진행하는 최적화를 켜거나 끕니다.
+         * @param[in] Enabled true이면 거리에 따라 천 진행 간격을 늘립니다.
+         */
+        static void SetClothUpdateRateOptimization(bool Enabled);
+
+        /**
+         * @brief 먼 천의 진행 간격 최적화가 켜져 있는지 반환합니다.
+         * @return 켜져 있으면 true입니다.
+         */
+        static bool IsClothUpdateRateOptimizationEnabled();
+
+        /**
          * @brief 본 하나의 부모 기준 변환을 변경합니다.
          * @param Bone 본 인덱스입니다.
          * @param Transform 부모 기준 아핀 행렬입니다.
@@ -625,6 +637,12 @@ namespace Engine {
         void UpdateClothStateAndSimulate(float DeltaTime);
 
         /**
+         * @brief 활성 카메라와의 거리로 천을 몇 프레임마다 진행할지 정합니다.
+         * @return 1이면 매 프레임, N이면 N 프레임에 한 번 진행합니다.
+         */
+        Uint32 GetClothUpdateInterval() const;
+
+        /**
          * @brief 현재 포즈, 변환, 시간, 중력으로 천 시뮬레이션 입력을 채웁니다.
          * @param[in] DeltaTime 초 단위 프레임 시간입니다.
          */
@@ -872,6 +890,16 @@ namespace Engine {
          * @brief 지난 천 진행 때 기준 뼈의 월드 행렬이며 순간 이동을 판단할 때 씁니다.
          */
         FMatrix mPrevRootBoneMatrix{};
+
+        /**
+         * @brief 천 진행 간격을 세는 프레임 수입니다. 컴포넌트마다 시작 값을 달리해 먼 천이 같은 프레임에 몰리지 않게 합니다.
+         */
+        Uint32 mClothUpdateFrame{};
+
+        /**
+         * @brief 지난 천 진행 뒤 건너뛴 프레임들의 시간 합입니다.
+         */
+        float mClothSkippedTime{};
 
         /**
          * @brief 메시 천 에셋 번호를 키로 한 마지막 천 시뮬레이션 결과입니다.

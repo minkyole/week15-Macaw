@@ -10,7 +10,7 @@
 StructuredBuffer<uint2> TileRanges : register(t3);
 StructuredBuffer<uint> TileLightIndices : register(t4);
 
-FLighting AccumulatePixelLighting(float2 Pixel, float3 Position, float3 Normal, float3 AmbientTint, float2 SpecularParameters, bool ReceiveShadows, float DirectionalShadow) {
+FLighting AccumulatePixelLighting(float2 Pixel, float3 Position, float3 Normal, float3 AmbientTint, float2 SpecularParameters, bool ReceiveShadows, float DirectionalShadow, float StaticVisibility) {
     FLighting Total = {(FLighting)0};
     const bool Tiled = {(TileDimensions.w & 0x80000000u) == 0};
     uint2 Range = {uint2(0, TileDimensions.w & 0x7fffffffu)};
@@ -35,8 +35,19 @@ FLighting AccumulatePixelLighting(float2 Pixel, float3 Position, float3 Normal, 
 
 #if defined(MACAW_RECEIVE_SHADOWS)
         [branch]
-        if (ReceiveShadows && Light.mShadowInfo.x >= 1.0f && (any(Lighting.mDiffuse != 0.0f) || any(Lighting.mSpecular != 0.0f))) {
-            Visibility = DirectionalShadow >= 0.0f && uint(Light.mDirectionAndType.w) == 1 ? DirectionalShadow : ShadowVisibility(Light, Position, Normal, Pixel);
+        if (ReceiveShadows && (Light.mShadowInfo.x >= 1.0f || Light.mShadowInfo.w >= 1.0f) && (any(Lighting.mDiffuse != 0.0f) || any(Lighting.mSpecular != 0.0f))) {
+            [branch]
+            if (Light.mShadowInfo.w >= 1.0f) {
+                Visibility = ReadStaticLocalVisibility(Light, Position, Normal);
+            }
+            [branch]
+            if (Light.mShadowInfo.x >= 1.0f && Visibility > 0.0f) {
+                const float DynamicVisibility = {DirectionalShadow >= 0.0f && uint(Light.mDirectionAndType.w) == 1 ? DirectionalShadow : ShadowVisibility(Light, Position, Normal, Pixel)};
+                Visibility = min(Visibility, DynamicVisibility);
+            }
+        }
+        if (ReceiveShadows && Light.mShadowInfo.z > 0.0f && StaticVisibility >= 0.0f) {
+            Visibility = min(Visibility, StaticVisibility);
         }
 #endif
 
@@ -49,7 +60,7 @@ FLighting AccumulatePixelLighting(float2 Pixel, float3 Position, float3 Normal, 
 }
 
 FLighting AccumulatePixelLighting(float2 Pixel, float3 Position, float3 Normal, float3 AmbientTint, float2 SpecularParameters, bool ReceiveShadows) {
-    return AccumulatePixelLighting(Pixel, Position, Normal, AmbientTint, SpecularParameters, ReceiveShadows, -1.0f);
+    return AccumulatePixelLighting(Pixel, Position, Normal, AmbientTint, SpecularParameters, ReceiveShadows, -1.0f, -1.0f);
 }
 
 #endif

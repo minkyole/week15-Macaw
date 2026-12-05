@@ -48,7 +48,9 @@ namespace Engine {
 		}
 	}
 
-	ATeleportVolume::ATeleportVolume() = default;
+	ATeleportVolume::ATeleportVolume() {
+		GetPrimaryActorTick().SetCanEverTick(true);
+	}
 
 	ATeleportVolume::~ATeleportVolume() = default;
 

@@ -15,14 +15,25 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/10"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/12"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
+    inline constexpr std::size_t MaxNetworkRooms{8};
+    inline constexpr std::size_t MaxRoomNameBytes{96};
+    inline constexpr Uint8 LobbyHostFlag{1};
+    inline constexpr Uint8 LobbyCanStartFlag{2};
     inline constexpr int PawnSnapshotRate{60};
     inline constexpr std::chrono::duration<double> PawnSnapshotInterval{1.0 / PawnSnapshotRate};
     inline constexpr float PlayerMoveStep{static_cast<float>(PawnSnapshotInterval.count())};
     inline constexpr std::size_t MaxPendingPlayerMoves{120};
     inline constexpr std::size_t MaxPlayerMoveStepsPerFrame{6};
     inline constexpr std::size_t MaxPlayerMovesPerBatch{8};
+
+    struct FRoomInfo {
+        Uint32 mId{};
+        Core::FString mName{};
+        Uint8 mPlayerCount{};
+        bool mInMatch{};
+    };
 
     struct FPlayerMove {
         Uint32 mPawnChannelId{};
@@ -70,6 +81,10 @@ namespace Game {
     };
 
     Core::FString DescribeNetMap(const Engine::FProject& Project, const Core::FString& Scene, Core::FString& Error);
+    bool IsValidRoomName(std::string_view Name);
+    Core::FString EncodeRoomList(std::span<const Game::FRoomInfo> Rooms);
+    bool DecodeRoomList(std::string_view Payload, Core::TArray<Game::FRoomInfo>& Rooms);
+
     Core::FString EncodeGameAction(std::string_view Action, const FVector& Direction);
     bool DecodeGameAction(std::string_view Payload, std::string_view& Action, FVector& Direction);
     Core::FString EncodePlayerMoves(std::span<const Game::FPlayerMove> Moves);

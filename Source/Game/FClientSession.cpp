@@ -8,6 +8,9 @@
 #include "Engine/ACharacter.h"
 #include "Engine/APawn.h"
 #include "Engine/APlayerController.h"
+#include "Engine/Audio/FAudioSystem.h"
+#include "Engine/Component/UParticleSystemComponent.h"
+#include "Engine/ULevel.h"
 #include "Engine/Component/UCharacterMovementComponent.h"
 #include "Engine/Component/UMeshComponent.h"
 #include "Engine/Component/USkeletalMeshComponent.h"
@@ -115,6 +118,8 @@ namespace Game {
 
         mPawnChannels.clear();
         mGameSnapshot.clear();
+        mRoomNotice.clear();
+        mLobbyState.reset();
         mGamePresentationStarted = false;
         mLocalPlayerController = Controller;
         mServerControllerId = State.mControllerId;
@@ -126,7 +131,15 @@ namespace Game {
         return true;
     }
 
-    bool FClientSession::Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& Error) {
+    std::optional<Uint8> FClientSession::GetLobbyState() const {
+        return mLobbyState;
+    }
+
+    const Core::FString& FClientSession::GetRoomNotice() const {
+        return mRoomNotice;
+    }
+
+    bool FClientSession::Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& TravelOffer, Core::FString& Error) {
         if (!Connection.Poll()) {
             Error = "Disconnected from the server.";
             return false;
@@ -136,6 +149,19 @@ namespace Game {
         Core::TArray<Game::FPawnBunch> Bunches{};
         std::optional<Game::FOwnerMoveState> OwnerMove{};
         while (Connection.Read(Message)) {
+            if (Message.mType == Game::ENetMessage::Travel && !Message.mPayload.empty()) {
+                TravelOffer = std::move(Message.mPayload);
+                return true;
+            }
+            if (Message.mType == Game::ENetMessage::LobbyState && Message.mPayload.size() == 1) {
+                mLobbyState = static_cast<Uint8>(Message.mPayload.front());
+                mRoomNotice.clear();
+                continue;
+            }
+            if (Message.mType == Game::ENetMessage::RoomError) {
+                mRoomNotice = std::move(Message.mPayload);
+                continue;
+            }
             if (Message.mType == Game::ENetMessage::GameSnapshot) {
                 mGameSnapshot = std::move(Message.mPayload);
                 continue;
@@ -428,11 +454,31 @@ namespace Game {
                 Controller->UpdateOwningClientCamera(mOwnerPresentationOffset);
             }
         }
+
+        // 클라이언트 월드는 BeginPlay하지 않아 액터 틱이 돌지 않습니다.
+        // 그래서 파티클(사격 이펙트, 맵의 불 등)은 직접 흘리고, 소리는 리스너 위치와 끝난 소리 정리를 직접 맡깁니다.
+        for (Engine::ULevel* Level : World.GetActiveLevels()) {
+            if (Level == nullptr) {
+                continue;
+            }
+            for (const auto& Actor : Level->GetActors()) {
+                if (Actor == nullptr || Actor->IsPendingDestroy()) {
+                    continue;
+                }
+                for (const auto& Component : Actor->GetComponents()) {
+                    if (auto* Particles{CoreUObject::Cast<Engine::UParticleSystemComponent>(Component.get())}) {
+                        Particles->Tick(DeltaTime);
+                    }
+                }
+            }
+        }
+        Engine::FAudioSystem::Get().Tick(World);
     }
 
     bool FClientSession::TickGamePresentation(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime) {
         if (!mGamePresentationStarted) {
-            constexpr std::array<std::string_view, 2> Scripts{"Scripts/GameMode.lua", "Scripts/PlayerController.lua"};
+            // PlayerController.lua가 마지막이어야 합니다(마지막 스크립트의 Tick만 스냅숏과 함께 불림). Lobby.lua는 로비 맵에서만 설정창을 엽니다.
+            constexpr std::array<std::string_view, 3> Scripts{"Scripts/GameMode.lua", "Scripts/Lobby.lua", "Scripts/PlayerController.lua"};
             if (!World.StartLuaNetworkClient(Scripts)) {
                 return false;
             }

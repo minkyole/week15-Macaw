@@ -1,4 +1,5 @@
 #include "GameRuntime.h"
+#include "FRoomServer.h"
 #include "Network/FServerSession.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Core/FEditorPlayChannel.h"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <iostream>
 #include <syncstream>
 #include <thread>
@@ -49,14 +51,13 @@ namespace {
         return 1;
     }
 
-    int TickServer(Engine::UEngine& Engine, Game::FServerSession& Session, Core::FEditorPlayChannel& EditorChannel) {
+    int RunServerLoop(Core::FEditorPlayChannel& EditorChannel, const std::function<bool(Core::FTime, Core::FString&)>& Tick) {
         using FClock = std::chrono::steady_clock;
         constexpr int TickRate{Game::PawnSnapshotRate};
         constexpr float MaxDeltaTime{Game::PlayerMoveStep * Game::MaxPlayerMoveStepsPerFrame};
         constexpr auto TickInterval{std::chrono::duration_cast<FClock::duration>(Game::PawnSnapshotInterval)};
         auto NextTick{FClock::now()};
         auto LastTick{NextTick - TickInterval};
-        auto NextSnapshot{NextTick};
         MACAW_LOG(LogServer, Log, "Dedicated server running at {} Hz.", TickRate);
 
         for (;;) {
@@ -70,13 +71,25 @@ namespace {
             LastTick = TickStart;
 
             const Core::FScopedStatFrame StatFrame{};
-            Core::FString NetworkError{};
-            if (!Session.Tick(DeltaTime.GetBase(), NetworkError)) {
-                return ReportFailure(NetworkError);
+            Core::FString Error{};
+            if (!Tick(DeltaTime, Error)) {
+                return Error.empty() ? 0 : ReportFailure(Error);
             }
+            NextTick = std::max(NextTick + TickInterval, FClock::now());
+        }
+        return 0;
+    }
+
+    int TickServer(Engine::UEngine& Engine, Game::FServerSession& Session, Core::FEditorPlayChannel& EditorChannel) {
+        auto NextSnapshot{std::chrono::steady_clock::now()};
+        const int Result{RunServerLoop(EditorChannel, [&](Core::FTime DeltaTime, Core::FString& Error) {
+            if (!Session.Tick(DeltaTime.GetBase(), Error)) {
+                return false;
+            }
+
             Engine.Tick(DeltaTime, false);
-            if (!Session.ReplicatePawns(NetworkError)) {
-                return ReportFailure(NetworkError);
+            if (!Session.ReplicatePawns(Error)) {
+                return false;
             }
 
             Engine::FWorldHandle Replacement{};
@@ -85,26 +98,27 @@ namespace {
 
             const Engine::UWorld* World{Engine.GetWorld()};
             if (World == nullptr || (!TransitionError.empty() && World->GetPlayState() == Engine::EWorldPlayState::Stopped)) {
-                return ReportFailure(TransitionError.empty() ? "The dedicated server lost its game world" : TransitionError);
+                Error = TransitionError.empty() ? "The dedicated server lost its game world" : TransitionError;
+                return false;
             }
             if (!TransitionError.empty()) {
                 MACAW_LOG(LogServer, Warning, "Server scene transition failed. {}", TransitionError);
             }
             if (World->GetPlayState() == Engine::EWorldPlayState::Stopped) {
-                break;
+                return false;
             }
 
-            const auto Now{FClock::now()};
+            const auto Now{std::chrono::steady_clock::now()};
             if (EditorChannel.GetPort() != 0 && Now >= NextSnapshot) {
                 Game::PublishEditorWorld(EditorChannel, *World, Engine.GetWorldContext()->GetTransitionState().mCurrentScenePath);
                 NextSnapshot = Now + std::chrono::milliseconds{100};
             }
-            NextTick = std::max(NextTick + TickInterval, Now);
-        }
+            return true;
+        })};
 
         const Engine::UWorld* World{Engine.GetWorld()};
         MACAW_LOG(LogServer, Log, "Dedicated server stopping at world tick {}.", World != nullptr ? World->GetTickCount() : 0);
-        return 0;
+        return Result;
     }
 
     int RunServer(const Game::FLaunchOptions& Options) {
@@ -128,6 +142,20 @@ namespace {
             return ReportFailure("Cannot initialize the dedicated server engine");
         }
         const Core::FString Scene{Options.mMap.empty() ? Project.ResolveMultiplayerScene({}) : Options.mMap};
+        if (!Options.mEditorSession.IsValid() || Options.mEditorRoomFlow) {
+            Game::FRoomServer Rooms{Engine, Project};
+            if (!Rooms.Listen(Options, Scene, Error)) {
+                return ReportFailure(Error);
+            }
+            EditorChannel.PublishPort(Rooms.GetListenPort());
+            return RunServerLoop(EditorChannel, [&](Core::FTime DeltaTime, Core::FString&) {
+                Rooms.Tick(DeltaTime.GetBase());
+                Engine.Tick(DeltaTime, false);
+                Rooms.FinishFrame();
+                return true;
+            });
+        }
+
         if (!Game::LoadRuntimeWorld(Engine, Project, Scene, Engine::ENetMode::DedicatedServer, Error)) {
             return ReportFailure(Error);
         }

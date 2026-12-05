@@ -6,9 +6,11 @@
 
 #include "Core/Types.h"
 #include "FLightingResources.h"
+#include "FScene.h"
 #include "Core/Math.h"
 #include "Core/Literals.h"
 #include "Core/Stats.h"
+#include "Engine/FStaticLightmap.h"
 
 #include <algorithm>
 
@@ -27,7 +29,7 @@ namespace Renderer {
      * @brief 필요하면 구조화 버퍼를 확장하고 원소 데이터를 업로드합니다.
      */
     bool FLightingResources::UploadLights(ID3D11Device* Device, ID3D11DeviceContext* Context) {
-        static_assert(sizeof(Renderer::FGpuLight) == 80);
+        static_assert(sizeof(Renderer::FGpuLight) == 112);
 
         Core::FString Error{};
 
@@ -42,10 +44,12 @@ namespace Renderer {
     /**
      * @brief 현재 뷰의 타일 광원 목록과 카메라 상수를 GPU에 업로드합니다.
      */
-    bool FLightingResources::Upload(ID3D11Device* Device, ID3D11DeviceContext* Context, std::span<const Engine::FLightSceneProxy> Lights, const Engine::FSceneView& View, std::span<const Core::TStaticArray<Uint32, 2>> ShadowRanges) {
+    bool FLightingResources::Upload(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneView& View, std::span<const Core::TStaticArray<Uint32, 2>> ShadowRanges) {
         static Core::FStat PrepareTime{"render", "GPU light culling submission CPU", Core::EStatUnit::Milliseconds};
         static Core::FStat SubmittedLights{"render", "Input lights (sum of views)"};
         const Core::FScopedStatTimer StatTimer{PrepareTime};
+        const auto& Lights{Scene.GetLights()};
+        const auto* Lightmap{Scene.GetStaticLightmap()};
 
         SubmittedLights.Add(static_cast<double>(Lights.size()));
         Unbind(Context);
@@ -62,9 +66,17 @@ namespace Renderer {
             const float SourceAngularRadius{Light.mType == Engine::ELightType::Directional ? Light.mShadowSourceAngle.GetBase() : 0.0f};
             mLights.push_back({{Light.mPosition, Light.mAttenuationRadius.GetBase()}, {Light.mDirection, static_cast<float>(Light.mType)}, {Light.mColor.x, Light.mColor.y, Light.mColor.z, Light.mIntensity}, {Light.mLightFalloffExponent, Core::Math::Cos(Light.mInnerConeAngle), Core::Math::Cos(Light.mOuterConeAngle), SourceAngularRadius}});
 
+            if (Light.mType == Engine::ELightType::Rect) {
+                const float BarnLength{Light.mBarnDoorLength.GetBase()};
+                mLights.back().mRectRightAndHalfWidth = {Light.mRectRight, Light.mSourceWidth.GetBase() * 0.5f};
+                mLights.back().mRectHalfHeightBarnAndSpecular = {Light.mSourceHeight.GetBase() * 0.5f, std::max(0.0f, Core::Math::Cos(Light.mBarnDoorAngle)) * BarnLength, Core::Math::Sin(Light.mBarnDoorAngle) * BarnLength, Light.mSpecularScale};
+            }
+
             if (Index < ShadowRanges.size()) {
                 mLights.back().mShadowInfo = {static_cast<float>(ShadowRanges[Index][0]), static_cast<float>(ShadowRanges[Index][1]), 0.0f, 0.0f};
             }
+            mLights.back().mShadowInfo.z = Lightmap != nullptr && Lightmap->MatchesLight(Light) ? 1.0f : 0.0f;
+            mLights.back().mShadowInfo.w = static_cast<float>(Scene.GetStaticLocalShadowIndex(Light));
         }
 
         if (!UploadLights(Device, Context)) {
