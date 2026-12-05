@@ -11,6 +11,8 @@
 local Anim = {
     -- 임시 애니메이션입니다. Mixamo에서 맞는 동작을 받아 오면 경로만 바꾸세요(목록은 팀 공유 페이지 "CrowdGame 구현 정리").
     Down = "Animations/ActionAdventure/hard landing.masset",
+    -- 멀티 클라이언트는 물리를 돌리지 않아 래그돌이 쓰러지지 않으므로, 쓰러진 동안은 이 동작(누운 채로 멈춤)으로 보여 줍니다.
+    KnockedDown = "Animations/Mixamo/Standing React Death Backward.masset",
     GetUp = "Animations/ActionAdventure/cover to stand.masset",
     Slap = "Animations/Capoeira/martelo 2.masset",
     SlapReact = "Animations/ActionAdventure/stand to cover.masset",
@@ -58,8 +60,9 @@ Shared.Config = {
     RagdollTime = 5,
     DisguiseCooldown = 20,
     -- 서버가 헌터의 사격 원점을 잡을 때 쓰는 클라이언트 카메라 값입니다.
-    -- 네트워크 클라이언트는 엔진 카메라 붐(ACharacter: 팔 길이 4m, 높이 0.5m, 가운데)을 쓰므로 그 값과 같게 둡니다.
-    AimCamera = {Height = 0.5, Side = 0, Distance = 4.0, Probe = 0.2},
+    -- 네트워크 클라이언트는 조준할 때 엔진 카메라 붐(높이 0.5m)을 이 길이와 옆 이동으로 바꿉니다(PlayerController의 World.SetPlayerCameraArm).
+    -- 혼자 플레이의 조준 시점(Settings.AimDistance, AimSide)과 같은 값입니다.
+    AimCamera = {Height = 0.5, Side = 0.55, Distance = 2.0, Probe = 0.2},
     TauntCooldown = 15,
     TauntRange = 30,          -- 이 거리 안의 헌터가 가까울수록 점수가 높음
     TauntMaxScore = 50,
@@ -135,6 +138,82 @@ end
 local UnitZ = Vector.new(0, 0, 1)
 local NetMode = World.GetNetMode and World.GetNetMode() or "Standalone"
 local NetworkAuthority = NetMode == "DedicatedServer" or NetMode == "ListenServer"
+
+------------------------------------------------------------------ 시네마틱(대사)
+-- 「코치님, 잠깐만요!」 인트로와 엔딩입니다. 대사는 여기만 고치면 됩니다(PlayerController.lua가 재생).
+--   Who  : 말하는 사람(비우면 해설·지문으로 보임)
+--   Text : 자막
+--   Time : 이 줄을 보여 줄 초(없으면 Shared.Cinematics.LineTime)
+--   Camera: 장면 카메라. "Sweep"(높은 곳에서 군중을 지나 내 캐릭터 뒤로), "Orbit"(내 캐릭터 둘레를 낮게 돎), "Rise"(내 캐릭터 옆에서 천천히 위로)
+-- 인트로는 첫 라운드가 시작될 때, 엔딩은 마지막 라운드가 끝날 때 각자 화면에서만 재생합니다(판정에는 영향 없음).
+-- 인트로 길이만큼 첫 라운드 시간이 늘어나고, 엔딩 길이만큼 로비로 돌아가기 전에 기다립니다.
+-- 대사·컷·행동은 이 표로 편집합니다. 배경 무대는 플레이어와 분리된 로컬 연출용 배우를 사용합니다.
+Shared.Cinematics = {
+    LineTime = 3.0, Title = "코치님, 잠깐만요!", BannerTime = 5,
+    Credits = {"크래프톤 정글 테크랩 4기", "제작", "이민규 / 권동현 / 김승범 / 정상윤"},
+    Names = {A = "이민규", B = "권동현", C = "김승범", D = "정상윤"},
+    Intro = {
+        Chapter = "레퍼런스 체크하고 오겠습니다", Stage = "Lab",
+        Lines = {
+            {Who="교육생 A", Text="이번 주 과제 얼마나 진행했지?", Speaker="A", Shot="Desk"},
+            {Who="교육생 B", Text="필수과제는 다 했는데 선택과제는 남았어.", Speaker="B", Shot="Desk", Time=3.4},
+            {Who="교육생 A", Text="필수과제만 다 하면 되는 거 아니야?", Speaker="A", Shot="Close"},
+            {Who="교육생 B", Text="근데 전 기수 선배들은 다 했대.", Speaker="B", Shot="Close"},
+            {Text="GTA6 - 출시 카운트다운", Shot="Screen", Card="Countdown", Action="Alert", Time=3},
+            {Text="GTA6 - 지금 플레이 가능", Shot="Wide", Card="Launch", Action="Alert", Time=1.8},
+            {Who="교육생 B", Text="GTA6는 해야 되는데...", Speaker="B", Shot="Close"},
+            {Who="교육생 A", Text="하면 하지.", Speaker="A", Shot="Close", Time=1.8},
+            {Who="교육생 C", Text="코치님 오시면?", Speaker="C", Shot="Close", Time=2},
+            {Who="교육생 D", Text="이번 주 과제 내용이 GTA6에 다 들어 있대.", Speaker="D", Shot="Desk", Time=3.4},
+            {Who="교육생 A", Text="그러면 우리 잠깐 레퍼런스 체크하고 돌아올까?", Speaker="A", Shot="Wide", Time=3.6},
+            {Who="교육생 D", Text="그래. 궁금해해야 된다니까.", Speaker="D", Shot="Close", Time=2.6},
+            {Text="레퍼런스 체크하고 오겠습니다.", Shot="Screen", Card="Note", Action="Portal", Time=2.2},
+            {Text="미국 서부 마을 · 레퍼런스 체크 중", Stage="West", Shot="Arrival", Action="Escape", Time=2.2},
+            {Who="코치님", Text="레퍼런스 테스트를 하러 갔다고?", Stage="Lab", Speaker="CoachA", Shot="Coach", Action="Inspect", Time=3},
+            {Text="위치 추적 완료", Shot="Screen", Card="Identity", Time=4.5},
+            {Who="코치님 A", Text="취업하실 생각이 없으신 건가요?", Speaker="CoachA", Shot="Coach", Time=3},
+            {Who="코치님 B", Text="걸리면 남은 기간은 주말 없이 코딩할 준비 하시길 바랍니다.", Speaker="CoachB", Shot="Coach", Time=4.2},
+            {Text="코치님 접속", Stage="West", Shot="Boots", Action="CoachArrival", Time=2},
+            {Who="교육생", Text="코치님 접속하셨다. NPC인 척해!", Speaker="A", Shot="Wide", Action="Blend", Time=2.5},
+            {Text="", Shot="Handoff", Time=2},
+        },
+        Goals={Hider="군중에 섞여 코치님을 피하세요!", Hunter="도망친 교육생을 찾아 테크랩으로 복귀시키세요!"}, GoalTime=3,
+    },
+    HunterWin = {
+        Chapter="강제 테크랩 복귀", Stage="Lab",
+        Lines={
+            {Text="토요일 오후 · 테크랩 교육실", Shot="Wide", Card="Weekend", Time=2.5},
+            {Who="교육생", Text="게임하고 싶다... GTA 하고 싶어... 증바람 하고 싶어...", Speaker="A", Shot="Desk", Action="Exhausted", Time=4.5},
+            {Text="", Speaker="CoachA", Shot="CoachReveal", Action="Guard", Time=2},
+            {Who="코치님", Text="AI에 잡아먹히면 안 됩니다. 열심히 공부하세요.", Speaker="CoachA", Shot="Coach", Time=4},
+            {Text="타닥타닥...", Shot="Wide", Action="Typing", Time=2},
+        }, Banner="강제 테크랩 복귀",
+    },
+    HiderWin = {
+        Chapter="딱 한 판만 더", Stage="Studio",
+        Lines={
+            {Text="GTA 개발 회사 · 첫 출근", Shot="Wide", Card="Studio", Time=2.2},
+            {Who="교육생 A", Text="우리가 GTA 만드는 회사에 취업할 줄은 꿈에도 몰랐어.", Speaker="A", Shot="Close", Time=4},
+            {Who="교육생 B", Text="그러니까. 게임 좀 했을 뿐인데 이렇게 될 줄이야.", Speaker="B", Shot="Close", Time=3.5},
+            {Who="교육생 C", Text="취업 어렵다는 거 다 호들갑이었네. 역시 놀아도 된다니까!", Speaker="C", Shot="Close", Time=4.2},
+            {Text="입사를 축하합니다!", Shot="Wide", Action="Celebrate", Time=3},
+            {Text="", Speaker="A", Shot="DreamBlur", Action="Dream", Time=2},
+            {Who="코치님", Text="지금 주무시는 건가요?", Stage="Lab", Speaker="CoachA", Shot="Wake", Action="Wake", Time=2.8},
+            {Who="코치님", Text="잠은 외출 사용하고 주무시길 바랍니다.", Speaker="CoachA", Shot="Coach", Time=3.4},
+            {Who="교육생 A", Text="꿈이었다니... 이럴 수가.", Speaker="A", Shot="Close", Action="Disbelief", Time=2.2},
+            {Who="교육생 B", Text="이럴 수가.", Speaker="B", Shot="Close", Time=1.1},
+            {Who="교육생 C", Text="이럴 수가.", Speaker="C", Shot="Close", Time=1.1},
+            {Who="교육생 D", Text="이럴 수가.", Speaker="D", Shot="Close", Time=2.2},
+        }, Banner="꿈에서도 레퍼런스 체크 중",
+    },
+}
+
+function Shared.Cinematics.Length(Scene)
+    local Total = 2
+    for _, Line in ipairs(Scene.Lines) do Total = Total + (Line.Time or Shared.Cinematics.LineTime) end
+    return Total + (Scene.GoalTime or 0) + (Scene.Banner and Shared.Cinematics.BannerTime or 0)
+end
+
 
 local Characters = {}   -- UUID -> Entry
 local Order = {}        -- 등록 순서(점수판, 결정적 순회용)
@@ -659,6 +738,9 @@ function Game.RequestShoot(Shooter, Origin, Direction)
         Shooter.Ammo = Shooter.Ammo + Config.AmmoPerCatch
         Target.PendingRole = "Hunter"
         KnockDown(Target, Config.RagdollTime, "Caught", true, Shooter)
+    elseif Config.IsLobby and Round.State == "Lobby" and Target.Kind == "Player" then
+        -- 로비 사격 연습: 다른 플레이어를 맞히면 쓰러뜨립니다(점수·역할 변화 없음).
+        KnockDown(Target, Config.RagdollTime, "Shot", true, Shooter)
     elseif Target.Role == "None" then
         -- 오인 사격당한 NPC. 일어난 뒤 따라갈지는 여기서 정하고, 실제로 따라가는 것은 NPC AI가 합니다.
         if math.random() < Config.NpcFollowChance then
@@ -851,6 +933,11 @@ local function EndRound(Winner, Message)
     Round.Message = Message
     Round.RestartLeft = Config.RestartDelay
     Round.Final = Config.Rounds ~= nil and Round.Number >= Config.Rounds
+    -- 마지막 라운드는 엔딩 시네마틱을 보여 준 뒤 결과를 몇 초 더 보여 주고 로비로 갑니다.
+    if Round.Final then
+        local Ending = Winner == "Hider" and Shared.Cinematics.HiderWin or Shared.Cinematics.HunterWin
+        Round.RestartLeft = math.max(Config.RestartDelay, Shared.Cinematics.Length(Ending) + 6)
+    end
     for Entry in Game.Each() do
         Entry.TotalScore = (Entry.TotalScore or 0) + Entry.Score
     end
@@ -883,6 +970,10 @@ function Game.StartRound(PlayerRole)
     Round.Final = false
     Round.State = "Playing"
     Round.TimeLeft = Config.TimeLimit
+    -- 첫 라운드는 각자 화면에서 인트로 시네마틱이 도는 동안 조작을 못 하므로 그만큼 시간을 더 줍니다.
+    -- IntroLeft는 스냅숏 "R" 줄로 클라이언트에 가서, 클라이언트가 인트로를 같은 시각에 시작하고 끝냅니다.
+    Round.IntroLeft = Round.Number == 1 and Shared.Cinematics.Length(Shared.Cinematics.Intro) or 0
+    Round.TimeLeft = Round.TimeLeft + Round.IntroLeft
     Round.Winner = nil
     Round.Message = ""
     Round.HintsGiven = 0
@@ -959,6 +1050,7 @@ local function UpdateRound(DeltaTime)
     end
 
     Round.TimeLeft = math.max(0, Round.TimeLeft - DeltaTime)
+    Round.IntroLeft = math.max(0, (Round.IntroLeft or 0) - DeltaTime)
 
     -- 거리 감지: 절반이 지났을 때, 종료 HintAtRemaining초 전.
     local HintTimes = {Config.TimeLimit / 2, Config.HintAtRemaining}
@@ -1165,10 +1257,14 @@ function Network.Join(Pawn, PlayerId)
     Entry.PlayerId = PlayerId
     Entry.SpawnTransform = Pawn:GetActorTransform()
     Entry.Model = Config.Models[#Config.Models]
-    Entry.OnDown = function(DownEntry)
+    Entry.OnDown = function(DownEntry, _, Reason)
         DownEntry.Animation = Config.Anim.Down
         DownEntry.AnimationLoop = false
         DownEntry.AnimationId = (DownEntry.AnimationId or 0) + 1
+        -- 싱글플레이(PlayerController의 OnDown)와 같은 이유 안내를 보냅니다.
+        DownEntry.Notice = Reason == "Caught" and "잡혔어요! 곧 헌터로 일어나요" or Reason == "NpcAttack" and "NPC에게 공격당했어요! 5초 뒤 일어나요"
+            or Reason == "Slapped" and "공격당했어요! 5초 뒤 일어나요" or Reason == "Shot" and "총에 맞았어요! 5초 뒤 일어나요" or "쓰러졌어요"
+        DownEntry.NoticeId = (DownEntry.NoticeId or 0) + 1
     end
     Entry.OnGetUp = function(UpEntry)
         UpEntry.Animation = nil
@@ -1297,7 +1393,8 @@ function Network.Action(Pawn, _, Action, Direction)
             return ""
         end
         if Entry.Role ~= "Hunter" or (Action ~= "AimOn" and Action ~= "AimOff" and Action ~= "Shoot") then return "" end
-    elseif Round.State ~= "Playing" then
+    elseif Round.State ~= "Playing" or (Round.IntroLeft or 0) > 0 then
+        -- 인트로 시네마틱이 도는 동안에는 행동을 받지 않습니다.
         return ""
     end
 
@@ -1316,12 +1413,13 @@ function Network.Action(Pawn, _, Action, Direction)
         end
         -- 클라이언트 화면의 조준점과 맞도록 카메라 위치(PlayerController의 조준 카메라)에서 쏩니다.
         -- 몸에서 쏘면 어깨 너머 카메라와 시차가 생겨 십자선 위치와 다른 곳에 맞습니다.
+        -- 클라이언트 카메라 붐과 같게 계산합니다: 머리 위 기준점에서 뒤로 막힐 때까지 당긴 뒤 시선의 오른쪽으로 옮깁니다.
         local Pivot = Pawn:GetActorLocation() + Vector.new(0, 0, Config.AimCamera.Height)
-        if PlanarAim then Pivot = Pivot + Vector.new(-PlanarAim.y, PlanarAim.x, 0) * Config.AimCamera.Side end
         local Back = Direction * -1
         local Behind = World.Raycast(Pivot, Back, Pawn)
         local Arm = Behind.IsHit and math.max(0.25, math.min(Config.AimCamera.Distance, Behind.Distance - Config.AimCamera.Probe)) or Config.AimCamera.Distance
         local Origin = Pivot + Back * Arm
+        if PlanarAim then Origin = Origin + Vector.new(-PlanarAim.y, PlanarAim.x, 0) * Config.AimCamera.Side end
         if Action == "Shoot" and Game.CooldownLeft(Entry, "Shoot") == 0 then
             if Entry.Ammo <= 0 then
                 NetworkNotice(Entry, "탄약이 없어요")
@@ -1335,8 +1433,12 @@ function Network.Action(Pawn, _, Action, Direction)
                 end
             end
         elseif Action == "Mark" then
-            local Target = Game.RequestMark(Entry, Origin, Direction)
-            NetworkNotice(Entry, Target and "용의자를 표시했어요" or "표시할 사람을 바라보세요")
+            if Game.CooldownLeft(Entry, "Mark") > 0 then
+                NetworkNotice(Entry, string.format("표시는 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Mark"))))
+            else
+                local Target = Game.RequestMark(Entry, Origin, Direction)
+                NetworkNotice(Entry, Target and "용의자를 표시했어요" or "표시할 사람을 바라보세요")
+            end
         end
     elseif Entry.Role == "Hider" then
         if Action == "Slap" then
@@ -1406,7 +1508,7 @@ function Network.Snapshot(Pawn)
     local Rows = {}
     local Hiders, Hunters = CountRoles()
     SnapshotRow(Rows, "R", Round.State, Round.TimeLeft, Round.Number, Round.Winner, Round.Message, Round.Final and 1 or 0,
-        Round.RestartLeft or 0, Hiders, Hunters, Config.Rounds)
+        Round.RestartLeft or 0, Hiders, Hunters, Config.Rounds, Round.IntroLeft or 0)
 
     local Facility = Viewer.Role == "Hider" and Game.NearbyFacility(Viewer)
     SnapshotRow(Rows, "S", Viewer.PlayerId, Viewer.Role, Viewer.PendingRole, Viewer.Score, Viewer.Ammo, Viewer.DownLeft,
@@ -1492,6 +1594,12 @@ function Tick(DeltaTime)
         if Config.IsLobby then
             Round.State = "Lobby"
         end
+    end
+
+    if (Round.IntroLeft or 0) > 0 then
+        Round.TimeLeft = math.max(0, Round.TimeLeft - DeltaTime)
+        Round.IntroLeft = math.max(0, Round.IntroLeft - DeltaTime)
+        return
     end
 
     for _, Entry in pairs(Characters) do

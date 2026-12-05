@@ -17,6 +17,7 @@
 #include "Engine/APlayerStart.h"
 #include "Engine/Audio/FAudioSystem.h"
 #include "Engine/AStaticMeshActor.h"
+#include "Engine/ASkeletalMeshActor.h"
 #include "Engine/ADecalActor.h"
 #include "Engine/AParticleSystemActor.h"
 #include "Engine/Component/UParticleSystemComponent.h"
@@ -502,6 +503,10 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
         return Mesh != nullptr && !MeshPath.empty() && !SkeletonPath.empty() && Mesh->SetSkeletonPath(SkeletonPath) && Mesh->SetMeshPath(MeshPath);
     };
+    Component["SetMaterial"] = [](const FLuaComponentRef& Ref, const Core::FString& Path) {
+        auto* Mesh{CoreUObject::Cast<Engine::UMeshComponent>(Ref.Get())};
+        return Mesh != nullptr && Mesh->SetMaterialPath(Path);
+    };
     Component["SetSkeletalCollisionEnabled"] = [](const FLuaComponentRef& Ref, bool Enabled) {
         auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
         if (Mesh == nullptr) {
@@ -896,6 +901,31 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
         return FActorRef{Handle};
     };
+    // Resolve short cinematic clips before the first cut to avoid a reference-pose flash.
+    World["PreloadAnimation"] = [this](const Core::FString& Path) {
+        auto* Assets{mWorld.GetAssets()};
+        if (Assets == nullptr || Path.empty()) { return false; }
+        Core::FString Error{};
+        return Assets->LoadAnimSequence(Core::FilePath::FromUtf8(Path), Error) != nullptr;
+    };
+    // Presentation-only actor: no controller, gameplay registration, collision or root motion.
+    World["SpawnSkeletalMesh"] = [this](const Core::FString& Name, const Core::FString& MeshPath, const Core::FString& SkeletonPath, const FTransform& Transform) -> sol::optional<FActorRef> {
+        if (MeshPath.empty() || SkeletonPath.empty() || mWorld.GetAssets() == nullptr || mWorld.GetNetMode() == Engine::ENetMode::DedicatedServer) {
+            return sol::nullopt;
+        }
+        auto* Actor{CoreUObject::Cast<Engine::ASkeletalMeshActor>(mWorld.SpawnActor(Engine::ASkeletalMeshActor::StaticClass()))};
+        if (Actor == nullptr) { return sol::nullopt; }
+        const auto Handle{CoreUObject::MakeObjectRef<Engine::AActor>(Actor)};
+        auto* Mesh{Actor->GetSkeletalMeshComponent()};
+        if (Mesh == nullptr) { mWorld.DestroyActor(Handle); return sol::nullopt; }
+        Mesh->SetCollisionEnabled(false);
+        Mesh->SetApplyRootMotionToActor(false);
+        if (!Actor->SetName(Name) || !Actor->SetActorTransform(Transform) || !Mesh->SetSkeletonPath(SkeletonPath) || !Mesh->SetMeshPath(MeshPath)) {
+            mWorld.DestroyActor(Handle);
+            return sol::nullopt;
+        }
+        return FActorRef{Handle};
+    };
     // A decal owns its component and can be moved with the ordinary actor transform API.
     World["SpawnDecal"] = [this](const Core::FString& Name, const Core::FString& TexturePath, const FTransform& Transform, const FVector& Extent) -> sol::optional<FActorRef> {
         if (TexturePath.empty() || !Extent.IsFinite() || Extent.x <= 0 || Extent.y <= 0 || Extent.z <= 0 || mWorld.GetAssets() == nullptr) {
@@ -927,9 +957,16 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
             return sol::nullopt;
         }
         Particles->SetAutoActivate(AutoActivate.value_or(true));
-        if (!Particles->SetTemplatePath(TemplatePath) || Particles->GetTemplate() == nullptr) {
+        // 템플릿은 지연·비동기로 로드되므로 지금 없다고 실패시키지 않습니다. 경로가 틀렸을 때만 실패합니다.
+        Core::FString PathError{};
+        if (mWorld.GetAssets()->ResolvePath(Core::FilePath::FromUtf8(TemplatePath), PathError).empty() || !Particles->SetTemplatePath(TemplatePath)) {
             mWorld.DestroyActor(Handle);
             return sol::nullopt;
+        }
+        if (!Particles->IsAutoActivate()) {
+            // 꺼진 채로 만들어도 템플릿 로드를 지금 시작해 두어, 나중에 ActivateSystem을 부르면 바로 보이게 합니다.
+            Particles->InitializeSystem();
+            Particles->DeactivateSystem();
         }
         return FActorRef{Handle};
     };
@@ -1046,6 +1083,18 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 		}
 
 		return sol::nullopt;
+	};
+	// 로컬 플레이어 캐릭터의 카메라 붐 길이(m)와 옆 이동(m, 오른쪽이 +)을 바꿉니다. 네트워크 클라이언트의 조준 시점 전환에 씁니다.
+	// 예: World.SetPlayerCameraArm(2.0, 0.55)  -- 어깨 너머 조준, World.SetPlayerCameraArm(4.0, 0) -- 기본
+	World["SetPlayerCameraArm"] = [this](float Length, float Side) {
+		const Engine::APlayerController* Controller{mWorld.GetFirstPlayerController()};
+		auto* Character{Controller != nullptr ? CoreUObject::Cast<Engine::ACharacter>(Controller->GetPawn()) : nullptr};
+		Engine::USpringArmComponent* Boom{Character != nullptr ? Character->GetCameraBoom() : nullptr};
+		if (Boom == nullptr || !std::isfinite(Side)) {
+			return false;
+		}
+
+		return Boom->SetTargetArmLength(Length) && Boom->SetSocketOffset(FVector{0.0f, Side, 0.0f});
 	};
 	// 로컬 플레이어 입력을 UI 전용으로 바꿉니다("UIOnly"면 이동·시점이 멈춤, "GameOnly"면 되돌림). 설정창을 띄울 때 씁니다.
 	World["SetPlayerInputMode"] = [this](const Core::FString& Mode) {
