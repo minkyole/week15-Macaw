@@ -6,6 +6,10 @@
 
 #pragma once
 
+namespace Engine {
+    struct FStaticLightmap;
+}
+
 #include "FGpuLight.h"
 #include "FTileLightCulling.h"
 #include "Engine/FLightSceneProxy.h"
@@ -17,6 +21,8 @@
 #include <wrl/client.h>
 
 namespace Renderer {
+
+    class FScene;
 
     /**
      * @brief 카메라 위치와 광원·타일 개수를 셰이더 상수로 전달합니다.
@@ -58,7 +64,7 @@ namespace Renderer {
          * @param[in] ShadowRanges 원본 광원 순서의 그림자 맵 시작 인덱스·개수이며 빈 범위면 그림자를 연결하지 않습니다.
          * @return 필요한 버퍼 생성과 업로드에 성공하면 true입니다.
          */
-        bool Upload(ID3D11Device* Device, ID3D11DeviceContext* Context, std::span<const Engine::FLightSceneProxy> Lights, const Engine::FSceneView& View, std::span<const Core::TStaticArray<Uint32, 2>> ShadowRanges = {});
+        bool Upload(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneView& View, std::span<const Core::TStaticArray<Uint32, 2>> ShadowRanges);
 
         /**
          * @brief 타일 조명 버퍼와 상수의 셰이더 바인딩을 설정합니다.

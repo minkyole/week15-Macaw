@@ -8,6 +8,9 @@
 
 namespace Engine {
 
+    void Engine::FSceneInterface::SetStaticLightmap(const std::shared_ptr<const Engine::FStaticLightmap>&) {
+    }
+
     /**
      * @brief 객체의 수명을 끝내고 소유한 리소스를 정리합니다.
      */

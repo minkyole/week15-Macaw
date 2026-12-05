@@ -23,6 +23,7 @@ namespace Engine {
     struct FSkyAtmosphereSceneProxy;
     struct FSkyDomeSceneProxy;
     struct FDecalSceneProxy;
+    struct FStaticLightmap;
 
     /**
      * @brief 엔진이 렌더 장면의 프리미티브를 추가, 갱신, 제거하는 추상 인터페이스입니다.
@@ -49,6 +50,8 @@ namespace Engine {
          * @param[in] Id 제거할 광원의 GUID입니다.
          */
         virtual void RemoveLight(const Core::FGuid& Id);
+
+        virtual void SetStaticLightmap(const std::shared_ptr<const Engine::FStaticLightmap>& Lightmap);
 
         /**
          * @brief 컴포넌트 GUID를 키로 높이 안개 프록시를 렌더 장면에 추가하거나 교체합니다.

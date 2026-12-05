@@ -7,6 +7,7 @@
 #include "Core/Types.h"
 #include "Core/Literals/AngleFunctions.h"
 #include "Editor/FEditorContext.h"
+#include "Engine/FStaticLightmap.h"
 #include "Editor/EditorEngine.h"
 #include "Editor/Subsystem/UEditorActorSubsystem.h"
 #include "Editor/Subsystem/USubobjectDataSubsystem.h"
@@ -259,7 +260,7 @@ namespace Editor {
             return;
         }
 
-        if (Before.mBytes == After.mBytes && Before.mBakedNavMeshes == After.mBakedNavMeshes) {
+        if (Before.mBytes == After.mBytes && Before.mBakedNavMeshes == After.mBakedNavMeshes && Before.mStaticLightmap == After.mStaticLightmap) {
             return;
         }
 
@@ -318,6 +319,7 @@ namespace Editor {
 
     bool Editor::FEditorContext::CaptureSceneMemento(FSceneMemento& State) {
         const auto* Context{mEngine->GetWorldContext(mWorld)};
+        State.mStaticLightmap = Context->GetWorld()->GetStaticLightmap();
         Serialization::FMemoryArchive Archive{State.mBytes};
         Engine::FWorldSerializer::Serialize(Archive, Context);
 
@@ -352,6 +354,7 @@ namespace Editor {
         auto Context{std::make_unique<Engine::FWorldContext>(Previous->GetWorldType())};
         Engine::UWorld* World{Context->GetWorld()};
         World->SetAssets(Previous->GetAssets());
+        World->SetStaticLightmap(State.mStaticLightmap);
         Context->GetEditorCamera() = mEngine->GetWorldContext(mWorld)->GetEditorCamera();
 
         Serialization::FMemoryArchive Archive{State.mBytes};
@@ -2441,6 +2444,38 @@ namespace Editor {
         AddLog(Built ? Core::FString{"Navigation build finished."} : "Could not build navigation. " + Error);
 
         return Built;
+    }
+
+    bool Editor::FEditorContext::BuildStaticLighting() {
+        if (!CanModifyScene() || IsSceneEditActive()) {
+            return false;
+        }
+
+        Core::FString Error{};
+        auto Lightmap{Engine::BakeStaticLightmap(*GetWorld(), Error)};
+        if (Lightmap == nullptr) {
+            AddLog("Could not bake static lighting. " + Error);
+            return false;
+        }
+
+        const auto Count{Lightmap->mReceivers.size()};
+        FSceneEditScope Edit{*this};
+        GetWorld()->SetStaticLightmap(std::move(Lightmap));
+        NoteSceneEdit();
+        AddLog("Static lighting baked for " + std::to_string(Count) + " components. Save the level to keep the lightmap.");
+        return true;
+    }
+
+    bool Editor::FEditorContext::ClearStaticLighting() {
+        if (!CanModifyScene() || IsSceneEditActive() || GetWorld()->GetStaticLightmap() == nullptr) {
+            return false;
+        }
+
+        FSceneEditScope Edit{*this};
+        GetWorld()->SetStaticLightmap({});
+        NoteSceneEdit();
+        AddLog("Static lightmap cleared. Save the level to keep the change.");
+        return true;
     }
 
     bool Editor::FEditorContext::CreateLandscape(const Editor::FLandscapeCreateSettings& Settings, Core::FString& Error) {

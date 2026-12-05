@@ -108,6 +108,10 @@ namespace Renderer {
 
         if (!DepthOnly) {
             Elements.insert(Elements.end(), {{"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"TANGENT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 12, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 2, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 3, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}});
+            if (Description.mSourcePath.filename() == "StaticMesh.vs.hlsl") {
+                Elements.push_back({"TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 2, 8, D3D11_INPUT_PER_VERTEX_DATA, 0});
+                Elements.push_back({"INSTANCE_LIGHTMAP", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 4, static_cast<UINT>(offsetof(Renderer::FObjectConstants, mLightmapTransform)), D3D11_INPUT_PER_INSTANCE_DATA, 1});
+            }
         }
 
         if (mInstanced) {

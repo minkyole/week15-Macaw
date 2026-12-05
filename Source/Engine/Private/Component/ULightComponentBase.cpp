@@ -94,10 +94,23 @@ namespace Engine {
         Proxy.mDirection = GetTransform().mRotation.ForwardVector();
         Proxy.mColor = mLightColor;
         Proxy.mIntensity = mIntensity;
+        Proxy.mMobility = GetMobility();
         Proxy.mVisible = IsOwnerVisible();
         Proxy.mIcon = mIcon;
 
         return Proxy;
+    }
+
+    bool Engine::ULightComponentBase::SetMobility(Engine::EComponentMobility Mobility) {
+        if (GetMobility() == Mobility) {
+            return true;
+        }
+        if (!Engine::USceneComponent::SetMobility(Mobility)) {
+            return false;
+        }
+
+        SynchronizeLight();
+        return true;
     }
 
     /**

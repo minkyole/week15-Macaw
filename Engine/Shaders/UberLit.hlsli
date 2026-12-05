@@ -134,7 +134,7 @@ FGBufferOutput PixelMain(FPixelInput Input, bool IsFrontFace : SV_IsFrontFace) {
 #endif
 
 #if defined(MACAW_RECEIVE_SHADOWS)
-    Output.mSpecular.w += GBufferReceiveShadowsFlag;
+    Output.mSpecular.w += GBufferReceiveShadowsFlag + EncodeStaticVisibility(ReadStaticVisibility(Input.mLightmapUV));
 #endif
 #endif
 
@@ -152,7 +152,11 @@ float4 PixelMain(FPixelInput Input, bool IsFrontFace : SV_IsFrontFace) : SV_TARG
 #if defined(LIGHTING_MODEL_GOURAUD)
     const FLighting Total = {Input.mDiffuse, Input.mSpecular, Input.mAmbient};
 #else
-    const FLighting Total = {AccumulatePixelLighting(Input.mPosition.xy, Input.mWorldPosition, Surface.mNormal, AmbientColor.rgb, SurfaceParameters.xy, true)};
+#if defined(MACAW_RECEIVE_SHADOWS)
+    const FLighting Total = {AccumulatePixelLighting(Input.mPosition.xy, Input.mWorldPosition, Surface.mNormal, AmbientColor.rgb, SurfaceParameters.xy, true, -1.0f, ReadStaticVisibility(Input.mLightmapUV))};
+#else
+    const FLighting Total = {AccumulatePixelLighting(Input.mPosition.xy, Input.mWorldPosition, Surface.mNormal, AmbientColor.rgb, SurfaceParameters.xy, false)};
+#endif
 #endif
 
     const float3 Color = {Surface.mColor.rgb * Total.mDiffuse + Total.mSpecular * Surface.mSpecularTint + Surface.mEmissive + Total.mAmbient * Surface.mReflectionTint};

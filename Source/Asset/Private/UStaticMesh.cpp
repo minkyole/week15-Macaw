@@ -440,7 +440,7 @@ namespace Asset {
         }
 
         const std::size_t VertexCount{mMeshData.GetPositions().size()};
-        const std::size_t ChannelCount{std::max<std::size_t>(1, GetUVChannelCount())};
+        const std::size_t ChannelCount{std::max<std::size_t>(2, GetUVChannelCount())};
         Core::TArray<Core::TStaticArray<float, 3>> Positions{};
         Core::TArray<Core::TStaticArray<float, 7>> Tangents{};
         Core::TArray<Core::TStaticArray<float, 2>> UVs{};
@@ -466,7 +466,7 @@ namespace Asset {
             Colors.push_back({Color.x, Color.y, Color.z, Color.w});
 
             for (Index_t Channel{}; Channel < ChannelCount; ++Channel) {
-                const FVector2 UV{GetUVChannelCount() == 0 ? FVector2{} : mMeshData.GetUVChannels()[Channel][Index]};
+                const FVector2 UV{Channel < GetUVChannelCount() ? mMeshData.GetUVChannels()[Channel][Index] : FVector2{}};
 
                 UVs.push_back({UV.x, UV.y});
             }
@@ -591,7 +591,7 @@ namespace Asset {
     void Asset::UStaticMesh::Bind(ID3D11DeviceContext* Context) const {
         mPositionBuffer.Bind(Context, 0);
         mTangentBuffer.Bind(Context, 1);
-        mUVBuffer.Bind(Context, 2, std::max<Uint32>(1, GetUVChannelCount()));
+        mUVBuffer.Bind(Context, 2, std::max<Uint32>(2, GetUVChannelCount()));
         mColorBuffer.Bind(Context, 3);
         mIndexBuffer.Bind(Context);
     }
@@ -629,7 +629,7 @@ namespace Asset {
      * @brief UV·색상 버퍼를 입력 슬롯 2~3에, 인덱스 버퍼를 함께 연결합니다.
      */
     void Asset::UStaticMesh::BindAttributes(ID3D11DeviceContext* Context) const {
-        mUVBuffer.Bind(Context, 2, std::max<Uint32>(1, GetUVChannelCount()));
+        mUVBuffer.Bind(Context, 2, std::max<Uint32>(2, GetUVChannelCount()));
         mColorBuffer.Bind(Context, 3);
         mIndexBuffer.Bind(Context);
     }

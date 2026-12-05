@@ -5,6 +5,7 @@
  */
 
 #include "FGameApplication.h"
+#include "Engine/FStaticLightmap.h"
 #include "GameRuntime.h"
 #include "RoomBrowser.h"
 #include "Asset/Animation/UAnimGraph.h"
@@ -256,6 +257,39 @@ namespace Game {
 
         Shutdown();
 
+        return 0;
+    }
+
+    int Game::FGameApplication::BakeStaticLighting(const std::filesystem::path& ProjectFile, const std::filesystem::path& ScenePath) {
+        Core::FString Error{};
+        if (!mProject.Open(ProjectFile, Error)) {
+            MACAW_LOG(LogGame, Error, "Lightmap: {}", Error);
+            return 1;
+        }
+
+        std::error_code FileError{};
+        const auto SavedTime{std::filesystem::last_write_time(ScenePath, FileError)};
+        if (FileError) {
+            MACAW_LOG(LogGame, Error, "Lightmap: {}", FileError.message());
+            return 1;
+        }
+
+        const auto Context{Engine::FSceneSerializer::Load(ScenePath, Error, mProject.GetAssets())};
+        const auto Lightmap{Context != nullptr ? Engine::BakeStaticLightmap(*Context->GetWorld(), Error) : nullptr};
+        if (Lightmap == nullptr) {
+            MACAW_LOG(LogGame, Error, "Lightmap: {}", Error);
+            return 1;
+        }
+        if (std::filesystem::last_write_time(ScenePath, FileError) != SavedTime || FileError) {
+            MACAW_LOG(LogGame, Error, "Lightmap: the level changed on disk during the bake");
+            return 1;
+        }
+        if (!Engine::FSceneSerializer::SaveStaticLightmap(ScenePath, *Lightmap, Error)) {
+            MACAW_LOG(LogGame, Error, "Lightmap: {}", Error);
+            return 1;
+        }
+
+        MACAW_LOG(LogGame, Log, "Saved a {} x {} static lightmap for {} components in {}.", Lightmap->mWidth, Lightmap->mHeight, Lightmap->mReceivers.size(), Core::FilePath::ToGenericUtf8(ScenePath));
         return 0;
     }
 

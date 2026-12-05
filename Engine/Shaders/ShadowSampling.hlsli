@@ -49,11 +49,6 @@ Texture2D<float> ShadowAtlas : register(t5);
 StructuredBuffer<FShadowMap> ShadowMaps : register(t6);
 
 /**
- * @brief 그림자 깊이를 비교하는 필터 샘플러입니다.
- */
-SamplerComparisonState ShadowSampler : register(s1);
-
-/**
  * @brief 그림자 캐스케이드 선택에 사용하는 카메라 상수입니다.
  */
 cbuffer ShadowViewConstants : register(b4) {

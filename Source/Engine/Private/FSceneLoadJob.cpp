@@ -3,6 +3,7 @@
 #include "Asset/FAssetManager.h"
 #include "Core/FilePath.h"
 #include "Engine/FWorldContext.h"
+#include "Engine/SceneSerializer.h"
 #include "Engine/UWorld.h"
 #include "Engine/WorldPartition/FWorldPartitionManifest.h"
 #include "Engine/WorldPartition/UWorldPartitionSubsystem.h"
@@ -75,35 +76,33 @@ namespace Engine {
 		const bool UseRawJson{mUsePersistentJson};
 
 		mParseThread = std::jthread([this, ArchivePtr, PathCopy, UseRawJson]() {
-			Core::FString JsonText{};
+            Core::FString RawContent{};
+            Core::TArray<Uint8> Payload{};
+            std::span<const Uint8> Bytes{};
+            Core::FString Error{};
 
-			if (UseRawJson) {
-				std::ifstream File{PathCopy, std::ios::binary};
+            if (UseRawJson) {
+                std::ifstream File{PathCopy, std::ios::binary};
+                if (File) {
+                    RawContent.assign(std::istreambuf_iterator<char>{File}, std::istreambuf_iterator<char>{});
+                    Bytes = {reinterpret_cast<const Uint8*>(RawContent.data()), RawContent.size()};
+                } else {
+                    Error = "Could not read persistent scene file";
+                }
+            } else if (Asset::FAssetFile::Load(PathCopy, Asset::EAssetType::Scene, Payload, Error)) {
+                Bytes = Payload;
+            }
 
-				if (!File.is_open()) {
-					mParseError = "Could not read persistent scene file";
-					mParseSucceeded = false;
-					mParseFinished.store(true, std::memory_order_release);
+            std::span<const Uint8> Json{};
+            std::span<const Uint8> Navigation{};
+            std::span<const Uint8> Lightmap{};
+            if (!Error.empty() || !Engine::FSceneSerializer::SplitPayload(Bytes, Json, Navigation, Error, &Lightmap)) {
+                mParseError = std::move(Error);
+                mParseFinished.store(true, std::memory_order_release);
+                return;
+            }
 
-					return;
-				}
-
-				JsonText.assign(std::istreambuf_iterator<char>{File}, std::istreambuf_iterator<char>{});
-			} else {
-				Core::TArray<Uint8> Payload{};
-				Core::FString LocalError{};
-
-				if (!Asset::FAssetFile::Load(PathCopy, Asset::EAssetType::Scene, Payload, LocalError)) {
-					mParseError = LocalError.empty() ? "Could not read scene file" : LocalError;
-					mParseSucceeded = false;
-					mParseFinished.store(true, std::memory_order_release);
-
-					return;
-				}
-
-				JsonText.assign(reinterpret_cast<const char*>(Payload.data()), Payload.size());
-			}
-
+            const Core::FString JsonText{reinterpret_cast<const char*>(Json.data()), Json.size()};
 			if (!ArchivePtr->Parse(JsonText)) {
 				mParseError = ArchivePtr->GetError().empty() ? "Could not parse scene JSON" : ArchivePtr->GetError();
 				mParseSucceeded = false;
@@ -112,6 +111,8 @@ namespace Engine {
 				return;
 			}
 
+            mNavigation.assign(Navigation.begin(), Navigation.end());
+            mLightmap.assign(Lightmap.begin(), Lightmap.end());
 			mParseSucceeded = true;
 			mParseFinished.store(true, std::memory_order_release);
 		});
@@ -244,6 +245,14 @@ namespace Engine {
 				mArchive->EndObject();
 			}
 
+            Core::FString BakedDataError{};
+            const Core::TArray<Uint8> Navigation{std::move(mNavigation)};
+            const Core::TArray<Uint8> Lightmap{std::move(mLightmap)};
+            if (!Engine::FSceneSerializer::LoadBakedData(*mLoadedContext, Navigation, Lightmap, BakedDataError)) {
+                Fail(BakedDataError);
+                return;
+            }
+
 			if (!mPartitionManifestPath.empty() && mLoadedContext != nullptr && mLoadedContext->GetWorld() != nullptr) {
 				Core::FString PartitionError{};
 				Engine::UWorldPartitionSubsystem* Partition{mLoadedContext->GetWorld()->GetSubsystem<Engine::UWorldPartitionSubsystem>()};
@@ -265,6 +274,8 @@ namespace Engine {
 
 	void FSceneLoadJob::Cancel() {
 		JoinWorker();
+        Core::TArray<Uint8>{}.swap(mNavigation);
+        Core::TArray<Uint8>{}.swap(mLightmap);
 		mLoadedContext.reset();
 		mArchive.reset();
 		mLoadState = {};

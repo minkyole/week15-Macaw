@@ -13,10 +13,12 @@ struct FDraw {
     uint mInstanced;
 };
 
+static const uint InstanceWordCount = {11};
+
 struct FInstance {
     float4 mMinimum;
     float4 mMaximum;
-    uint4 mData[10];
+    uint4 mData[InstanceWordCount];
 };
 
 Texture2D<float> Hzb : register(t0);
@@ -142,8 +144,8 @@ void ComputeMain(uint3 GroupId : SV_GroupID, uint GroupIndex : SV_GroupIndex) {
 
         if (Destination != OccludedIndex) {
             [unroll]
-            for (uint Word = 0; Word < 10; ++Word) {
-                VisibleInstances.Store4(Destination * 160 + Word * 16, Instances[Index].mData[Word]);
+            for (uint Word = {0}; Word < InstanceWordCount; ++Word) {
+                VisibleInstances.Store4((Destination * InstanceWordCount + Word) * 16, Instances[Index].mData[Word]);
             }
         }
 

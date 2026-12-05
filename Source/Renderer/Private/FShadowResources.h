@@ -126,6 +126,7 @@ namespace Renderer {
              * @brief 이 캐스케이드를 정적 캐스터 깊이(캐시)와 움직이는 캐스터(매 프레임)로 나눠 그리는지 여부입니다.
              */
             bool mSplitCasters{};
+            bool mDynamicCastersOnly{};
 
             /**
              * @brief 쉬는 차례라서 정적 캐스터 깊이를 예전 행렬 그대로 다시 쓰는지 여부입니다. 이때 움직이는 캐스터도 예전 행렬로 그립니다.
@@ -156,6 +157,7 @@ namespace Renderer {
             Core::FRevision mSceneCasters{};
             FMatrix mViewProjection{};
             Uint64 mSignature{};
+            bool mDynamicCastersOnly{};
         };
 
         /**
@@ -295,6 +297,7 @@ namespace Renderer {
         void UpdatePreview(ID3D11DeviceContext* Context);
 
         const FDirectionalShadowCull* GetDirectionalShadowCull(Index_t Index) const;
+        bool UsesDynamicCastersOnly(Index_t Index) const;
         void BindDepth(ID3D11DeviceContext* Context, Index_t Index) const;
 
         /**
