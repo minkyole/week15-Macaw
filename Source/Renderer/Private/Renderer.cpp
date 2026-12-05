@@ -2385,6 +2385,7 @@ namespace Renderer {
             ShadowParameters.mRasterizer = mShadowDepthPass->GetRasterizer(Stamp.mBiasPreset, Stamp.mSlopeBiasPreset);
             ShadowParameters.mDirectionalShadowCull = mShadowResources->GetDirectionalShadowCull(Index);
             ShadowParameters.mLandscapeLods = &LandscapeLods;
+            ShadowParameters.mCasterCandidates = mShadowResources->GetTileCasters(Index);
 
             // 정적 캐스터 깊이는 따로 캐시해 블록에 복사하고, 움직이는 캐스터만 매 프레임 그 위에 그립니다.
             // 캐시에 움직이는 캐스터를 넣으면 쉬는 프레임마다 예전 위치의 그림자가 남아 걷는 캐릭터 그림자가 깜빡입니다.
@@ -2463,7 +2464,7 @@ namespace Renderer {
 
         Core::TArray<Renderer::FMeshDrawCommand> Commands{};
         Uint32 Primitives{};
-        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives, Parameters.mCasterMobility)};
+        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives, Parameters.mCasterMobility, Parameters.mCasterCandidates)};
 
         if (Built) {
             const bool Wireframe{OpaquePass && Family.mViewMode == Engine::EViewMode::Wireframe};

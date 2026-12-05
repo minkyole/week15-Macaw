@@ -264,6 +264,7 @@ namespace Renderer {
         if (StaticCasterChanged) {
             mStaticCasterRevision = Core::FRevision::Next();
         }
+
     }
 
     /**
@@ -296,6 +297,7 @@ namespace Renderer {
                 mStaticCasterRevision = Core::FRevision::Next();
             }
         }
+
 
         if (!Primitive.mMoved) {
             Primitive.mMoved = true;
@@ -454,6 +456,7 @@ namespace Renderer {
         mLandscapes.clear();
         mSkinned.clear();
         mShadowCasterCount = 0;
+        mStaticCasterCount = 0;
 
         for (Index_t Index{}; Index < mPrimitives.size(); ++Index) {
             const Uint32 Flags{GetListFlags(mPrimitives[Index])};
@@ -472,9 +475,11 @@ namespace Renderer {
 
             if ((Flags & ShadowCasterFlag) != 0) {
                 ++mShadowCasterCount;
+                mStaticCasterCount += (Flags & MovableCasterFlag) == 0 ? 1u : 0u;
             }
         }
 
+        mPrimitiveListsRevision = Core::FRevision::Next();
         mPrimitiveListsDirty = false;
     }
 
@@ -489,29 +494,9 @@ namespace Renderer {
      * @brief 그림자 깊이 결과에 영향을 주는 캐스터 상태의 리비전을 반환합니다.
      */
     Core::FRevision Renderer::FScene::GetCasterRevision() const {
-        Core::FRevision Revision{mCasterRevision};
-
-        const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
-            if (Material != nullptr && Material->GetBlendModeRevision().GetValue() > Revision.GetValue()) {
-                Revision = Material->GetBlendModeRevision();
-            }
-        }};
-
-        for (const Renderer::FScenePrimitive& Primitive : mPrimitives) {
-            if (!IsShadowCaster(*Primitive.mProxy)) {
-                continue;
-            }
-
-            if (Primitive.mProxy->mMaterial != nullptr) {
-                IncludeMaterial(Primitive.mProxy->mMaterial.Get());
-            } else {
-                for (const auto& Material : Primitive.mProxy->mMaterials) {
-                    IncludeMaterial(Material.Get());
-                }
-            }
-        }
-
-        return Revision;
+        // 리비전은 전역에서 커지기만 하므로 둘 중 큰 값이 바뀌면 어느 쪽이든 바뀐 것입니다.
+        const Core::FRevision Blend{Asset::UMaterial::GetLatestBlendModeRevision()};
+        return Blend.GetValue() > mCasterRevision.GetValue() ? Blend : mCasterRevision;
     }
 
     /**
@@ -536,36 +521,21 @@ namespace Renderer {
      * @brief 정적 캐스터와 그 머티리얼 블렌드 모드 변경을 반영한 리비전을 반환합니다.
      */
     Core::FRevision Renderer::FScene::GetStaticCasterRevision(Uint32* StaticCasterCount) const {
-        Core::FRevision Revision{mStaticCasterRevision};
-        Uint32 Count{};
-
-        const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
-            if (Material != nullptr && Material->GetBlendModeRevision().GetValue() > Revision.GetValue()) {
-                Revision = Material->GetBlendModeRevision();
-            }
-        }};
-
-        for (const Renderer::FScenePrimitive& Primitive : mPrimitives) {
-            if (!IsShadowCaster(*Primitive.mProxy) || IsMovableCaster(Primitive)) {
-                continue;
-            }
-
-            ++Count;
-
-            if (Primitive.mProxy->mMaterial != nullptr) {
-                IncludeMaterial(Primitive.mProxy->mMaterial.Get());
-            } else {
-                for (const auto& Material : Primitive.mProxy->mMaterials) {
-                    IncludeMaterial(Material.Get());
-                }
-            }
-        }
-
         if (StaticCasterCount != nullptr) {
-            *StaticCasterCount = Count;
+            RefreshPrimitiveLists();
+            *StaticCasterCount = mStaticCasterCount;
         }
 
-        return Revision;
+        const Core::FRevision Blend{Asset::UMaterial::GetLatestBlendModeRevision()};
+        return Blend.GetValue() > mStaticCasterRevision.GetValue() ? Blend : mStaticCasterRevision;
+    }
+
+    /**
+     * @brief 정적 캐스터의 배열 위치나 경계가 바뀔 수 있는 변경의 리비전을 반환합니다.
+     */
+    Core::FRevision Renderer::FScene::GetStaticCasterLayoutRevision() const {
+        RefreshPrimitiveLists();
+        return mPrimitiveListsRevision.GetValue() > mStaticCasterRevision.GetValue() ? mPrimitiveListsRevision : mStaticCasterRevision;
     }
 
     Uint64 Renderer::FScene::GetShadowStateRevision(const Renderer::FScenePrimitive& Primitive) {

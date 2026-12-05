@@ -164,9 +164,17 @@ namespace Renderer {
          * @brief 그림자 깊이 결과에 영향을 주는 캐스터 상태의 리비전을 반환합니다.
          * @details 그림자를 드리우는 메시 프리미티브의 추가·제거·변환·프록시 교체를 반영합니다.
          * 캐시에 올라간 메시 에셋은 내용이 바뀌지 않으므로, 메시가 바뀌는 경우는 프록시 교체뿐입니다.
+         * 머티리얼 블렌드 변경은 캐스터를 하나씩 훑지 않고 UMaterial::GetLatestBlendModeRevision으로 반영합니다.
          * @return 캐스터 상태가 바뀔 때마다 커지는 리비전입니다.
          */
         Core::FRevision GetCasterRevision() const;
+
+        /**
+         * @brief 정적 캐스터(IsMovableCaster가 false인 캐스터)의 배열 위치나 경계가 바뀔 수 있는 변경마다 커지는 리비전입니다.
+         * @details 종류별 목록을 다시 모았거나(추가·제거·소속 변경·첫 이동) 정적 캐스터 프록시를 교체했을 때 바뀝니다. 머티리얼 블렌드 변경은 넣지 않습니다.
+         *          광원마다 정적 캐스터 후보를 기억해 두고, 이 값이 그대로면 장면을 다시 훑지 않으려고 씁니다.
+         */
+        Core::FRevision GetStaticCasterLayoutRevision() const;
 
         /**
          * @brief 그림자 깊이 패스가 그리는 캐스터인지 검사합니다. 파티클은 깊이 패스에서 빠지므로 제외합니다.
@@ -207,6 +215,7 @@ namespace Renderer {
         /**
          * @brief 정적 캐스터(IsMovableCaster가 false인 캐스터)의 추가·제거·교체·머티리얼 블렌드 변경을 반영한 리비전입니다.
          * @details 움직이는 캐릭터의 포즈·위치 변화로는 바뀌지 않으므로, 정적 캐스터만 그린 그림자 깊이를 재사용할지 판단하는 데 씁니다.
+         *          장면을 훑지 않도록 머티리얼 블렌드 변경은 UMaterial::GetLatestBlendModeRevision으로 반영합니다.
          * @param[out] StaticCasterCount nullptr가 아니면 정적 캐스터 개수를 받습니다.
          */
         Core::FRevision GetStaticCasterRevision(Uint32* StaticCasterCount = nullptr) const;
@@ -328,6 +337,16 @@ namespace Renderer {
          * @brief IsShadowCaster가 true인 프리미티브 개수입니다.
          */
         mutable Uint32 mShadowCasterCount{};
+
+        /**
+         * @brief 움직이지 않는 그림자 캐스터 개수입니다.
+         */
+        mutable Uint32 mStaticCasterCount{};
+
+        /**
+         * @brief 종류별 목록을 마지막으로 다시 모은 리비전입니다. 목록의 배열 위치가 바뀌었을 수 있음을 알립니다.
+         */
+        mutable Core::FRevision mPrimitiveListsRevision{};
 
         /**
          * @brief 프리미티브 추가·제거, 목록 소속이 바뀐 교체, 첫 이동 뒤 종류별 목록을 다시 모아야 하면 true입니다.
