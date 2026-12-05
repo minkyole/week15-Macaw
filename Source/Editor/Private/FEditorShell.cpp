@@ -373,7 +373,7 @@ void FLevelEditorToolkit::FEditorShell::DrawVersionControl() {
     Core::FString Error{};
     const auto AssetPath{Selected.empty() || Selected.is_absolute() ? Selected : Project->GetAssets()->ResolvePath(Selected, Error)};
     const bool CanWrite{!mToolkit.mPlaySession->IsActive() && !mToolkit.mPlaySession->IsMultiplayerActive() && Context->CanEditWorld() && !Context->IsSceneDirty() && !Context->IsSceneEditActive() && mToolkit.mAssetEditors->CollectSavePrompts().empty()};
-    if (mVersionControl.Draw(Project->GetRootPath(), AssetPath, CanWrite)) {
+    if (mVersionControl.Draw(Project->GetRootPath(), Project->GetAssets()->GetContentRoot(), AssetPath, CanWrite)) {
         Context->RequestProject(Project->GetFilePath(), false);
     }
 }

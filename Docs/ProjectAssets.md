@@ -10,7 +10,9 @@
 
 ## 에디터에서 사용
 
-상단의 **Version Control**을 엽니다. **Drive Assets** 탭에서 콘텐츠 브라우저의 `.masset`을 선택해 **Publish Asset Version**을 실행하면 파일을 게시하고 에셋 목록을 갱신합니다. 처음 게시하는 추적되지 않은 에셋은 해당 경로를 `.gitignore`에 등록합니다. **Changes** 탭에서 `ProjectAssets.json`과 함께 생긴 변경사항을 Stage하고 커밋합니다.
+상단의 **Version Control → Drive Assets**에서 **Publish Project Assets…**를 누르면 열린 프로젝트의 `Content` 전체를 검사합니다. 새 `.masset`과 이전 게시 버전에서 변경된 관리 대상의 개수와 용량을 확인한 다음 게시합니다. 폴더나 파일 하나를 게시하려면 콘텐츠 브라우저에서 선택하고 **Use Content Browser Selection**을 누릅니다.
+
+처음 게시하는 추적되지 않은 에셋 경로는 `.gitignore`에 등록됩니다. 모든 업로드가 끝나면 **Changes**에서 `ProjectAssets.json`과 `.gitignore`를 Stage하고 커밋합니다. 기존 Git 추적 파일과 `Content` 밖에 있는 임포트 원본은 각자의 저장 위치에서 관리합니다.
 
 다른 브랜치로 전환하거나 커밋을 받은 뒤에는 **Restore Checkout Assets**를 실행합니다. **Reload Project**로 디스크에서 변경된 에셋을 다시 읽을 수 있습니다.
 
@@ -27,7 +29,15 @@ python Scripts/ProjectAssets.py sync
 
 ## 에셋 게시
 
-처음 관리할 에셋은 Git에 추적되지 않는 `.masset` 파일이어야 하며, 해당 프로젝트 상대 경로에 대한 `.gitignore` 규칙이 필요합니다.
+프로젝트 전체의 게시 대상은 다음 명령으로 확인하고 한꺼번에 게시할 수 있습니다.
+
+```powershell
+python Scripts/ProjectAssets.py plan-tree CrowdGame/Content
+python Scripts/ProjectAssets.py publish-tree CrowdGame/Content
+git add -- ProjectAssets.json .gitignore
+```
+
+기존 `.gitignore`에 등록된 개별 에셋은 `publish`로 게시합니다. 추적되지 않은 에셋을 처음 추가할 때는 `publish --register`를 사용할 수 있습니다.
 
 ```powershell
 python Scripts/ProjectAssets.py publish CrowdGame/Content/WesternDesertTown/Material/MI_Fire.masset

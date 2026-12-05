@@ -16,21 +16,30 @@ ManifestPath = Root / "ProjectAssets.json"
 IgnorePath = Root / ".gitignore"
 WorkPath = Root / ".macaw-assets"
 StatePath = WorkPath / "State.json"
+ProgressPath = WorkPath / "PublishProgress.txt"
 HashPattern = re.compile(r"[0-9a-f]{64}")
 DriveIdPattern = re.compile(r"[A-Za-z0-9_-]+")
 RemotePattern = re.compile(r"[A-Za-z0-9_-]+:")
 
 
-def ResolveAsset(Relative):
+def ResolveContentPath(Relative):
     AssetPath = PurePosixPath(Relative)
-    if len(AssetPath.parts) < 2 or "Content" not in AssetPath.parts[:2] or AssetPath.suffix.lower() != ".masset":
-        raise ValueError(f"Expected a project-relative Content path ending in .masset: {Relative}")
+    if "Content" not in AssetPath.parts[:2]:
+        raise ValueError(f"Expected a project-relative Content path: {Relative}")
     if AssetPath.as_posix() != Relative or AssetPath.is_absolute() or any(Part == ".." or Part.endswith((".", " ")) or re.search(r'[<>:"\\|?*\x00-\x1f]', Part) for Part in AssetPath.parts):
         raise ValueError(f"Invalid asset path: {Relative}")
 
     Destination = Root.joinpath(*AssetPath.parts)
     if Destination.resolve() != Destination or not Destination.resolve().is_relative_to(Root):
         raise ValueError(f"Asset path traverses a link: {Relative}")
+
+    return Destination
+
+
+def ResolveAsset(Relative):
+    Destination = ResolveContentPath(Relative)
+    if Destination.suffix.lower() != ".masset":
+        raise ValueError(f"Expected a .masset file: {Relative}")
 
     return Destination
 
@@ -144,8 +153,43 @@ def VerifyObject(FilePath, Entry):
         raise ValueError(f"Asset bytes do not match the manifest: {Entry['Sha256']}")
 
 
+def PlanTree(Folder, Assets, State):
+    Directory = ResolveContentPath(Folder)
+    if not Directory.is_dir():
+        raise ValueError(f"Content folder does not exist: {Folder}")
+
+    Git = ["git", "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", Folder + "/"]
+    Result = subprocess.run(Git, cwd=Root, stdout=subprocess.PIPE, check=True)
+    Sizes = {}
+    for Relative in Result.stdout.decode("utf-8").split("\0"):
+        if PurePosixPath(Relative).suffix.lower() == ".masset":
+            Sizes[Relative] = ResolveAsset(Relative).stat().st_size
+
+    for Relative, Entry in Assets.items():
+        if not Relative.startswith(Folder + "/"):
+            continue
+        Source = ResolveAsset(Relative)
+        if not Source.is_file():
+            continue
+
+        Size = Source.stat().st_size
+        Digest = GetDigest(Source) if Size == Entry["Size"] or Relative in State else ""
+        if Size == Entry["Size"] and Digest == Entry["Sha256"]:
+            continue
+        if Digest and Digest == State.get(Relative):
+            raise ValueError(f"Restore the current checkout's assets before publishing: {Relative}")
+
+        Sizes[Relative] = Size
+
+    return Sizes
+
+
 def RunRclone(*Arguments, Capture=False):
-    return subprocess.run(["rclone", *map(str, Arguments)], check=True, text=True, encoding="utf-8", stdout=subprocess.PIPE if Capture else None).stdout
+    Executable = shutil.which("rclone")
+    if Executable is None:
+        raise ValueError("Install rclone, add it to PATH, and configure the Drive store with rclone config.")
+
+    return subprocess.run([Executable, *map(str, Arguments)], check=True, text=True, encoding="utf-8", stdout=subprocess.PIPE if Capture else None).stdout
 
 
 def UploadObject(Store, Source, Entry):
@@ -187,21 +231,25 @@ def DownloadObject(Store, Entry, Destination):
     VerifyObject(Destination, Entry)
 
 
-def Publish(Store, Relatives, Assets, State, Register=False):
+def Publish(Store, Relatives, Assets, State, Register=False, ReportProgress=False):
     Sources = {Relative: ResolveAsset(Relative) for Relative in Relatives}
     Missing = FindUnignored(Sources)
     if Missing:
         if not Register:
             raise ValueError(f"Add an exact ignore rule for this untracked asset before managing it: {Missing[0]}")
-        Tracked = subprocess.run(["git", "--literal-pathspecs", "ls-files", "-z", "--", *Missing], cwd=Root, stdout=subprocess.PIPE, check=True)
-        if Tracked.stdout:
+        Tracked = subprocess.run(["git", "ls-files", "-z", "--cached"], cwd=Root, stdout=subprocess.PIPE, check=True)
+        TrackedPaths = {Relative.casefold() for Relative in Tracked.stdout.decode("utf-8").split("\0")}
+        if any(Relative.casefold() in TrackedPaths for Relative in Missing):
             raise ValueError("A selected asset is already tracked in Git. Select an untracked .masset to register.")
 
     PathCases = {Relative.casefold(): Relative for Relative in [*Assets, *Relatives]}
     if any(PathCases[Relative.casefold()] != Relative for Relative in [*Assets, *Relatives]):
         raise ValueError("Cannot publish paths that differ only by case.")
 
-    for Relative, Source in Sources.items():
+    for Index, (Relative, Source) in enumerate(Sources.items(), start=1):
+        if ReportProgress:
+            with contextlib.suppress(OSError):
+                ProgressPath.write_text(f"[{Index}/{len(Sources)}] {Relative}", encoding="utf-8")
         with tempfile.TemporaryDirectory(dir=WorkPath) as Temporary:
             Pending = Path(Temporary) / Source.name
             shutil.copyfile(Source, Pending)
@@ -210,7 +258,7 @@ def Publish(Store, Relatives, Assets, State, Register=False):
 
         Assets[Relative] = Entry
         State[Relative] = Entry["Sha256"]
-        print(f"Published {Relative} {Entry['Sha256']}")
+        print(f"[{Index}/{len(Sources)}] Published {Relative} {Entry['Sha256']}", flush=True)
 
     RegisterPaths(Missing)
     VerifyIgnored(Sources)
@@ -265,6 +313,9 @@ def Main():
     Publisher = Actions.add_parser("publish")
     Publisher.add_argument("--register", dest="Register", action="store_true", help="Add an exact Git ignore entry for each newly published, untracked asset.")
     Publisher.add_argument("Paths", nargs="+", help="Untracked, ignored project-relative .masset paths.")
+    for Action in ("plan-tree", "publish-tree"):
+        Tree = Actions.add_parser(Action)
+        Tree.add_argument("Folder", help="Project-relative Content directory to scan recursively.")
     Actions.add_parser("sync")
     Options = Parser.parse_args()
 
@@ -274,6 +325,15 @@ def Main():
             State = ReadState()
             if Options.Action == "publish":
                 Publish(Options.Store, Options.Paths, Assets, State, Options.Register)
+            elif Options.Action in ("plan-tree", "publish-tree"):
+                Candidates = PlanTree(Options.Folder, Assets, State)
+                print(f"{len(Candidates)} assets ({sum(Candidates.values()) / 1024 ** 3:.2f} GiB) under {Options.Folder}", flush=True)
+                if Options.Action == "publish-tree" and Candidates:
+                    try:
+                        Publish(Options.Store, sorted(Candidates), Assets, State, Register=True, ReportProgress=True)
+                    finally:
+                        with contextlib.suppress(OSError):
+                            ProgressPath.unlink(missing_ok=True)
             else:
                 Sync(Options.Store, Assets, State)
     except (OSError, ValueError, subprocess.CalledProcessError) as Error:
