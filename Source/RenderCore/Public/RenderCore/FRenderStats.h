@@ -51,6 +51,7 @@ namespace RenderCore {
          * @brief 현재 뷰에 제출한 가시 스포트라이트 개수입니다.
          */
         Uint32 mSpotLights{};
+        Uint32 mRectLights{};
 
         /**
          * @brief 현재 뷰에 할당한 그림자 맵 면·캐스케이드의 총개수입니다.

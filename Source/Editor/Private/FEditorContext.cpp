@@ -2351,7 +2351,7 @@ namespace Editor {
     Engine::AActor* Editor::FEditorContext::SpawnActorPreset(const Core::FString& Preset) {
         FTransform Placement{mPlacementProvider ? mPlacementProvider() : FTransform{}};
 
-        if (Preset.find("DirectionalLight") != Core::FString::npos || Preset.find("SpotLight") != Core::FString::npos) {
+        if (Preset.find("DirectionalLight") != Core::FString::npos || Preset.find("SpotLight") != Core::FString::npos || Preset == "ARectLightActor") {
             Placement.mRotation = FRotator{-45_deg, 0_deg, 0_deg}.Quaternion();
         }
 

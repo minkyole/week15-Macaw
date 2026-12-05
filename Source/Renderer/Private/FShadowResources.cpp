@@ -581,6 +581,7 @@ namespace Renderer {
             }
 
             const bool Directional{Light.mType == Engine::ELightType::Directional};
+            const bool CubeShadow{Light.mType == Engine::ELightType::Point || Light.mType == Engine::ELightType::Rect};
             const Engine::FSceneView& View{Family.mView};
             const float ProjectionDepth{View.mProjection(2, 2)};
             const float CameraNear{-View.mProjection(3, 2) / ProjectionDepth};
@@ -592,7 +593,7 @@ namespace Renderer {
             const float FarShadowStart{NearCount > 0 ? NearShadowEnd : std::max(CameraNear, NearShadowEnd)};
             const float FarShadowEnd{std::min(CameraFar, Light.mFarShadowDistance.GetBase())};
             const Uint32 FarCount{Directional && FarShadowEnd > FarShadowStart + MinimumCascadeSpan ? std::min(4u, Light.mFarShadowCascadeCount) : 0u};
-            const Uint32 Count{Directional ? NearCount + FarCount : Light.mType == Engine::ELightType::Point ? 6u : 1u};
+            const Uint32 Count{Directional ? NearCount + FarCount : CubeShadow ? 6u : 1u};
             if (Count == 0) {
                 continue;
             }
@@ -694,9 +695,9 @@ namespace Renderer {
                     }
                 } else {
                     const Core::TStaticArray<FVector, 6> Directions{{{1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}}};
-                    const FVector Direction{Light.mType == Engine::ELightType::Point ? Directions[Face] : Light.mDirection};
+                    const FVector Direction{CubeShadow ? Directions[Face] : Light.mDirection};
                     const Core::FLength NearPlane{std::min(0.05_m, Light.mAttenuationRadius * 0.01f)};
-                    const Core::FAngle FieldOfView{Light.mType == Engine::ELightType::Point ? 90_deg : std::clamp(Light.mOuterConeAngle * 2.0f, 1_deg, 179_deg)};
+                    const Core::FAngle FieldOfView{CubeShadow ? 90_deg : std::clamp(Light.mOuterConeAngle * 2.0f, 1_deg, 179_deg)};
 
                     Map.mViewProjection = FMatrix::LookTo(Light.mPosition, Direction, LightUp(Direction)) * FMatrix::Perspective(FieldOfView, 1.0f, NearPlane, Light.mAttenuationRadius);
                     Tile.mLightPosition = Light.mPosition;
@@ -773,6 +774,7 @@ namespace Renderer {
         Stats.mDirectionalLights = 0;
         Stats.mPointLights = 0;
         Stats.mSpotLights = 0;
+        Stats.mRectLights = 0;
         Stats.mShadowMaps = 0;
         Stats.mShadowDrawCalls = 0;
         Stats.mShadowAllocatedBytes = 0;
@@ -786,6 +788,7 @@ namespace Renderer {
                 Stats.mDirectionalLights += Light.mType == Engine::ELightType::Directional;
                 Stats.mPointLights += Light.mType == Engine::ELightType::Point;
                 Stats.mSpotLights += Light.mType == Engine::ELightType::Spot;
+                Stats.mRectLights += Light.mType == Engine::ELightType::Rect;
             }
         }
 

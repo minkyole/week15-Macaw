@@ -167,7 +167,7 @@ namespace Engine {
      */
     void Engine::ULightComponentBase::ResolveIcon(Asset::FAssetManager* Assets) {
         const Engine::ELightType Type{CreateLightProxy().mType};
-        const char* Name{Type == Engine::ELightType::Directional ? "DirectionalLight_64x.png" : Type == Engine::ELightType::Ambient ? "SkyLight_64x.png" : Type == Engine::ELightType::Spot ? "SpotLight_64x.png" : "PointLight_64x.png"};
+        const char* Name{Type == Engine::ELightType::Directional ? "DirectionalLight_64x.png" : Type == Engine::ELightType::Ambient ? "SkyLight_64x.png" : Type == Engine::ELightType::Spot ? "SpotLight_64x.png" : Type == Engine::ELightType::Rect ? "RectLight_64x.png" : "PointLight_64x.png"};
 
         if (Assets != nullptr) {
             Core::FString Error{};
@@ -201,12 +201,38 @@ namespace Engine {
         const FVector Right{Rotation.RightVector()};
         const FVector Up{Rotation.UpVector()};
 
-        if (Proxy.mType == Engine::ELightType::Directional || Proxy.mType == Engine::ELightType::Spot) {
+        if (Proxy.mType == Engine::ELightType::Directional || Proxy.mType == Engine::ELightType::Spot || Proxy.mType == Engine::ELightType::Rect) {
             const FVector End{Position + Forward * (2_m).GetBase()};
 
             Draw.DrawLine(Position, End, Color, true, 2.0f);
             Draw.DrawLine(End, End - Forward * (0.4_m).GetBase() + Right * (0.2_m).GetBase(), Color, true, 2.0f);
             Draw.DrawLine(End, End - Forward * (0.4_m).GetBase() - Right * (0.2_m).GetBase(), Color, true, 2.0f);
+        }
+
+        if (Selected && Proxy.mType == Engine::ELightType::Rect) {
+            const FVector HalfRight{Right * (Proxy.mSourceWidth * 0.5f).GetBase()};
+            const FVector HalfUp{Up * (Proxy.mSourceHeight * 0.5f).GetBase()};
+            const Core::TStaticArray<FVector, 4> Corners{Position - HalfRight - HalfUp, Position + HalfRight - HalfUp, Position + HalfRight + HalfUp, Position - HalfRight + HalfUp};
+
+            for (Index_t Index{}; Index < Corners.size(); ++Index) {
+                Draw.DrawLine(Corners[Index], Corners[(Index + 1) % Corners.size()], Color, true, 2.0f);
+            }
+
+            if (Proxy.mBarnDoorAngle < 90_deg && Proxy.mBarnDoorLength > 0_m) {
+                const float Length{Proxy.mBarnDoorLength.GetBase()};
+                const float Extent{Core::Math::Sin(Proxy.mBarnDoorAngle) * Length};
+                const FVector Depth{Forward * (Core::Math::Cos(Proxy.mBarnDoorAngle) * Length)};
+                const FVector Side{Right * Extent};
+                const FVector Height{Up * Extent};
+                const Core::TStaticArray<FVector, 4> Edges{Corners[0] + Depth - Side - Height, Corners[1] + Depth + Side - Height, Corners[2] + Depth + Side + Height, Corners[3] + Depth - Side + Height};
+
+                for (Index_t Index{}; Index < Edges.size(); ++Index) {
+                    Draw.DrawLine(Corners[Index], Edges[Index], Color, true);
+                    Draw.DrawLine(Edges[Index], Edges[(Index + 1) % Edges.size()], Color, true);
+                }
+            }
+
+            return;
         }
 
         if (!Selected || (Proxy.mType != Engine::ELightType::Point && Proxy.mType != Engine::ELightType::Spot)) {

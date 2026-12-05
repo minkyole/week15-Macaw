@@ -6,8 +6,7 @@
 
 #pragma once
 
-#include "Engine/Component/ULightComponent.h"
-#include "Core/Literals/UnitLiterals.h"
+#include "Engine/Component/ULocalLightComponent.h"
 #include "UPointLightComponent.generated.h"
 
 namespace Engine {
@@ -17,7 +16,7 @@ namespace Engine {
      * @ingroup Engine
      */
     UCLASS()
-    class UPointLightComponent : public Engine::ULightComponent {
+    class UPointLightComponent : public Engine::ULocalLightComponent {
         GENERATED_BODY()
 
     public:
@@ -39,19 +38,6 @@ namespace Engine {
         Engine::FLightSceneProxy CreateLightProxy() const override;
 
         /**
-         * @brief 점광원·스포트라이트의 영향 반경을 반환합니다.
-         * @return 점광원·스포트라이트의 영향 반경입니다.
-         */
-        Core::FLength GetAttenuationRadius() const;
-
-        /**
-         * @brief 점광원·스포트라이트의 영향 반경을 검증하고 변경합니다.
-         * @param[in] AttenuationRadius 0보다 큰 유한한 광원 영향 반경입니다.
-         * @return 입력값을 수락하고 상태를 갱신하면 true이며 잘못된 값이면 false입니다.
-         */
-        bool SetAttenuationRadius(Core::FLength AttenuationRadius);
-
-        /**
          * @brief 거리에 따른 광원 감쇠 지수를 반환합니다.
          * @return 거리에 따른 광원 감쇠 지수입니다.
          */
@@ -65,12 +51,6 @@ namespace Engine {
         bool SetLightFalloffExponent(float LightFalloffExponent);
 
     private:
-        /**
-         * @brief 점광원·스포트라이트의 영향 반경입니다.
-         */
-        UPROPERTY(Edit, Serialize, Category = "Light", Getter = GetAttenuationRadius, Setter = SetAttenuationRadius)
-        Core::FLength mAttenuationRadius{};
-
         /**
          * @brief 거리에 따른 광원 감쇠 지수입니다.
          */

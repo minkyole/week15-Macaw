@@ -27,7 +27,7 @@ namespace Renderer {
      * @brief 필요하면 구조화 버퍼를 확장하고 원소 데이터를 업로드합니다.
      */
     bool FLightingResources::UploadLights(ID3D11Device* Device, ID3D11DeviceContext* Context) {
-        static_assert(sizeof(Renderer::FGpuLight) == 80);
+        static_assert(sizeof(Renderer::FGpuLight) == 112);
 
         Core::FString Error{};
 
@@ -61,6 +61,12 @@ namespace Renderer {
 
             const float SourceAngularRadius{Light.mType == Engine::ELightType::Directional ? Light.mShadowSourceAngle.GetBase() : 0.0f};
             mLights.push_back({{Light.mPosition, Light.mAttenuationRadius.GetBase()}, {Light.mDirection, static_cast<float>(Light.mType)}, {Light.mColor.x, Light.mColor.y, Light.mColor.z, Light.mIntensity}, {Light.mLightFalloffExponent, Core::Math::Cos(Light.mInnerConeAngle), Core::Math::Cos(Light.mOuterConeAngle), SourceAngularRadius}});
+
+            if (Light.mType == Engine::ELightType::Rect) {
+                const float BarnLength{Light.mBarnDoorLength.GetBase()};
+                mLights.back().mRectRightAndHalfWidth = {Light.mRectRight, Light.mSourceWidth.GetBase() * 0.5f};
+                mLights.back().mRectHalfHeightBarnAndSpecular = {Light.mSourceHeight.GetBase() * 0.5f, std::max(0.0f, Core::Math::Cos(Light.mBarnDoorAngle)) * BarnLength, Core::Math::Sin(Light.mBarnDoorAngle) * BarnLength, Light.mSpecularScale};
+            }
 
             if (Index < ShadowRanges.size()) {
                 mLights.back().mShadowInfo = {static_cast<float>(ShadowRanges[Index][0]), static_cast<float>(ShadowRanges[Index][1]), 0.0f, 0.0f};
