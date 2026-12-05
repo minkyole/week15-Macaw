@@ -29,6 +29,9 @@ namespace Engine {
         const Core::FGuid& GetStateTreeAssetId() const;
         const FPatrolStateTree& GetStateTree() const;
         bool SetBlackboardBoolean(Uint32 Key, bool Value);
+        bool SetBlackboardVector(Uint32 Key, const FVector& Value);
+        bool GetBlackboardBoolean(Uint32 Key) const;
+        bool StartResidentRoutine();
 
     private:
         UPROPERTY(Edit, Serialize, Category = "Patrol", Meta = (AssetType = "StateTree"))

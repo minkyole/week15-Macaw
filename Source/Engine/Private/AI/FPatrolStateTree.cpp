@@ -152,4 +152,21 @@ namespace Engine {
         return true;
     }
 
+    bool FPatrolStateTree::SetVector(Uint32 Key, const FVector& Value) {
+        const auto Found{mBlackboard.mValues.find(Key)};
+        const auto* Definition{mDefinition != nullptr ? mDefinition->FindKey(Key) : nullptr};
+        if (Found == mBlackboard.mValues.end() || Definition == nullptr
+            || Definition->mType != EStateTreeKeyType::Vector || !Value.IsFinite()) {
+            return false;
+        }
+        Found->second = Value;
+        return true;
+    }
+
+    bool FPatrolStateTree::GetBoolean(Uint32 Key) const {
+        const auto Found{mBlackboard.mValues.find(Key)};
+        const auto* Value{Found != mBlackboard.mValues.end() ? std::get_if<bool>(&Found->second) : nullptr};
+        return Value != nullptr && *Value;
+    }
+
 }

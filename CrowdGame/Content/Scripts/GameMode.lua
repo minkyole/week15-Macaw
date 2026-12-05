@@ -975,7 +975,8 @@ function Game.StartRound(PlayerRole)
     Round.TimeLeft = Config.TimeLimit
     -- 첫 라운드는 각자 화면에서 인트로 시네마틱이 도는 동안 조작을 못 하므로 그만큼 시간을 더 줍니다.
     -- IntroLeft는 스냅숏 "R" 줄로 클라이언트에 가서, 클라이언트가 인트로를 같은 시각에 시작하고 끝냅니다.
-    Round.IntroLeft = Round.Number == 1 and Shared.Cinematics.Length(Shared.Cinematics.Intro) or 0
+    Round.IntroLeft = not Config.WesternPractice and Round.Number == 1
+        and Shared.Cinematics.Length(Shared.Cinematics.Intro) or 0
     Round.TimeLeft = Round.TimeLeft + Round.IntroLeft
     Round.Winner = nil
     Round.Message = ""
@@ -1065,6 +1066,10 @@ local function UpdateRound(DeltaTime)
 
     -- 마지막 하이더를 마지막 탄환으로 잡은 경우는 헌터 승리가 먼저입니다.
     local Hiders, Hunters, HuntersWithAmmo = CountRoles()
+    if Config.WesternPractice then
+        if Round.TimeLeft <= 0 then Game.StartRound() end
+        return
+    end
     if NetworkAuthority and Hunters == 0 and Hiders == 0 then
         Round.State = "Waiting"
         Round.TimeLeft = Config.TimeLimit
