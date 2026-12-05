@@ -13,6 +13,7 @@ namespace Core {
      * @brief 새 프레임의 키 전이·마우스 이동·휠과 포커스 상실 기록을 초기화합니다.
      */
     void FInput::BeginFrame() {
+        BeginGamepadFrame();
         mPressed.reset();
         mReleased.reset();
         mGamePressed.reset();
@@ -31,6 +32,7 @@ namespace Core {
             return;
         }
 
+        BlockGamepads(true);
         mFocused = Focused;
         mMouseReady = false;
         mMouseDelta = {};
@@ -123,6 +125,7 @@ namespace Core {
             return;
         }
 
+        BlockGamepads(false);
         mGameEnabled = Enabled;
         mGameBlockedKeys = Enabled ? mDown : FKeys{};
         mGameFrameBlocked = true;

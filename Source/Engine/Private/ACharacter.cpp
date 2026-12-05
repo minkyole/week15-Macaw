@@ -1,3 +1,4 @@
+#include "Input/FPlayerGamepad.h"
 #include "Engine/ACharacter.h"
 #include "Core/Input.h"
 #include "Core/Literals/UnitLiterals.h"
@@ -116,9 +117,11 @@ namespace Engine {
 
 	void ACharacter::Input(const Core::FInput& Input, float DeltaTime) {
 		Engine::APawn::Input(Input, DeltaTime);
+        const auto [PadIndex, Pad] = ReadPlayerGamepad(Input);
+        const bool PadMenu = Input.IsGamepadButtonDown(PadIndex, Core::EGamepadButton::LeftShoulder, Core::EInputRoute::Game);
 
 		if (auto* Movement{GetCharacterMovement()}) {
-			Movement->SetSprinting(Input.IsDown(Core::EKey::Shift, Core::EInputRoute::Game));
+			Movement->SetSprinting(Input.IsDown(Core::EKey::Shift, Core::EInputRoute::Game) || Input.IsGamepadButtonDown(PadIndex, Core::EGamepadButton::RightShoulder, Core::EInputRoute::Game));
 			if (mPlayerSpawnTransform && Input.WasPressed(Core::EKey::Backspace, Core::EInputRoute::Game)) {
 				Movement->ApplyMoveState({*mPlayerSpawnTransform, FVector{}, FVector{0.0f, 0.0f, 1.0f}, Engine::EMovementMode::Walking});
 				StopJumping();
@@ -148,17 +151,17 @@ namespace Engine {
 			Right -= 1.0f;
 		}
 
-		const FVector MoveInput{Forward, Right, 0.0f};
+		const FVector MoveInput = PadMenu ? FVector{} : FVector{Forward + Pad.LeftStick.y, Right + Pad.LeftStick.x, 0.0f}.ClampedLength(1.0f);
 		if (MoveInput.LengthSquared() > 0.0f) {
 			const FQuat ViewYaw{FRotator{0.0f, GetMovementInputYaw(*this), 0.0f}};
 			AddMovementInput(ViewYaw.RotateVector(MoveInput));
 		}
 
-		if (Input.WasPressed(Core::EKey::Space, Core::EInputRoute::Game)) {
+		if (!PadMenu && (Input.WasPressed(Core::EKey::Space, Core::EInputRoute::Game) || Input.WasGamepadButtonPressed(PadIndex, Core::EGamepadButton::South, Core::EInputRoute::Game))) {
 			Jump();
 		}
 
-		if (Input.WasReleased(Core::EKey::Space, Core::EInputRoute::Game)) {
+		if ((Input.WasReleased(Core::EKey::Space, Core::EInputRoute::Game) || Input.WasGamepadButtonReleased(PadIndex, Core::EGamepadButton::South, Core::EInputRoute::Game)) && !Input.IsDown(Core::EKey::Space, Core::EInputRoute::Game) && !Input.IsGamepadButtonDown(PadIndex, Core::EGamepadButton::South, Core::EInputRoute::Game)) {
 			StopJumping();
 		}
 	}
