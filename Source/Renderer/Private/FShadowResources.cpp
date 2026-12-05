@@ -22,6 +22,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <utility>
 
 using namespace Core::Literals;
@@ -469,22 +470,46 @@ namespace Renderer {
         }
 
         const Renderer::FViewFrustum Frustum{Family.mView.mViewProjection};
+        const auto IsReceiverInView{[&](Index_t Index) {
+            const Engine::FPrimitiveSceneProxy& Proxy{*Primitives[Index].mProxy};
+            return !Proxy.mSprite.has_value() && !Proxy.mText.has_value() && Proxy.mReceiveShadow && (Visibility != nullptr ? Visibility->IsInFrustum(Index) : Frustum.Intersects(Proxy.mBounds));
+        }};
 
-        for (Index_t Index{}; Index < Primitives.size(); ++Index) {
-            const Renderer::FScenePrimitive& Primitive{Primitives[Index]};
+        // 방향광은 뷰에 수신자와 캐스터가 하나씩만 있으면 되므로, 경계 배열은 지역광이 처음 물을 때만 모읍니다.
+        // 그림자 광원이 없는 장면은 장면을 전혀 돌지 않습니다.
+        std::optional<bool> HasReceiverInView{};
+        const auto FindReceiverInView{[&] {
+            if (!HasReceiverInView.has_value()) {
+                HasReceiverInView = false;
 
-            if (Primitive.mProxy->mSprite.has_value() || Primitive.mProxy->mText.has_value()) {
-                continue;
+                for (Index_t Index{}; Index < Primitives.size() && !*HasReceiverInView; ++Index) {
+                    HasReceiverInView = IsReceiverInView(Index);
+                }
             }
 
-            if (Primitive.mProxy->mCastShadow) {
-                CasterBounds.push_back(Primitive.mProxy->mBounds);
+            return *HasReceiverInView;
+        }};
+
+        bool BoundsCollected{};
+        const auto CollectBounds{[&] {
+            if (BoundsCollected) {
+                return;
             }
 
-            if (Primitive.mProxy->mReceiveShadow && (Visibility != nullptr ? Visibility->IsInFrustum(Index) : Frustum.Intersects(Primitive.mProxy->mBounds))) {
-                ReceiverBounds.push_back(Primitive.mProxy->mBounds);
+            BoundsCollected = true;
+
+            for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+                const Engine::FPrimitiveSceneProxy& Proxy{*Primitives[Index].mProxy};
+
+                if (Proxy.mCastShadow && !Proxy.mSprite.has_value() && !Proxy.mText.has_value()) {
+                    CasterBounds.push_back(Proxy.mBounds);
+                }
+
+                if (IsReceiverInView(Index)) {
+                    ReceiverBounds.push_back(Proxy.mBounds);
+                }
             }
-        }
+        }};
 
         Core::TArray<Index_t> Order{};
         Order.resize(Scene.GetLights().size());
@@ -510,10 +535,21 @@ namespace Renderer {
                 continue;
             }
 
-            if (mSettings.mSkipUnseenLights && !AffectsView(Light, ReceiverBounds, CasterBounds)) {
-                ++Stats.mShadowSkippedLights;
+            if (mSettings.mSkipUnseenLights) {
+                bool Affects{};
 
-                continue;
+                if (Light.mType == Engine::ELightType::Directional) {
+                    Affects = Scene.GetShadowCasterCount() > 0 && FindReceiverInView();
+                } else {
+                    CollectBounds();
+                    Affects = AffectsView(Light, ReceiverBounds, CasterBounds);
+                }
+
+                if (!Affects) {
+                    ++Stats.mShadowSkippedLights;
+
+                    continue;
+                }
             }
 
             const bool Directional{Light.mType == Engine::ELightType::Directional};

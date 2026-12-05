@@ -183,9 +183,26 @@ namespace Renderer {
 
         /**
          * @brief IsMovableCaster가 true인 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
-         * @details 움직이는 캐스터만 그리는 그림자 패스가 장면 전체를 돌지 않게 하려고 씁니다. 추가·제거·교체·첫 이동 뒤 처음 부를 때 다시 모읍니다.
+         * @details 움직이는 캐스터만 그리는 그림자 패스가 장면 전체를 돌지 않게 하려고 씁니다. 추가·제거, 목록 소속이 바뀐 교체, 첫 이동 뒤 처음 부를 때 다시 모읍니다.
          */
         std::span<const Index_t> GetMovableCasters() const;
+
+        /**
+         * @brief 지형 정점 방식 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
+         * @details 지형 LOD 준비와 그림자 패스의 정점 방식 조사가 장면 전체를 돌지 않게 하려고 씁니다.
+         */
+        std::span<const Index_t> GetLandscapePrimitives() const;
+
+        /**
+         * @brief 스키닝 프록시(FindSkinnedProxy가 nullptr가 아닌) 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
+         * @details 스킨 캐시 출력은 이 목록의 프리미티브에만 있으므로 스킨 캐시 갱신과 정점 방식 조사가 이 목록만 봅니다.
+         */
+        std::span<const Index_t> GetSkinnedPrimitives() const;
+
+        /**
+         * @brief IsShadowCaster가 true인 프리미티브 개수를 반환합니다.
+         */
+        Uint32 GetShadowCasterCount() const;
 
         /**
          * @brief 정적 캐스터(IsMovableCaster가 false인 캐스터)의 추가·제거·교체·머티리얼 블렌드 변경을 반영한 리비전입니다.
@@ -230,6 +247,17 @@ namespace Renderer {
          * @return 그림자를 드리우는 메시 프리미티브이면 true입니다.
          */
         static bool IsShadowCaster(const Engine::FPrimitiveSceneProxy& Proxy);
+
+        /**
+         * @brief 프리미티브가 어느 종류별 목록에 들어가는지 비트로 반환합니다.
+         * @details 교체 전후 값이 같으면 목록을 다시 모으지 않습니다. 스켈레탈 메시는 프레임마다 프록시를 교체하므로 이 비교가 없으면 매 프레임 장면 전체를 다시 돕니다.
+         */
+        static Uint32 GetListFlags(const Renderer::FScenePrimitive& Primitive);
+
+        /**
+         * @brief mPrimitiveListsDirty면 종류별 목록과 캐스터 개수를 장면 한 번 순회로 다시 모읍니다.
+         */
+        void RefreshPrimitiveLists() const;
 
     private:
 
@@ -282,14 +310,29 @@ namespace Renderer {
         Core::TMap<Core::FGuid, Index_t, Core::FGuidHash> mIndices{};
 
         /**
-         * @brief IsMovableCaster가 true인 프리미티브의 장면 배열 위치이며, mMovableCastersDirty면 다음 조회 때 다시 모읍니다.
+         * @brief IsMovableCaster가 true인 프리미티브의 장면 배열 위치이며, mPrimitiveListsDirty면 다음 조회 때 다시 모읍니다.
          */
         mutable Core::TArray<Index_t> mMovableCasters{};
 
         /**
-         * @brief 프리미티브 배열이나 이동 여부가 바뀌어 mMovableCasters를 다시 모아야 하면 true입니다.
+         * @brief 지형 프리미티브의 장면 배열 위치입니다.
          */
-        mutable bool mMovableCastersDirty{true};
+        mutable Core::TArray<Index_t> mLandscapes{};
+
+        /**
+         * @brief 스키닝 프록시 프리미티브의 장면 배열 위치입니다.
+         */
+        mutable Core::TArray<Index_t> mSkinned{};
+
+        /**
+         * @brief IsShadowCaster가 true인 프리미티브 개수입니다.
+         */
+        mutable Uint32 mShadowCasterCount{};
+
+        /**
+         * @brief 프리미티브 추가·제거, 목록 소속이 바뀐 교체, 첫 이동 뒤 종류별 목록을 다시 모아야 하면 true입니다.
+         */
+        mutable bool mPrimitiveListsDirty{true};
 
         /**
          * @brief 소비 전 누적된 객체 상수 버퍼 갱신 수입니다.
