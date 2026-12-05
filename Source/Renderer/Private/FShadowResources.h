@@ -17,6 +17,7 @@
 #include "Engine/FSceneViewFamily.h"
 #include "Asset/UTexture2D.h"
 #include "Core/Math/FBox.h"
+#include "Core/GuidHash.h"
 #include "RenderCore/FRenderStats.h"
 #include "RenderCore/FShadowAtlasView.h"
 #include "RenderCore/FShadowSettings.h"
@@ -156,6 +157,20 @@ namespace Renderer {
             Uint64 mSignature{};
         };
 
+        /**
+         * @brief 점·스포트 광원 하나의 구와 겹치는 그림자 깊이 캐스터 후보입니다.
+         * @details 정적 캐스터 후보는 장면의 정적 캐스터 배치나 광원 구가 바뀔 때만 다시 모으고, 움직이는 캐스터는 매 프레임 장면의 움직이는 캐스터 목록에서만 다시 고릅니다.
+         *          그래서 캐릭터 포즈가 바뀌어도 광원마다 장면 전체를 다시 훑지 않습니다.
+         */
+        struct FLightCasters {
+            Core::FRevision mStaticLayout{}; ///< mStatic을 모을 때의 FScene::GetStaticCasterLayoutRevision 값입니다.
+            FVector mCenter{};
+            float mRadius{};
+            Core::TArray<Index_t> mStatic{}; ///< 구와 겹치는 정적 캐스터의 장면 배열 위치입니다.
+            Core::TArray<Index_t> mAll{}; ///< 이번 프레임의 정적·움직이는 후보를 합쳐 오름차순으로 정렬한 위치입니다.
+            Uint64 mLastFrame{}; ///< 마지막으로 쓴 mFrameNumber이며 오래 쓰지 않은 광원을 지울 때 봅니다.
+        };
+
     public:
 
         /**
@@ -262,6 +277,12 @@ namespace Renderer {
         void BindDepth(ID3D11DeviceContext* Context, Index_t Index) const;
 
         /**
+         * @brief 점·스포트 광원 타일이 그릴 수 있는 캐스터 후보(광원 구와 겹치는 그림자 깊이 캐스터)의 장면 배열 위치를 오름차순으로 반환합니다.
+         * @details 깊이 패스가 장면 전체 대신 이 목록만 돌게 하려고 씁니다. 방향광 캐스케이드나 후보를 모으지 않은 타일은 nullptr입니다.
+         */
+        const Core::TArray<Index_t>* GetTileCasters(Index_t Index) const;
+
+        /**
          * @brief 이 그림자 맵이 정적 캐스터 깊이 캐시와 움직이는 캐스터로 나눠 그리는 캐스케이드인지 반환합니다.
          */
         bool UsesStaticCache(Index_t Index) const;
@@ -319,7 +340,8 @@ namespace Renderer {
          */
         /**
          * @brief 점·스포트 광원 타일마다 절두체 안 캐스터들의 해시를 계산합니다.
-         * @details 장면 캐스터 개정과 뷰 투영이 지난번과 같은 광원은 이전 해시를 재사용하고, 달라진 광원만 장면을 훑습니다.
+         * @details 광원마다 캐스터 후보(FLightCasters)를 먼저 갱신하고, 장면 캐스터 개정과 뷰 투영이 지난번과 같은 광원은 이전 해시를 재사용합니다.
+         *          해시는 장면 전체가 아니라 후보만 훑습니다.
          */
         void UpdateCasterSignatures(const Renderer::FScene& Scene);
 
@@ -392,6 +414,11 @@ namespace Renderer {
          * @brief 타일별로 마지막에 계산한 캐스터 해시입니다.
          */
         Core::TMap<Renderer::FShadowTileKey, FCasterSignature, Renderer::FShadowTileKeyHash> mCasterSignatures{};
+
+        /**
+         * @brief 점·스포트 광원별 캐스터 후보입니다.
+         */
+        Core::TMap<Core::FGuid, FLightCasters, Core::FGuidHash> mLightCasters{};
 
         /**
          * @brief 방향광 캐스케이드 번호별로 마지막에 그린 상태입니다.

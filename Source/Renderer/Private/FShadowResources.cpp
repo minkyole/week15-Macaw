@@ -796,8 +796,11 @@ namespace Renderer {
 
     void Renderer::FShadowResources::UpdateCasterSignatures(const Renderer::FScene& Scene) {
         static Core::FStat Rebuilds{"shadow", "Caster hash rebuilt lights"};
+        static Core::FStat StaticRebuilds{"shadow", "Static caster candidates rebuilt lights"};
         const auto& Primitives{Scene.GetPrimitives()};
-        Core::TArray<Index_t> Candidates{};
+        const Core::FRevision StaticLayout{Scene.GetStaticCasterLayoutRevision()};
+        const std::span<const Index_t> MovableCasters{Scene.GetMovableCasters()};
+        Core::TArray<Index_t> MovableCandidates{};
 
         // Build는 한 광원의 타일(점광원 6면, 스포트 1장)을 연속으로 쌓으므로 광원 단위로 묶어 처리합니다.
         for (Index_t First{}; First < mTiles.size();) {
@@ -812,6 +815,42 @@ namespace Renderer {
 
                 continue;
             }
+
+            // 광원 구 밖의 캐스터는 어느 면에도 들어갈 수 없으므로 후보에서 뺍니다.
+            // 정적 캐스터는 배치나 광원 구가 바뀔 때만 장면을 훑고, 움직이는 캐스터는 매 프레임 움직이는 캐스터 목록에서만 고릅니다.
+            const FVector& Center{mTileDepths[First].mLightPosition};
+            const float Radius{mTileDepths[First].mLightRadius};
+            FLightCasters& Casters{mLightCasters[mTiles[First].mLightId]};
+            Casters.mLastFrame = mFrameNumber;
+
+            if (Casters.mStaticLayout != StaticLayout || !(Casters.mCenter == Center) || Casters.mRadius != Radius) {
+                StaticRebuilds.Add();
+                Casters.mStatic.clear();
+
+                for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+                    const Renderer::FScenePrimitive& Primitive{Primitives[Index]};
+
+                    if (Renderer::FScene::IsShadowDepthCaster(Primitive) && !Renderer::FScene::IsMovableCaster(Primitive) && IntersectsSphere(Primitive.mProxy->mBounds, Center, Radius)) {
+                        Casters.mStatic.push_back(Index);
+                    }
+                }
+
+                Casters.mStaticLayout = StaticLayout;
+                Casters.mCenter = Center;
+                Casters.mRadius = Radius;
+            }
+
+            MovableCandidates.clear();
+
+            for (const Index_t Index : MovableCasters) {
+                if (Renderer::FScene::IsShadowDepthCaster(Primitives[Index]) && IntersectsSphere(Primitives[Index].mProxy->mBounds, Center, Radius)) {
+                    MovableCandidates.push_back(Index);
+                }
+            }
+
+            // 두 목록 모두 오름차순이므로 합쳐도 장면 배열 순서가 유지되어, 장면 전체를 돌 때와 같은 순서로 드로 명령이 쌓입니다.
+            Casters.mAll.resize(Casters.mStatic.size() + MovableCandidates.size());
+            std::merge(Casters.mStatic.begin(), Casters.mStatic.end(), MovableCandidates.begin(), MovableCandidates.end(), Casters.mAll.begin());
 
             bool Reused{true};
 
@@ -836,17 +875,6 @@ namespace Renderer {
 
             Rebuilds.Add();
 
-            // 광원 구 밖의 캐스터는 어느 면에도 들어갈 수 없으므로 한 번만 거릅니다.
-            const FVector& Center{mTileDepths[First].mLightPosition};
-            const float Radius{mTileDepths[First].mLightRadius};
-            Candidates.clear();
-
-            for (Index_t Index{}; Index < Primitives.size(); ++Index) {
-                if (Renderer::FScene::IsShadowDepthCaster(Primitives[Index]) && IntersectsSphere(Primitives[Index].mProxy->mBounds, Center, Radius)) {
-                    Candidates.push_back(Index);
-                }
-            }
-
             for (Index_t Index{First}; Index < End; ++Index) {
                 const FMatrix& ViewProjection{mMaps[Index].mViewProjection};
                 const Renderer::FViewFrustum Frustum{ViewProjection};
@@ -855,7 +883,7 @@ namespace Renderer {
 
                 // 깊이 패스와 같은 절두체 검사를 써서, 실제로 그려지는 캐스터 집합과 해시 대상이 같게 합니다.
                 // 합은 순서와 무관하므로 장면 배열 순서가 바뀌어도(제거 시 swap) 해시가 같습니다.
-                for (const Index_t Candidate : Candidates) {
+                for (const Index_t Candidate : Casters.mAll) {
                     const Renderer::FScenePrimitive& Primitive{Primitives[Candidate]};
 
                     if (!Frustum.Intersects(Primitive.mProxy->mBounds)) {
@@ -874,6 +902,21 @@ namespace Renderer {
 
             First = End;
         }
+
+        // 한동안 그림자를 그리지 않은 광원의 후보는 지웁니다.
+        constexpr Uint64 LightCasterLifetime{600};
+        std::erase_if(mLightCasters, [this](const auto& Entry) {
+            return Entry.second.mLastFrame + LightCasterLifetime < mFrameNumber;
+        });
+    }
+
+    const Core::TArray<Index_t>* Renderer::FShadowResources::GetTileCasters(Index_t Index) const {
+        if (Index >= mTileDepths.size() || mTileDepths[Index].mDirectionalCull.has_value()) {
+            return nullptr;
+        }
+
+        const auto Found{mLightCasters.find(mTiles[Index].mLightId)};
+        return Found != mLightCasters.end() && Found->second.mLastFrame == mFrameNumber ? &Found->second.mAll : nullptr;
     }
 
     /**
