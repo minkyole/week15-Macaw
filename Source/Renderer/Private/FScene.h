@@ -177,6 +177,13 @@ namespace Renderer {
         Core::FRevision GetStaticCasterLayoutRevision() const;
 
         /**
+         * @brief 지형 프리미티브의 배열 위치나 경계가 바뀔 수 있는 변경마다 커지는 리비전입니다.
+         * @details 종류별 목록을 다시 모았거나 지형 프록시를 추가·교체·이동했을 때 바뀝니다.
+         *          지형은 모핑 때문에 움직이는 캐스터로 분류되지만 위치는 그대로이므로, 광원마다 지형 후보를 기억해 두고 이 값이 그대로면 다시 훑지 않으려고 씁니다.
+         */
+        Core::FRevision GetLandscapeLayoutRevision() const;
+
+        /**
          * @brief 그림자 깊이 패스가 그리는 캐스터인지 검사합니다. 파티클은 깊이 패스에서 빠지므로 제외합니다.
          * @param[in] Primitive 검사할 장면 프리미티브입니다.
          * @return 그림자 깊이 패스에 그려지면 true입니다.
@@ -194,6 +201,12 @@ namespace Renderer {
          * @details 움직이는 캐스터만 그리는 그림자 패스가 장면 전체를 돌지 않게 하려고 씁니다. 추가·제거, 목록 소속이 바뀐 교체, 첫 이동 뒤 처음 부를 때 다시 모읍니다.
          */
         std::span<const Index_t> GetMovableCasters() const;
+
+        /**
+         * @brief GetMovableCasters 중 지형을 뺀 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
+         * @details 실제로 위치나 포즈가 바뀌는 캐스터만 매 프레임 거르려고 씁니다. 지형은 GetLandscapeLayoutRevision으로 따로 다룹니다.
+         */
+        std::span<const Index_t> GetMovableNonLandscapeCasters() const;
 
         /**
          * @brief 지형 정점 방식 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
@@ -324,6 +337,11 @@ namespace Renderer {
         mutable Core::TArray<Index_t> mMovableCasters{};
 
         /**
+         * @brief mMovableCasters 중 지형이 아닌 프리미티브의 장면 배열 위치입니다.
+         */
+        mutable Core::TArray<Index_t> mMovableNonLandscapeCasters{};
+
+        /**
          * @brief 지형 프리미티브의 장면 배열 위치입니다.
          */
         mutable Core::TArray<Index_t> mLandscapes{};
@@ -372,6 +390,11 @@ namespace Renderer {
          * @brief 정적 캐스터가 추가·제거·교체되거나 처음 움직여 동적으로 바뀔 때 새로 받는 리비전입니다.
          */
         Core::FRevision mStaticCasterRevision{Core::FRevision::Next()};
+
+        /**
+         * @brief 지형 프리미티브가 추가·제거·교체되거나 움직일 때 새로 받는 리비전입니다.
+         */
+        Core::FRevision mLandscapeRevision{Core::FRevision::Next()};
     };
 
 }

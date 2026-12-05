@@ -73,6 +73,12 @@ namespace Renderer {
             Core::TStaticArray<Index_t, 4> mChildren{};
 
             /**
+             * @brief 이 하위 트리에서 아직 할당할 수 있는 가장 큰 블록의 한 변 픽셀 수이며, 0이면 빈 공간이 없습니다.
+             * @details 꽉 찬 하위 트리를 내려가지 않고 건너뛰려고 둡니다. 자식 순서는 그대로 두므로 고르는 블록은 전체를 훑을 때와 같습니다.
+             */
+            Uint32 mLargestFree{};
+
+            /**
              * @brief 이 노드가 네 자식 영역으로 분할되었는지 나타냅니다.
              */
             bool mSplit{};
@@ -81,6 +87,39 @@ namespace Renderer {
              * @brief 이 노드의 전체 영역이 할당되었는지 나타냅니다.
              */
             bool mOccupied{};
+        };
+
+        /**
+         * @brief Rollback으로 되돌리기 위해 바꾸기 전 노드를 기록한 항목입니다.
+         */
+        struct FUndo {
+        public:
+            /**
+             * @brief 바뀐 노드의 인덱스입니다.
+             */
+            Index_t mIndex{};
+
+            /**
+             * @brief 바뀌기 전 노드 값입니다.
+             */
+            FNode mNode{};
+        };
+
+    public:
+        /**
+         * @brief 할당 상태를 되돌릴 지점이며 Checkpoint가 반환합니다.
+         */
+        struct FCheckpoint {
+        public:
+            /**
+             * @brief 그 시점의 노드 수입니다.
+             */
+            std::size_t mNodeCount{};
+
+            /**
+             * @brief 그 시점의 되돌리기 기록 수입니다.
+             */
+            std::size_t mUndoCount{};
         };
 
     public:
@@ -103,6 +142,19 @@ namespace Renderer {
          */
         std::optional<Renderer::FShadowAtlasBlock> Allocate(Uint32 Size);
 
+        /**
+         * @brief 이후 할당을 되돌릴 수 있는 지점을 반환합니다.
+         * @details 할당기 전체를 복사해 두는 대신 바뀐 노드만 기록하므로, 광원마다 지점을 잡아도 노드 수만큼의 복사가 없습니다.
+         * @return Rollback에 넘길 지점입니다.
+         */
+        FCheckpoint Checkpoint() const;
+
+        /**
+         * @brief Checkpoint 이후의 할당을 모두 되돌립니다.
+         * @param[in] Point 같은 Reset 이후에 Checkpoint가 반환한 지점입니다.
+         */
+        void Rollback(const FCheckpoint& Point);
+
     private:
         /**
          * @brief 지정한 노드에서 빈 영역을 찾고 필요하면 사분할하여 할당합니다.
@@ -111,6 +163,12 @@ namespace Renderer {
          * @return 할당된 블록이며 해당 하위 트리에 공간이 없으면 std::nullopt입니다.
          */
         std::optional<Renderer::FShadowAtlasBlock> AllocateNode(Index_t Index, Uint32 Size);
+
+        /**
+         * @brief 노드를 바꾸기 전 값을 되돌리기 기록에 남깁니다.
+         * @param[in] Index 바꿀 노드의 인덱스입니다.
+         */
+        void RecordUndo(Index_t Index);
 
     private:
         /**
@@ -122,6 +180,11 @@ namespace Renderer {
          * @brief 아틀라스 사분할 트리의 노드 저장소입니다.
          */
         Core::TArray<FNode> mNodes{};
+
+        /**
+         * @brief Reset 이후 바뀐 노드의 이전 값이며, Rollback이 뒤에서부터 되돌립니다.
+         */
+        Core::TArray<FUndo> mUndo{};
     };
 
 }
