@@ -581,3 +581,21 @@ function Input.WasGamepadButtonPressed(Button, Index) end
 ---@param Index? integer
 ---@return boolean
 function Input.WasGamepadButtonReleased(Button, Index) end
+
+---충돌과 루트 모션이 없는 로컬 연출용 배우. 전용 서버에서는 nil.
+---@param name string
+---@param meshPath string
+---@param skeletonPath string
+---@param transform Transform
+---@return Actor?
+function World.SpawnSkeletalMesh(name, meshPath, skeletonPath, transform) end
+
+---메시 전체의 머티리얼을 콘텐츠 경로로 덮어씁니다.
+---@param path string
+---@return boolean
+function Component:SetMaterial(path) end
+
+---컷 전환 전 짧은 애니메이션을 동기 로드합니다.
+---@param path string
+---@return boolean
+function World.PreloadAnimation(path) end

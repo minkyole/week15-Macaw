@@ -354,10 +354,10 @@ namespace Game {
             std::ifstream CreditsFile{CreditsPath, std::ios::binary};
             Core::TArray<Core::FString> Lines{};
             for (std::string Line; std::getline(CreditsFile, Line);) {
-                if (!Line.empty() && Line.back() == '') {
+                if (!Line.empty() && Line.back() == '\r') {
                     Line.pop_back();
                 }
-                if (Lines.empty() && Line.starts_with("ï»¿")) {
+                if (Lines.empty() && Line.starts_with("\xEF\xBB\xBF")) {
                     Line.erase(0, 3);
                 }
                 Lines.push_back(std::move(Line));

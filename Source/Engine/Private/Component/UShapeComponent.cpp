@@ -25,6 +25,8 @@ namespace Engine {
         // 언리얼의 셰이프 컴포넌트처럼 막지 않고 겹침만 감지하는 것이 기본입니다.
         SetCollisionPreset(PhysicsRuntime::ECollisionPreset::OverlapAll);
         SetGenerateOverlapEvents(true);
+        // 충돌 형상의 선은 에디터 보조선입니다. 게임에서 보이게 하려면 HiddenInGame을 끄세요(캐릭터 캡슐이 게임에 보이지 않도록 기본은 숨김).
+        SetHiddenInGame(true);
     }
 
     /**
