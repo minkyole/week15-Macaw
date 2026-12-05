@@ -7,6 +7,7 @@
 #pragma once
 
 #include "FLevelEditorToolkit.h"
+#include "FVersionControlPanel.h"
 #include "Editor/FConsoleCommandInput.h"
 #include "Editor/Widget/FEditorButtonWidget.h"
 #include <wrl/client.h>
@@ -45,6 +46,9 @@ namespace Editor {
          * @brief 등록된 탭 또는 에디터 명령을 메뉴 항목으로 표시합니다.
          */
         void DrawMenu();
+
+        void DrawVersionControl();
+        bool IsVersionControlBusy() const;
 
         /**
          * @brief 레벨 편집 도구와 실행 제어를 도구 모음에 표시합니다.
@@ -94,6 +98,7 @@ namespace Editor {
          * @brief 상태 표시줄의 콘솔 명령 입력 위젯입니다.
          */
         Editor::FConsoleCommandInput mStatusCommand;
+        Editor::FVersionControlPanel mVersionControl{};
 
         /**
          * @brief 그림자 아틀라스 미리 보기 확대 배율입니다.
