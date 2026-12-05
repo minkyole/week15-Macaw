@@ -116,6 +116,7 @@ namespace Engine {
          * @return 객체가 보유한 데이터의 참조이며 소유 객체의 수명 동안 유효합니다.
          */
         const Core::FString& GetStartupScene() const;
+        const Core::FString& GetMultiplayerLobbyScene() const;
         Core::FString ResolveMultiplayerScene(const Core::FString& Scene) const;
 
         /**
@@ -158,6 +159,7 @@ namespace Engine {
          */
         Core::FString mStartupScene{"Maps/Main.masset"};
         Core::FString mMultiplayerStartupScene{};
+        Core::FString mMultiplayerLobbyScene{};
 		Core::FString mDefaultGameMode{};
         std::optional<Engine::FPlayerCharacterDefaults> mDefaultPlayerCharacter{};
         bool mForwardShading{};

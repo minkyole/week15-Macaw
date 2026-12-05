@@ -41,8 +41,8 @@ namespace Game {
     }
 
     FServerSession::FServerSession(Engine::UEngine& Engine, const Engine::FProject& Project)
-        : mEngine{Engine},
-          mProject{Project} {
+        : mEngine(Engine),
+          mProject(Project) {
     }
 
     FServerSession::~FServerSession() {
@@ -51,20 +51,28 @@ namespace Game {
         }
     }
 
-    bool FServerSession::Listen(const Game::FLaunchOptions& Options, Core::FString& Error) {
-        if (!RefreshMap(Error) || !mDriver.Listen(Options.mHost, Options.mPort, Error)) {
+    bool FServerSession::Start(Engine::FWorldHandle World, Core::FString& Error) {
+        mWorldHandle = World;
+        if (!RefreshMap(Error)) {
             return false;
         }
 
+        mHasLocalPlayer = mEngine.GetWorld(mWorldHandle)->GetNetMode() == Engine::ENetMode::ListenServer;
+        mLastPlayerId = mHasLocalPlayer ? HostPlayerId : 0;
+        mPawnSnapshotOrigin = std::chrono::steady_clock::now();
+        mNextPawnSnapshot = mPawnSnapshotOrigin;
+        return true;
+    }
+
+    bool FServerSession::Listen(const Game::FLaunchOptions& Options, Core::FString& Error) {
+        if (!Start(mEngine.GetWorldHandle(), Error) || !mDriver.Listen(Options.mHost, Options.mPort, Error)) {
+            return false;
+        }
         const std::uint16_t Port{GetListenPort()};
         if (Port == 0) {
             Error = "Cannot determine the listening port.";
             return false;
         }
-        mHasLocalPlayer = mEngine.GetWorld()->GetNetMode() == Engine::ENetMode::ListenServer;
-        mLastPlayerId = mHasLocalPlayer ? HostPlayerId : 0;
-        mPawnSnapshotOrigin = std::chrono::steady_clock::now();
-        mNextPawnSnapshot = mPawnSnapshotOrigin;
         MACAW_LOG(LogServerSession, Log, "Listening on {}:{} (TCP).", Options.mHost, Port);
         return true;
     }
@@ -73,21 +81,107 @@ namespace Game {
         return mDriver.GetListenPort();
     }
 
-    bool FServerSession::Tick(float DeltaTime, Core::FString& Error) {
-        Engine::UWorld* World{mEngine.GetWorld()};
-        if (World == nullptr) {
-            Error = "Cannot process connections without a server world.";
+    std::size_t FServerSession::GetPlayerCount() const {
+        return static_cast<std::size_t>(std::ranges::count_if(mPeers, [](const FPeer& Peer) {
+            return Peer.mState == EState::AwaitReady || Peer.mState == EState::Joined;
+        }));
+    }
+
+    bool FServerSession::HasConnections() const {
+        return !mPeers.empty();
+    }
+
+    bool FServerSession::IsJoinable() const {
+        return mLobbyScene.empty() || (mIsLobby && !mMatchStarting);
+    }
+
+    bool FServerSession::ShouldReturnToLobby() const {
+        return !mLobbyScene.empty() && !mIsLobby && GetPlayerCount() == 1 && std::ranges::any_of(mPeers, [](const FPeer& Peer) {
+            return Peer.mState == EState::Joined;
+        });
+    }
+
+    void FServerSession::ConfigureLobby(const Core::FString& LobbyScene, const Core::FString& MatchScene) {
+        mLobbyScene = LobbyScene;
+        mMatchScene = MatchScene;
+    }
+
+    bool FServerSession::Travel(Engine::FWorldHandle World, Core::FString& Error) {
+        if (mLobbyScene.empty()) {
             return false;
         }
-        if (mGeneration != mEngine.GetWorldGeneration()) {
+        mWorldHandle = World;
+        mMatchStarting = false;
+        if (!RefreshMap(Error)) {
+            return false;
+        }
+
+        const auto Now{std::chrono::steady_clock::now()};
+        std::erase_if(mPeers, [&](FPeer& Peer) {
+            if (Peer.mState != EState::Joined && (Peer.mState != EState::AwaitReady || Peer.mPlayerId == 0)) {
+                return true;
+            }
+            auto Connection{std::move(Peer.mConnection)};
+            const Uint64 PlayerId{Peer.mPlayerId};
+            Peer = {};
+            Peer.mConnection = std::move(Connection);
+            Peer.mPlayerId = PlayerId;
+            Peer.mState = EState::AwaitReady;
+            Peer.mDeadline = Now + HandshakeTimeout;
+            return !Peer.mConnection->Queue(Game::ENetMessage::Travel, mMapOffer);
+        });
+        return HasConnections();
+    }
+
+    void FServerSession::CancelTravel() {
+        mMatchStarting = false;
+    }
+
+    bool FServerSession::Admit(std::unique_ptr<Game::FNetConnection>& Connection, Core::FString& Error) {
+        if (!IsJoinable()) {
+            Error = "이미 게임이 시작된 방입니다.";
+            return false;
+        }
+        if (mPeers.size() >= Game::MaxNetworkPlayers) {
+            Error = "방이 가득 찼습니다.";
+            return false;
+        }
+
+        const Engine::UWorld* World{mEngine.GetWorld(mWorldHandle)};
+        if (World == nullptr) {
+            Error = "방을 사용할 수 없습니다.";
+            return false;
+        }
+
+        FPeer Peer{};
+        Peer.mConnection = std::move(Connection);
+        if (!OfferLogin(Peer, *World, Error)) {
+            Connection = std::move(Peer.mConnection);
+            return false;
+        }
+
+        mPeers.push_back(std::move(Peer));
+        return true;
+    }
+
+    bool FServerSession::Tick(float DeltaTime, Core::FString& Error) {
+        const bool Listening{GetListenPort() != 0};
+        if (Listening && mGeneration != mEngine.GetWorldGeneration()) {
             for (auto& Peer : mPeers) {
                 RemovePlayer(Peer);
             }
             mPeers.clear();
+            mWorldHandle = mEngine.GetWorldHandle();
             if (!RefreshMap(Error)) {
                 return false;
             }
             MACAW_LOG(LogServerSession, Log, "Server map changed. Listening for new connections.");
+        }
+
+        Engine::UWorld* World{mEngine.GetWorld(mWorldHandle)};
+        if (World == nullptr) {
+            Error = "Cannot process connections without a server world.";
+            return false;
         }
 
         std::size_t MoveSteps{};
@@ -97,7 +191,7 @@ namespace Game {
             mMoveAccumulator -= static_cast<float>(MoveSteps) * Game::PlayerMoveStep;
         }
 
-        for (std::size_t Index{}; Index < Game::MaxNetworkPlayers; ++Index) {
+        for (std::size_t Index{}; Listening && Index < Game::MaxNetworkPlayers; ++Index) {
             auto Connection{mDriver.Accept()};
             if (Connection == nullptr) {
                 break;
@@ -143,7 +237,7 @@ namespace Game {
         Core::TArray<Game::FPawnState> Pawns{};
         Pawns.reserve(mPeers.size() + static_cast<std::size_t>(mHasLocalPlayer));
         if (mHasLocalPlayer) {
-            const auto* World{mEngine.GetWorld()};
+            const auto* World{mEngine.GetWorld(mWorldHandle)};
             const auto* Controller{World != nullptr ? World->GetFirstPlayerController() : nullptr};
             const auto* Pawn{Controller != nullptr && !Controller->IsPendingDestroy() ? Controller->GetPawn() : nullptr};
             if (Pawn != nullptr) {
@@ -158,13 +252,25 @@ namespace Game {
             }
         }
 
+        const auto HostId{mIsLobby ? GetRoomHost() : Uint64{}};
+        const auto LobbyState{static_cast<Uint8>(mIsLobby && CanStartMatch() ? Game::LobbyCanStartFlag : 0)};
         for (auto Position{mPeers.begin()}; Position != mPeers.end();) {
             auto& Peer{*Position};
             if (Peer.mState == EState::Joined && !Peer.mConnection->HasPendingSend()) {
+                const auto PeerLobbyState{static_cast<Uint8>(LobbyState | (Peer.mPlayerId == HostId ? Game::LobbyHostFlag : 0))};
+                if (mIsLobby && Peer.mLastLobbyState != PeerLobbyState) {
+                    const char Value{static_cast<char>(PeerLobbyState)};
+                    if (!Peer.mConnection->Queue(Game::ENetMessage::LobbyState, std::string_view{&Value, 1})) {
+                        RemovePlayer(Peer);
+                        Position = mPeers.erase(Position);
+                        continue;
+                    }
+                    Peer.mLastLobbyState = PeerLobbyState;
+                }
                 if (!ReplicatePeerPawns(Peer, Pawns, ServerTimeMicroseconds, Error)) {
                     return false;
                 }
-                if (mHasLuaNetworkGame && !ReplicateGame(Peer, *mEngine.GetWorld())) {
+                if (mHasLuaNetworkGame && !ReplicateGame(Peer, *mEngine.GetWorld(mWorldHandle))) {
                     RemovePlayer(Peer);
                     Position = mPeers.erase(Position);
                     continue;
@@ -273,8 +379,8 @@ namespace Game {
     }
 
     bool FServerSession::RefreshMap(Core::FString& Error) {
-        const Engine::FWorldContext* Context{mEngine.GetWorldContext()};
-        if (Context == nullptr) {
+        const Engine::FWorldContext* Context{mEngine.GetWorldContext(mWorldHandle)};
+        if (Context == nullptr || Context->GetWorld() == nullptr) {
             Error = "Cannot describe the current server map.";
             return false;
         }
@@ -282,8 +388,43 @@ namespace Game {
         mMapOffer = Game::DescribeNetMap(mProject, Context->GetTransitionState().mCurrentScenePath, Error);
         mGeneration = mEngine.GetWorldGeneration();
         mHasLuaNetworkGame = Context->GetWorld()->HasLuaNetworkGame();
+        mIsLobby = !mLobbyScene.empty() && Context->GetTransitionState().mCurrentScenePath == mLobbyScene;
         mMoveAccumulator = {};
         return !mMapOffer.empty();
+    }
+
+    Uint64 FServerSession::GetRoomHost() const {
+        Uint64 HostId{};
+        for (const auto& Peer : mPeers) {
+            if ((Peer.mState == EState::AwaitReady || Peer.mState == EState::Joined) && Peer.mPlayerId != 0 && (HostId == 0 || Peer.mPlayerId < HostId)) {
+                HostId = Peer.mPlayerId;
+            }
+        }
+        return HostId;
+    }
+
+    bool FServerSession::CanStartMatch() const {
+        return !mMatchStarting && mPeers.size() >= 2 && std::ranges::all_of(mPeers, [](const FPeer& Peer) {
+            return Peer.mState == EState::Joined;
+        });
+    }
+
+    bool FServerSession::OfferLogin(FPeer& Peer, const Engine::UWorld& World, Core::FString& Error) {
+        const Engine::AGameMode* Mode{World.GetAuthGameMode()};
+        if (Mode == nullptr || !Mode->PreLogin(Error)) {
+            if (Error.empty()) {
+                Error = "The game mode is not accepting players.";
+            }
+            return false;
+        }
+        if (!Peer.mConnection->Queue(Game::ENetMessage::Welcome, mMapOffer)) {
+            Error = "Cannot send the server map offer.";
+            return false;
+        }
+
+        Peer.mState = EState::AwaitReady;
+        Peer.mDeadline = std::chrono::steady_clock::now() + HandshakeTimeout;
+        return true;
     }
 
     bool FServerSession::PollPeer(FPeer& Peer, Engine::UWorld& World) {
@@ -310,6 +451,18 @@ namespace Game {
     }
 
     bool FServerSession::HandleMessage(FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message) {
+        if (Message.mType == Game::ENetMessage::StartMatch) {
+            if (Message.mPayload.empty() && Peer.mState == EState::Joined && mIsLobby && Peer.mPlayerId == GetRoomHost() && CanStartMatch()) {
+                mMatchStarting = World.OpenScene(mMatchScene);
+                if (!mMatchStarting) {
+                    return Peer.mConnection->Queue(Game::ENetMessage::RoomError, "게임 맵을 열 수 없습니다.");
+                }
+            }
+            return true;
+        }
+        if (Peer.mState == EState::AwaitReady && Peer.mPlayerId != 0 && Message.mType != Game::ENetMessage::Ready) {
+            return true;
+        }
         if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::GameAction) {
             return HandleGameAction(Peer, World, Message.mPayload);
         }
@@ -349,15 +502,8 @@ namespace Game {
                 return Reject(Peer, "Network protocol version mismatch.");
             }
 
-            const Engine::AGameMode* Mode{World.GetAuthGameMode()};
             Core::FString Error{};
-            if (Mode == nullptr || !Mode->PreLogin(Error)) {
-                return Reject(Peer, Error.empty() ? std::string_view{"The game mode is not accepting players."} : std::string_view{Error});
-            }
-
-            Peer.mState = EState::AwaitReady;
-            Peer.mDeadline = std::chrono::steady_clock::now() + HandshakeTimeout;
-            return Peer.mConnection->Queue(Game::ENetMessage::Welcome, mMapOffer);
+            return OfferLogin(Peer, World, Error) || Reject(Peer, Error);
         }
         if (Peer.mState != EState::AwaitReady || Message.mType != Game::ENetMessage::Ready) {
             return Reject(Peer, "Unexpected connection message.");
@@ -431,7 +577,7 @@ namespace Game {
             return Reject(Peer, "The server could not spawn a player.");
         }
 
-        const Uint64 PlayerId{mLastPlayerId + 1};
+        const Uint64 PlayerId{Peer.mPlayerId == 0 ? mLastPlayerId + 1 : Peer.mPlayerId};
         Peer.mPlayerId = PlayerId;
         if (mHasLuaNetworkGame && !World.CallLuaNetworkGame("Join", *Pawn, PlayerId, {}, FVector{})) {
             RemovePlayer(Peer);
@@ -446,7 +592,7 @@ namespace Game {
         if (!Peer.mConnection->Queue(Game::ENetMessage::Joined, Assignment)) {
             return false;
         }
-        mLastPlayerId = PlayerId;
+        mLastPlayerId = std::max(mLastPlayerId, PlayerId);
         Peer.mState = EState::Joined;
         MACAW_LOG(LogServerSession, Log, "Player {} joined with controller {} and pawn {}.", PlayerId, Controller->GetGuid().ToString(), Pawn->GetGuid().ToString());
         return true;

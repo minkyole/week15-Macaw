@@ -1,0 +1,396 @@
+#include "RoomBrowser.h"
+
+#include "Asset/UTexture2D.h"
+#include "Core/FilePath.h"
+#include "Core/Input.h"
+
+#include <Windows.h>
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace Game {
+
+    namespace {
+        const FVector4 Ink{0.05f, 0.055f, 0.075f, 1.0f};
+        const FVector4 Panel{0.08f, 0.085f, 0.11f, 0.96f};
+        const FVector4 Line{0.33f, 0.29f, 0.26f, 1.0f};
+        const FVector4 Cream{0.99f, 0.94f, 0.83f, 1.0f};
+        const FVector4 Gold{0.95f, 0.73f, 0.40f, 1.0f};
+        const FVector4 BrightGold{1.0f, 0.82f, 0.52f, 1.0f};
+        const FVector4 Muted{0.76f, 0.73f, 0.71f, 1.0f};
+        const FVector4 QuietButton{0.15f, 0.145f, 0.17f, 1.0f};
+        const FVector4 FocusButton{0.24f, 0.21f, 0.21f, 1.0f};
+
+        Core::FString ToUtf8(const std::wstring& Value) {
+            Core::FString Text{};
+            const int Length{static_cast<int>(Value.size())};
+            const int Bytes{WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, Value.data(), Length, nullptr, 0, nullptr, nullptr)};
+            if (Bytes > 0) {
+                Text.resize(static_cast<std::size_t>(Bytes));
+                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, Value.data(), Length, Text.data(), Bytes, nullptr, nullptr);
+            }
+            return Text;
+        }
+
+        Core::FString FitLabel(std::string_view Text, std::size_t MaxCharacters) {
+            std::size_t Position{};
+            std::size_t Count{};
+            for (; Position < Text.size(); ++Position) {
+                if ((static_cast<unsigned char>(Text[Position]) & 0xc0) != 0x80 && ++Count > MaxCharacters) {
+                    return Core::FString{Text.substr(0, Position)} + "...";
+                }
+            }
+            return Core::FString{Text};
+        }
+    }
+
+    void FRoomBrowser::Initialize(Asset::UTexture2D* Background, const Core::FString& Endpoint, bool HasTitle) {
+        mBackground = Background;
+        mEndpoint = Core::FilePath::FromUtf8(Endpoint).wstring();
+        mHasTitle = HasTitle;
+    }
+
+    void FRoomBrowser::ShowTitle() {
+        mPage = mHasTitle ? EPage::Title : EPage::Server;
+        SetStatus({});
+    }
+
+    void FRoomBrowser::ShowServer() {
+        mPage = EPage::Server;
+        mReplaceInput = true;
+        SetStatus({});
+    }
+
+    void FRoomBrowser::ShowRooms() {
+        mPage = EPage::Rooms;
+        SetStatus({});
+    }
+
+    void FRoomBrowser::Close() {
+        mPage = EPage::None;
+        SetStatus({});
+    }
+
+    bool FRoomBrowser::IsOpen() const {
+        return mPage != EPage::None;
+    }
+
+    bool FRoomBrowser::SetRooms(std::string_view Payload) {
+        if (!Game::DecodeRoomList(Payload, mRooms)) {
+            return false;
+        }
+        if (std::ranges::find(mRooms, mSelectedId, &Game::FRoomInfo::mId) == mRooms.end()) {
+            mSelectedId = mRooms.empty() ? 0 : mRooms.front().mId;
+        }
+        return true;
+    }
+
+    void FRoomBrowser::SetStatus(Core::FString Status, bool Busy) {
+        mStatus = std::move(Status);
+        mBusy = Busy;
+    }
+
+    const Core::FString& FRoomBrowser::GetRoomName() const {
+        return mRoomName;
+    }
+
+    void FRoomBrowser::HandleCharacter(wchar_t Character) {
+        if (mBusy || (mPage != EPage::Server && mPage != EPage::Create)) {
+            return;
+        }
+        auto& Value{mPage == EPage::Create ? mRoomInput : mEndpoint};
+        if (Character == 1) {
+            mReplaceInput = true;
+            return;
+        }
+        if (Character == 22) {
+            if (OpenClipboard(nullptr)) {
+                const auto Data{GetClipboardData(CF_UNICODETEXT)};
+                const auto* Text{Data != nullptr ? static_cast<const wchar_t*>(GlobalLock(Data)) : nullptr};
+                if (Text != nullptr) {
+                    const std::size_t Length{std::min<std::size_t>(GlobalSize(Data) / sizeof(wchar_t), 96)};
+                    for (std::size_t Index{}; Index < Length && Text[Index] >= L' ' && Text[Index] != 0x7f; ++Index) {
+                        HandleCharacter(Text[Index]);
+                    }
+                    GlobalUnlock(Data);
+                }
+                CloseClipboard();
+            }
+            return;
+        }
+        if (Character == L'\b') {
+            if (mReplaceInput) {
+                Value.clear();
+                mReplaceInput = false;
+            } else if (!Value.empty()) {
+                const wchar_t Removed{Value.back()};
+                Value.pop_back();
+                if (IS_LOW_SURROGATE(Removed) && !Value.empty() && IS_HIGH_SURROGATE(Value.back())) {
+                    Value.pop_back();
+                }
+            }
+            return;
+        }
+        if (Character < L' ' || Character == 0x7f) {
+            return;
+        }
+        if (mReplaceInput) {
+            Value.clear();
+            mReplaceInput = false;
+        }
+        if (Value.size() < 96) {
+            Value.push_back(Character);
+        }
+    }
+
+    FRoomBrowser::FCommand FRoomBrowser::Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input) {
+        SetLayout(Size);
+        mMouse = Input.GetMousePosition();
+        mClicked = Input.WasPressed(Core::EKey::MouseLeft);
+        mPressedEnter = Input.WasPressed(Core::EKey::Enter);
+        mCommand = {};
+        DrawBackground(DrawList);
+
+        if (Input.WasPressed(Core::EKey::Escape)) {
+            NavigateBack();
+            return std::move(mCommand);
+        }
+
+        switch (mPage) {
+        case EPage::Title:
+            DrawTitle(DrawList);
+            break;
+        case EPage::Server:
+            DrawServer(DrawList);
+            break;
+        case EPage::Rooms:
+            DrawRooms(DrawList);
+            break;
+        case EPage::Create:
+            DrawCreate(DrawList);
+            break;
+        case EPage::None:
+            break;
+        }
+        return std::move(mCommand);
+    }
+
+    void FRoomBrowser::DrawLoading(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FString& Message) {
+        SetLayout(Size);
+        DrawBackground(DrawList);
+        DrawPanel(DrawList, {289.0f, 501.0f, 702.0f, 105.0f});
+        DrawLabel(DrawList, {315.0f, 523.0f, 650.0f, 60.0f}, Message, 26.0f, Cream, Engine::EWidgetHorizontalAlignment::Center);
+    }
+
+    void FRoomBrowser::DrawLobby(Engine::FWidgetDrawList& DrawList, const FVector2& Size, std::optional<Uint8> LobbyState, const Core::FString& Notice) {
+        SetLayout(Size);
+        DrawPanel(DrawList, {53.0f, 36.0f, 475.0f, 104.0f});
+        DrawLabel(DrawList, {74.0f, 43.0f, 433.0f, 42.0f}, mRoomName.empty() ? "멀티플레이 로비" : FitLabel(mRoomName, 15), 27.0f, Gold);
+
+        Core::FString Status{"플레이어 연결 중"};
+        if (!Notice.empty()) {
+            Status = Notice;
+        } else if (LobbyState) {
+            if (*LobbyState & Game::LobbyHostFlag) {
+                Status = *LobbyState & Game::LobbyCanStartFlag ? "Enter 또는 출발대에서 E로 게임 시작" : "두 명 이상이 입장하면 방장이 시작할 수 있습니다";
+            } else {
+                Status = "방장이 게임을 시작할 때까지 기다려 주세요";
+            }
+        }
+        DrawLabel(DrawList, {74.0f, 87.0f, 433.0f, 33.0f}, Status, 17.0f, Cream);
+    }
+
+    void FRoomBrowser::SetLayout(const FVector2& Size) {
+        mSize = Size;
+        mScale = std::min(Size.x / 1280.0f, Size.y / 720.0f);
+        mOffset = {(Size.x - 1280.0f * mScale) * 0.5f, (Size.y - 720.0f * mScale) * 0.5f};
+    }
+
+    void FRoomBrowser::DrawBackground(Engine::FWidgetDrawList& DrawList) const {
+        const Engine::FWidgetRect Full{0.0f, 0.0f, mSize.x, mSize.y};
+        DrawList.AddSolidRect(Full, Ink, 0);
+        if (auto* Background{mBackground.Get()}) {
+            const float ImageAspect{static_cast<float>(Background->GetSizeX()) / std::max(1.0f, static_cast<float>(Background->GetSizeY()))};
+            const float Aspect{mSize.x / std::max(1.0f, mSize.y)};
+            const float CropX{(1.0f - std::min(1.0f, Aspect / ImageAspect)) * 0.5f};
+            const float CropY{(1.0f - std::min(1.0f, ImageAspect / Aspect)) * 0.5f};
+            DrawList.AddTexturedRect(Full, Background, {CropX, CropY, 1.0f - CropX, 1.0f - CropY}, {1.0f, 1.0f, 1.0f, 1.0f}, 1);
+        }
+        DrawList.AddSolidRect(Full, {0.05f, 0.055f, 0.075f, mPage == EPage::Title ? 0.20f : 0.51f}, 2);
+    }
+
+    void FRoomBrowser::DrawTitle(Engine::FWidgetDrawList& DrawList) {
+        DrawList.AddSolidRect(ScaleRect({58.0f, 82.0f, 565.0f, 558.0f}), {0.05f, 0.055f, 0.075f, 0.77f}, 3);
+        DrawList.AddSolidRect(ScaleRect({58.0f, 82.0f, 4.0f, 558.0f}), Gold, 4);
+        DrawLabel(DrawList, {107.0f, 139.0f, 477.0f, 84.0f}, "CROWD", 72.0f, Cream);
+        DrawLabel(DrawList, {107.0f, 222.0f, 477.0f, 87.0f}, "HIDE & SEEK", 64.0f, Gold);
+        if (Button(DrawList, {107.0f, 382.0f, 325.0f, 56.0f}, "멀티플레이", true) || mPressedEnter) {
+            ShowServer();
+        }
+        if (Button(DrawList, {107.0f, 455.0f, 325.0f, 56.0f}, "혼자 플레이", false)) {
+            mCommand.mAction = EAction::SinglePlayer;
+        }
+        if (Button(DrawList, {107.0f, 528.0f, 325.0f, 48.0f}, "종료", false)) {
+            mCommand.mAction = EAction::Quit;
+        }
+        DrawLabel(DrawList, {107.0f, 586.0f, 477.0f, 34.0f}, mStatus, 16.0f, Gold);
+    }
+
+    void FRoomBrowser::DrawServer(Engine::FWidgetDrawList& DrawList) {
+        DrawPanel(DrawList, {328.0f, 204.0f, 624.0f, 302.0f});
+        DrawLabel(DrawList, {365.0f, 220.0f, 550.0f, 58.0f}, "멀티플레이", 40.0f, Cream);
+        DrawLabel(DrawList, {365.0f, 285.0f, 550.0f, 31.0f}, "서버 주소", 18.0f, Muted);
+        DrawField(DrawList, {365.0f, 322.0f, 550.0f, 51.0f}, mEndpoint, "127.0.0.1:7777");
+        DrawLabel(DrawList, {365.0f, 378.0f, 550.0f, 34.0f}, mStatus, 16.0f, Gold);
+        if (Button(DrawList, {365.0f, 430.0f, 150.0f, 47.0f}, "뒤로", false)) {
+            NavigateBack();
+        }
+        if (Button(DrawList, {704.0f, 430.0f, 211.0f, 47.0f}, "방 목록 보기", true, !mBusy) || (!mBusy && mPressedEnter)) {
+            mCommand = {EAction::Connect, ToUtf8(mEndpoint)};
+        }
+    }
+
+    void FRoomBrowser::DrawRooms(Engine::FWidgetDrawList& DrawList) {
+        DrawPanel(DrawList, {169.0f, 64.0f, 942.0f, 592.0f});
+        DrawLabel(DrawList, {209.0f, 85.0f, 510.0f, 59.0f}, "방 선택", 42.0f, Cream);
+        DrawLabel(DrawList, {209.0f, 150.0f, 632.0f, 34.0f}, ToUtf8(mEndpoint), 17.0f, Muted);
+        if (Button(DrawList, {902.0f, 108.0f, 168.0f, 42.0f}, "새로고침", false, !mBusy)) {
+            mCommand.mAction = EAction::Refresh;
+        }
+
+        DrawLabel(DrawList, {225.0f, 195.0f, 578.0f, 28.0f}, "방 이름", 16.0f, Muted);
+        DrawLabel(DrawList, {812.0f, 195.0f, 100.0f, 28.0f}, "인원", 16.0f, Muted, Engine::EWidgetHorizontalAlignment::Center);
+        DrawLabel(DrawList, {928.0f, 195.0f, 132.0f, 28.0f}, "상태", 16.0f, Muted, Engine::EWidgetHorizontalAlignment::Center);
+
+        float RowY{226.0f};
+        for (const auto& Room : mRooms) {
+            const Engine::FWidgetRect Rect{209.0f, RowY, 861.0f, 35.0f};
+            const auto Hit{ScaleRect(Rect)};
+            const bool Hovered{Hit.Contains(mMouse.x, mMouse.y)};
+            if (!mBusy && mClicked && Hovered) {
+                mSelectedId = Room.mId;
+            }
+            const bool Selected{mSelectedId == Room.mId};
+            DrawList.AddSolidRect(Hit, Selected ? FocusButton : (Hovered ? QuietButton : Ink), 4);
+            if (Selected) {
+                DrawList.AddSolidRect(ScaleRect({209.0f, RowY, 3.0f, 35.0f}), Gold, 5);
+            }
+            DrawLabel(DrawList, {225.0f, RowY, 578.0f, 35.0f}, FitLabel(Room.mName, 29), 19.0f, Cream);
+            DrawLabel(DrawList, {812.0f, RowY, 100.0f, 35.0f}, std::format("{}/{}", Room.mPlayerCount, Game::MaxNetworkPlayers), 18.0f, Muted, Engine::EWidgetHorizontalAlignment::Center);
+            const Core::FString State{Room.mInMatch ? "게임 중" : (Room.mPlayerCount >= Game::MaxNetworkPlayers ? "만석" : "입장 가능")};
+            DrawLabel(DrawList, {928.0f, RowY, 132.0f, 35.0f}, State, 16.0f, Room.mInMatch ? Muted : Gold, Engine::EWidgetHorizontalAlignment::Center);
+            RowY += 38.0f;
+        }
+
+        if (mRooms.empty() && !mBusy) {
+            DrawLabel(DrawList, {209.0f, 278.0f, 861.0f, 57.0f}, "열린 방이 없습니다. 새 방을 만들어 보세요.", 23.0f, Muted, Engine::EWidgetHorizontalAlignment::Center);
+        }
+        DrawLabel(DrawList, {209.0f, 536.0f, 861.0f, 34.0f}, mStatus, 17.0f, Gold);
+
+        if (Button(DrawList, {209.0f, 583.0f, 133.0f, 46.0f}, "뒤로", false)) {
+            NavigateBack();
+        }
+        if (Button(DrawList, {715.0f, 583.0f, 168.0f, 46.0f}, "방 만들기", false, !mBusy)) {
+            mPage = EPage::Create;
+            mRoomInput.clear();
+            mReplaceInput = false;
+            SetStatus({});
+        }
+
+        const auto Selected{std::ranges::find(mRooms, mSelectedId, &Game::FRoomInfo::mId)};
+        const bool Joinable{!mBusy && Selected != mRooms.end() && !Selected->mInMatch && Selected->mPlayerCount < Game::MaxNetworkPlayers};
+        if (Button(DrawList, {902.0f, 583.0f, 168.0f, 46.0f}, "입장", true, Joinable) || (Joinable && mPressedEnter)) {
+            mRoomName = Selected->mName;
+            mCommand = {EAction::Join, std::to_string(Selected->mId)};
+        }
+    }
+
+    void FRoomBrowser::DrawCreate(Engine::FWidgetDrawList& DrawList) {
+        DrawPanel(DrawList, {328.0f, 204.0f, 624.0f, 302.0f});
+        DrawLabel(DrawList, {365.0f, 220.0f, 550.0f, 58.0f}, "방 만들기", 40.0f, Cream);
+        DrawLabel(DrawList, {365.0f, 285.0f, 550.0f, 31.0f}, "방 이름", 18.0f, Muted);
+        DrawField(DrawList, {365.0f, 322.0f, 550.0f, 51.0f}, mRoomInput, "방 이름을 입력하세요");
+        DrawLabel(DrawList, {365.0f, 378.0f, 550.0f, 34.0f}, mStatus, 16.0f, Gold);
+        if (Button(DrawList, {365.0f, 430.0f, 150.0f, 47.0f}, "취소", false)) {
+            NavigateBack();
+        }
+        if (Button(DrawList, {704.0f, 430.0f, 211.0f, 47.0f}, "만들고 입장", true, !mBusy) || (!mBusy && mPressedEnter)) {
+            SubmitRoomName();
+        }
+    }
+
+    void FRoomBrowser::NavigateBack() {
+        switch (mPage) {
+        case EPage::Title:
+            mCommand.mAction = EAction::Quit;
+            break;
+        case EPage::Server:
+            if (mHasTitle) {
+                ShowTitle();
+                mCommand.mAction = EAction::Disconnect;
+            } else {
+                mCommand.mAction = EAction::Quit;
+            }
+            break;
+        case EPage::Rooms:
+            ShowServer();
+            mCommand.mAction = EAction::Disconnect;
+            break;
+        case EPage::Create:
+            if (mBusy) {
+                ShowServer();
+                mCommand.mAction = EAction::Disconnect;
+            } else {
+                ShowRooms();
+            }
+            break;
+        case EPage::None:
+            break;
+        }
+    }
+
+    void FRoomBrowser::SubmitRoomName() {
+        const auto Name{ToUtf8(mRoomInput)};
+        if (!Game::IsValidRoomName(Name)) {
+            SetStatus("앞뒤 공백 없이 방 이름을 입력해 주세요.");
+            return;
+        }
+        mRoomName = Name;
+        mCommand = {EAction::Create, Name};
+    }
+
+    void FRoomBrowser::DrawPanel(Engine::FWidgetDrawList& DrawList, const Engine::FWidgetRect& Rect) const {
+        DrawList.AddSolidRect(ScaleRect(Rect), Panel, 3);
+        DrawList.AddSolidRect(ScaleRect({Rect.mX, Rect.mY, Rect.mWidth, 2.0f}), Gold, 4);
+    }
+
+    void FRoomBrowser::DrawField(Engine::FWidgetDrawList& DrawList, const Engine::FWidgetRect& Rect, const std::wstring& Value, const Core::FString& Placeholder) const {
+        DrawList.AddSolidRect(ScaleRect(Rect), Ink, 4);
+        DrawList.AddSolidRect(ScaleRect({Rect.mX, Rect.mY + Rect.mHeight - 2.0f, Rect.mWidth, 2.0f}), mBusy ? Line : Gold, 5);
+        std::size_t Offset{Value.size() > 26 ? Value.size() - 26 : 0};
+        if (Offset > 0 && IS_LOW_SURROGATE(Value[Offset])) {
+            ++Offset;
+        }
+        const auto Text{Value.empty() ? Placeholder : ToUtf8(Value.substr(Offset)) + (mBusy ? "" : " |")};
+        DrawLabel(DrawList, {Rect.mX + 15.0f, Rect.mY, Rect.mWidth - 30.0f, Rect.mHeight}, Text, 20.0f, Value.empty() || mReplaceInput ? Muted : Cream);
+    }
+
+    void FRoomBrowser::DrawLabel(Engine::FWidgetDrawList& DrawList, const Engine::FWidgetRect& Rect, const Core::FString& Value, float FontSize, const FVector4& Color, Engine::EWidgetHorizontalAlignment Alignment) const {
+        DrawList.AddText(ScaleRect(Rect), Value, FontSize * mScale, Color, Alignment, Engine::EWidgetVerticalAlignment::Center, 6);
+    }
+
+    bool FRoomBrowser::Button(Engine::FWidgetDrawList& DrawList, const Engine::FWidgetRect& Rect, const Core::FString& Label, bool Primary, bool Enabled) const {
+        const auto Hit{ScaleRect(Rect)};
+        const bool Hovered{Enabled && Hit.Contains(mMouse.x, mMouse.y)};
+        const auto Color{Enabled ? (Primary ? (Hovered ? BrightGold : Gold) : (Hovered ? FocusButton : QuietButton)) : Ink};
+        DrawList.AddSolidRect(Hit, Color, 4);
+        DrawLabel(DrawList, Rect, Label, 21.0f, Enabled ? (Primary ? Ink : Cream) : Muted, Engine::EWidgetHorizontalAlignment::Center);
+        return Hovered && mClicked;
+    }
+
+    Engine::FWidgetRect FRoomBrowser::ScaleRect(const Engine::FWidgetRect& Rect) const {
+        return {mOffset.x + Rect.mX * mScale, mOffset.y + Rect.mY * mScale, Rect.mWidth * mScale, Rect.mHeight * mScale};
+    }
+
+}

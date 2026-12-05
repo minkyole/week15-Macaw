@@ -1,0 +1,96 @@
+#pragma once
+
+#include "Core/Math/FVector2.h"
+#include "CoreUObject/TObjectRef.h"
+#include "Engine/UI/FWidgetDrawList.h"
+#include "Network/NetProtocol.h"
+
+#include <optional>
+#include <string>
+
+namespace Core {
+    class FInput;
+}
+
+namespace Game {
+
+    class FRoomBrowser {
+    public:
+        enum class EAction {
+            None,
+            Connect,
+            Disconnect,
+            SinglePlayer,
+            Refresh,
+            Create,
+            Join,
+            Quit
+        };
+
+        struct FCommand {
+            Game::FRoomBrowser::EAction mAction{};
+            Core::FString mPayload{};
+        };
+
+    public:
+        void Initialize(Asset::UTexture2D* Background, const Core::FString& Endpoint, bool HasTitle);
+        void ShowTitle();
+        void ShowServer();
+        void ShowRooms();
+        void Close();
+        bool IsOpen() const;
+        bool SetRooms(std::string_view Payload);
+        void SetStatus(Core::FString Status, bool Busy = false);
+        const Core::FString& GetRoomName() const;
+        void HandleCharacter(wchar_t Character);
+
+        Game::FRoomBrowser::FCommand Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input);
+        void DrawLoading(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FString& Message);
+        void DrawLobby(Engine::FWidgetDrawList& DrawList, const FVector2& Size, std::optional<Uint8> LobbyState, const Core::FString& Notice);
+
+    private:
+        enum class EPage {
+            None,
+            Title,
+            Server,
+            Rooms,
+            Create
+        };
+
+    private:
+        void SetLayout(const FVector2& Size);
+        void DrawBackground(Engine::FWidgetDrawList& DrawList) const;
+        void DrawTitle(Engine::FWidgetDrawList& DrawList);
+        void DrawServer(Engine::FWidgetDrawList& DrawList);
+        void DrawRooms(Engine::FWidgetDrawList& DrawList);
+        void DrawCreate(Engine::FWidgetDrawList& DrawList);
+        void NavigateBack();
+        void SubmitRoomName();
+        void DrawPanel(Engine::FWidgetDrawList& DrawList, const Engine::FWidgetRect& Rect) const;
+        void DrawField(Engine::FWidgetDrawList& DrawList, const Engine::FWidgetRect& Rect, const std::wstring& Value, const Core::FString& Placeholder) const;
+        void DrawLabel(Engine::FWidgetDrawList& DrawList, const Engine::FWidgetRect& Rect, const Core::FString& Value, float FontSize, const FVector4& Color, Engine::EWidgetHorizontalAlignment Alignment = Engine::EWidgetHorizontalAlignment::Left) const;
+        bool Button(Engine::FWidgetDrawList& DrawList, const Engine::FWidgetRect& Rect, const Core::FString& Label, bool Primary, bool Enabled = true) const;
+        Engine::FWidgetRect ScaleRect(const Engine::FWidgetRect& Rect) const;
+
+    private:
+        CoreUObject::TObjectRef<Asset::UTexture2D> mBackground{};
+        Core::TArray<Game::FRoomInfo> mRooms{};
+        std::wstring mEndpoint{};
+        std::wstring mRoomInput{};
+        Core::FString mRoomName{};
+        Core::FString mStatus{};
+        Game::FRoomBrowser::FCommand mCommand{};
+        Game::FRoomBrowser::EPage mPage{Game::FRoomBrowser::EPage::None};
+        FVector2 mSize{};
+        FVector2 mOffset{};
+        FVector2 mMouse{};
+        float mScale{1.0f};
+        Uint32 mSelectedId{};
+        bool mHasTitle{};
+        bool mBusy{};
+        bool mClicked{};
+        bool mPressedEnter{};
+        bool mReplaceInput{};
+    };
+
+}

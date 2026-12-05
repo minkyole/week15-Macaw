@@ -6,6 +6,7 @@
 
 #include "FGameApplication.h"
 #include "GameRuntime.h"
+#include "RoomBrowser.h"
 #include "Asset/Animation/UAnimGraph.h"
 #include "Core/Base/ErrorHandler.h"
 #include "Core/FilePath.h"
@@ -14,7 +15,9 @@
 #include "Core/Stats.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "Engine/AActor.h"
+#include "Engine/APawn.h"
 #include "Engine/APlayerCameraManager.h"
+#include "Engine/APlayerController.h"
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/Landscape/ALandscape.h"
@@ -22,8 +25,12 @@
 #include "Engine/UWorld.h"
 #include "Network/NetProtocol.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <fstream>
+#include <format>
+#include <initializer_list>
 #include <sstream>
 #include <thread>
 
@@ -32,6 +39,17 @@ namespace Game {
     DEFINE_LOG_CATEGORY_STATIC(LogGame, Log, All);
 
     namespace {
+        bool IsNearLobbyStart(const Engine::UWorld& World) {
+            const auto* Controller{World.GetFirstPlayerController()};
+            const auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+            const auto* Station{World.FindActor("Lobby_Start")};
+            if (Pawn == nullptr || Station == nullptr) {
+                return false;
+            }
+            const FVector Offset{Pawn->GetActorLocation() - Station->GetActorLocation()};
+            return std::abs(Offset.z) < 2.0f && Offset.x * Offset.x + Offset.y * Offset.y <= 2.4f * 2.4f;
+        }
+
         void LoadAnimationGraphAssets(Asset::FAssetManager& Assets, const Asset::UAnimGraph& Graph) {
             Core::FString Error{};
             for (const auto& Node : Graph.GetNodes()) {
@@ -53,7 +71,7 @@ namespace Game {
             }
         }
 
-        bool WaitForServerMessage(Game::FNetConnection& Connection, Game::ENetMessage Expected, Game::FNetMessage& Message, Core::FString& Error) {
+        bool WaitForServerMessage(Game::FNetConnection& Connection, std::initializer_list<Game::ENetMessage> Expected, Game::FNetMessage& Message, Core::FString& Error) {
             const auto Deadline{std::chrono::steady_clock::now() + std::chrono::seconds{10}};
             while (std::chrono::steady_clock::now() < Deadline) {
                 if (!Connection.Poll()) {
@@ -61,7 +79,7 @@ namespace Game {
                     return false;
                 }
                 if (Connection.Read(Message)) {
-                    if (Message.mType == Expected) {
+                    if (std::ranges::find(Expected, Message.mType) != Expected.end()) {
                         return true;
                     }
                     Error = Message.mType == Game::ENetMessage::Rejected ? Message.mPayload : "Unexpected server login message.";
@@ -111,11 +129,42 @@ namespace Game {
             const bool Minimized{mPlatform.IsMinimized()};
             Core::FInput& Input{mPlatform.GetInput()};
             Input.SetGameInputEnabled(!Minimized);
+            if (mRoomBrowser.IsOpen()) {
+                if (Minimized) {
+                    mPlatform.WaitForMessages(16);
+                } else if (!RunRoomBrowserFrame(DeltaTime, Error)) {
+                    return ReportFailure(Error);
+                }
+                continue;
+            }
             if (mServerConnection != nullptr) {
                 auto* World{mEngine.GetWorld()};
-                if (World == nullptr || !mClientSession.Tick(*World, *mServerConnection, Input, DeltaTime.GetBase(), Error)) {
-                    MACAW_LOG(LogGame, Warning, "{}", World != nullptr ? Error : "The client lost its game world.");
-                    break;
+                const bool LeaveRoom{mIsRoomConnection && !Minimized && Input.WasPressed(Core::EKey::Escape, Core::EInputRoute::Game)};
+                Core::FString TravelOffer{};
+                if (LeaveRoom || World == nullptr || !mClientSession.Tick(*World, *mServerConnection, Input, DeltaTime.GetBase(), TravelOffer, Error)) {
+                    if (!LeaveRoom) {
+                        MACAW_LOG(LogGame, Warning, "{}", World != nullptr ? Error : "The client lost its game world.");
+                    }
+                    if (!mIsRoomConnection) {
+                        break;
+                    }
+
+                    this->LeaveRoom(LeaveRoom ? Core::FString{} : Error);
+                    continue;
+                }
+                if (!TravelOffer.empty()) {
+                    ShowLoadingFrame("다음 장면을 불러오는 중");
+                    ClearGameWorld();
+                    if (!LoadNetworkScene(TravelOffer, Error)) {
+                        this->LeaveRoom(Error);
+                    }
+                    mTimer.Tick();
+                    continue;
+                }
+                const auto LobbyState{mClientSession.GetLobbyState()};
+                constexpr Uint8 StartFlags{Game::LobbyHostFlag | Game::LobbyCanStartFlag};
+                if (!Minimized && LobbyState && (*LobbyState & StartFlags) == StartFlags && (Input.WasPressed(Core::EKey::Enter, Core::EInputRoute::Game) || (Input.WasPressed(Core::EKey::E, Core::EInputRoute::Game) && IsNearLobbyStart(*World)))) {
+                    mServerConnection->Queue(Game::ENetMessage::StartMatch);
                 }
             }
             if (Minimized) {
@@ -186,6 +235,11 @@ namespace Game {
 
             mEngine.SynchronizeWorld();
             mViewport->Draw();
+            if (mIsRoomConnection && mClientSession.GetLobbyState()) {
+                mMenuDrawList.Clear();
+                mRoomBrowser.DrawLobby(mMenuDrawList, mViewport->GetSize(), mClientSession.GetLobbyState(), mClientSession.GetRoomNotice());
+                mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, mViewport->GetSize());
+            }
 
             if (Capturing && UpdateCapture(false)) {
                 break;
@@ -278,24 +332,45 @@ namespace Game {
             return false;
         }
 
-        Core::FString Scene{mProject.GetStartupScene()};
-        const bool Standalone{Options.mHost.empty()};
-        const bool Loaded{Standalone ? Game::LoadRuntimeWorld(mEngine, mProject, Scene, Engine::ENetMode::Standalone, Error) : LoadNetworkWorld(Options, Scene, Error)};
-        if (!Loaded) {
-            return false;
-        }
-
-        if (!mGameClient.SetWorld(mEngine.GetWorldHandle()) || (Standalone && !mEngine.GetWorld()->BeginPlay())) {
-            Error = "Cannot start the game world";
-
-            return false;
-        }
-
         mViewport = std::make_unique<Engine::FSceneViewport>(&mRenderer, &mGameClient);
+        mPlatform.SetMessageHandler([this](HWND, UINT Message, WPARAM WParam, LPARAM) {
+            if (Message != WM_CHAR || !mRoomBrowser.IsOpen()) {
+                return false;
+            }
+            mRoomBrowser.HandleCharacter(static_cast<wchar_t>(WParam));
+            return true;
+        });
 
-        MACAW_LOG(LogGame, Log, "Game world started from '{}'.", Scene);
+        const bool HasTitle{!mProject.GetMultiplayerLobbyScene().empty()};
+        Core::FString BackgroundError{};
+        auto* Background{HasTitle ? mProject.GetAssets()->LoadTexture("UI/LoadingScreen.png", BackgroundError) : nullptr};
+        const Core::FString Endpoint{std::format("{}:{}", Options.mHost.empty() ? "127.0.0.1" : Options.mHost, Options.mPort)};
+        mRoomBrowser.Initialize(Background, Endpoint, HasTitle);
+        if (HasTitle && mCapture.mDirectory.empty() && (Options.mEditorRoomFlow || mEditorChannel.GetPort() == 0)) {
+            mRoomBrowser.ShowTitle();
+            return true;
+        }
+        if (Options.mHost.empty()) {
+            return StartStandalone(mProject.GetStartupScene(), Error);
+        }
 
-        return true;
+        if (!OpenNetworkConnection(Endpoint, Error)) {
+            return false;
+        }
+        Game::FNetMessage Offer{};
+        if (!WaitForServerMessage(*mServerConnection, {Game::ENetMessage::Welcome, Game::ENetMessage::RoomList}, Offer, Error)) {
+            return false;
+        }
+        if (Offer.mType == Game::ENetMessage::Welcome) {
+            return LoadNetworkScene(Offer.mPayload, Error);
+        }
+
+        mRoomBrowser.ShowRooms();
+        if (mRoomBrowser.SetRooms(Offer.mPayload)) {
+            return true;
+        }
+        Error = "서버에서 잘못된 방 목록을 받았습니다.";
+        return false;
     }
 
     void Game::FGameApplication::SetCaptureOptions(Game::FCaptureOptions Options) {
@@ -407,25 +482,46 @@ namespace Game {
         return Index + 1 >= mCaptureViews.size() && Step % Frames == Frames - 1;
     }
 
-    bool Game::FGameApplication::LoadNetworkWorld(const Game::FLaunchOptions& Options, Core::FString& Scene, Core::FString& Error) {
-        mServerConnection = mNetDriver.Connect(Options.mHost, Options.mPort, Error);
+    bool Game::FGameApplication::StartStandalone(const Core::FString& Scene, Core::FString& Error) {
+        if (!Game::LoadRuntimeWorld(mEngine, mProject, Scene, Engine::ENetMode::Standalone, Error)) {
+            return false;
+        }
+        if (!mGameClient.SetWorld(mEngine.GetWorldHandle()) || !mEngine.GetWorld()->BeginPlay()) {
+            Error = "Cannot start the game world.";
+            return false;
+        }
+        mRoomBrowser.Close();
+        MACAW_LOG(LogGame, Log, "Game world started from '{}'.", Scene);
+        return true;
+    }
+
+    bool Game::FGameApplication::OpenNetworkConnection(std::string_view Endpoint, Core::FString& Error) {
+        Core::FString Host{};
+        std::uint16_t Port{};
+        if (!Game::ParseNetworkEndpoint(Endpoint, Host, Port)) {
+            Error = "서버 주소를 확인해 주세요. 예시 127.0.0.1:7777";
+            return false;
+        }
+        mServerConnection = mNetDriver.Connect(Host, Port, Error);
         if (mServerConnection == nullptr) {
             return false;
         }
 
-        Game::FNetMessage Offer{};
-        mServerConnection->Queue(Game::ENetMessage::Hello, Game::NetProtocolVersion);
-        if (!WaitForServerMessage(*mServerConnection, Game::ENetMessage::Welcome, Offer, Error)) {
+        if (!mServerConnection->Queue(Game::ENetMessage::Hello, Game::NetProtocolVersion)) {
+            Error = "Cannot send the server login request.";
             return false;
         }
+        mConnectedEndpoint = Endpoint;
+        return true;
+    }
 
-        const auto Separator{Offer.mPayload.find('\n')};
-        Scene = Offer.mPayload.substr(0, Separator);
+    bool Game::FGameApplication::LoadNetworkScene(std::string_view Offer, Core::FString& Error) {
+        const Core::FString Scene{Offer.substr(0, Offer.find('\n'))};
         const auto LocalMap{Game::DescribeNetMap(mProject, Scene, Error)};
         if (LocalMap.empty()) {
             return false;
         }
-        if (LocalMap != Offer.mPayload) {
+        if (LocalMap != Offer) {
             Error = "Client map does not match the server map.";
             return false;
         }
@@ -444,8 +540,11 @@ namespace Game {
             return false;
         }
         Game::FNetMessage Joined{};
-        mServerConnection->Queue(Game::ENetMessage::Ready, LocalMap);
-        if (!WaitForServerMessage(*mServerConnection, Game::ENetMessage::Joined, Joined, Error)) {
+        if (!mServerConnection->Queue(Game::ENetMessage::Ready, LocalMap)) {
+            Error = "Cannot confirm the server map.";
+            return false;
+        }
+        if (!WaitForServerMessage(*mServerConnection, {Game::ENetMessage::Joined}, Joined, Error)) {
             return false;
         }
 
@@ -458,9 +557,183 @@ namespace Game {
             Error = "Cannot create the replicated player controller and camera.";
             return false;
         }
+        if (!mGameClient.SetWorld(mEngine.GetWorldHandle())) {
+            Error = "Cannot connect the new game scene.";
+            return false;
+        }
 
-        MACAW_LOG(LogGame, Log, "Joined server with controller {} ({}).", ControllerState.mControllerId.ToString(), ControllerState.mClassName);
+        mRoomBrowser.Close();
+        MACAW_LOG(LogGame, Log, "Joined server scene '{}' with controller {} ({}).", Scene, ControllerState.mControllerId.ToString(), ControllerState.mClassName);
         return true;
+    }
+
+    void Game::FGameApplication::ClearGameWorld() {
+        mPlatform.ReleaseMouseCapture();
+        mGameClient.SetWorld({});
+        const auto Handle{mEngine.GetWorldHandle()};
+        if (Handle.IsValid()) {
+            mEngine.DestroyWorld(Handle);
+        }
+    }
+
+    void Game::FGameApplication::LeaveRoom(Core::FString Reason) {
+        ResetRoomConnection();
+        ClearGameWorld();
+        mRoomBrowser.ShowServer();
+        Core::FString Error{};
+        if (OpenNetworkConnection(mConnectedEndpoint, Error)) {
+            mRoomRequest = Game::ENetMessage::Hello;
+            mRoomDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+            mRoomBrowser.SetStatus(Reason.empty() ? "방 목록을 불러오는 중" : std::move(Reason), true);
+        } else {
+            ResetRoomConnection();
+            mRoomBrowser.SetStatus(std::move(Error));
+        }
+    }
+
+    bool Game::FGameApplication::RunRoomBrowserFrame(Core::FTime DeltaTime, Core::FString& Error) {
+        PollRoomBrowser();
+        if (!mRoomBrowser.IsOpen()) {
+            mTimer.Tick();
+            return true;
+        }
+
+        const Core::FScopedStatFrame StatFrame{};
+        mEngine.Tick(DeltaTime, false);
+        mRenderer.BeginFrame(mPlatform.GetWidth(), mPlatform.GetHeight());
+        if (!mViewport->Resize(mPlatform.GetWidth(), mPlatform.GetHeight())) {
+            Error = "Cannot resize the game viewport.";
+            return false;
+        }
+        mMenuDrawList.Clear();
+        const auto Command{mRoomBrowser.Draw(mMenuDrawList, mViewport->GetSize(), mPlatform.GetInput())};
+        mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, mViewport->GetSize());
+        if (!mRenderer.CopyToBackBuffer(mViewport->GetRenderTarget())) {
+            Error = "Cannot display the game viewport.";
+            return false;
+        }
+        mRenderer.Present();
+        HandleRoomCommand(Command);
+        return true;
+    }
+
+    void Game::FGameApplication::HandleRoomCommand(const Game::FRoomBrowser::FCommand& Command) {
+        using EAction = Game::FRoomBrowser::EAction;
+        Game::ENetMessage Request{};
+        switch (Command.mAction) {
+        case EAction::None:
+            return;
+        case EAction::Quit:
+            PostMessageW(mPlatform.GetWindowHandle(), WM_CLOSE, 0, 0);
+            return;
+        case EAction::Disconnect:
+            ResetRoomConnection();
+            return;
+        case EAction::SinglePlayer: {
+            Core::FString Error{};
+            ResetRoomConnection();
+            ShowLoadingFrame("로비를 불러오는 중");
+            if (!StartStandalone(mProject.GetMultiplayerLobbyScene(), Error)) {
+                mRoomBrowser.ShowTitle();
+                mRoomBrowser.SetStatus(std::move(Error));
+            }
+            mTimer.Tick();
+            return;
+        }
+        case EAction::Connect: {
+            Core::FString Error{};
+            ResetRoomConnection();
+            if (!OpenNetworkConnection(Command.mPayload, Error)) {
+                ResetRoomConnection();
+                mRoomBrowser.SetStatus(std::move(Error));
+                return;
+            }
+            Request = Game::ENetMessage::Hello;
+            break;
+        }
+        case EAction::Refresh:
+            Request = Game::ENetMessage::ListRooms;
+            break;
+        case EAction::Create:
+            Request = Game::ENetMessage::CreateRoom;
+            break;
+        case EAction::Join:
+            Request = Game::ENetMessage::JoinRoom;
+            break;
+        }
+
+        if (Request != Game::ENetMessage::Hello && (mServerConnection == nullptr || !mServerConnection->Queue(Request, Command.mPayload))) {
+            ResetRoomConnection();
+            mRoomBrowser.ShowServer();
+            mRoomBrowser.SetStatus("서버에 요청을 보내지 못했습니다.");
+            return;
+        }
+        mRoomRequest = Request;
+        const bool Entering{Request == Game::ENetMessage::CreateRoom || Request == Game::ENetMessage::JoinRoom};
+        mRoomDeadline = std::chrono::steady_clock::now() + (Request == Game::ENetMessage::CreateRoom ? std::chrono::seconds{60} : std::chrono::seconds{10});
+        mRoomBrowser.SetStatus(Entering ? "방에 입장하는 중" : "방 목록을 불러오는 중", true);
+    }
+
+    void Game::FGameApplication::PollRoomBrowser() {
+        if (mServerConnection == nullptr) {
+            return;
+        }
+        Core::FString Error{};
+        Game::FNetMessage Message{};
+        if (!mServerConnection->Poll()) {
+            Error = "서버 연결이 끊겼습니다.";
+        } else if (!mServerConnection->Read(Message)) {
+            if (mRoomRequest == Game::ENetMessage{} || std::chrono::steady_clock::now() < mRoomDeadline) {
+                return;
+            }
+            Error = "서버가 응답하지 않습니다.";
+        } else if (Message.mType == Game::ENetMessage::RoomList && (mRoomRequest == Game::ENetMessage::Hello || mRoomRequest == Game::ENetMessage::ListRooms)) {
+            if (mRoomBrowser.SetRooms(Message.mPayload)) {
+                mRoomRequest = {};
+                mRoomBrowser.ShowRooms();
+                return;
+            }
+            Error = "서버에서 잘못된 방 목록을 받았습니다.";
+        } else if (Message.mType == Game::ENetMessage::Welcome && (mRoomRequest == Game::ENetMessage::CreateRoom || mRoomRequest == Game::ENetMessage::JoinRoom || mRoomRequest == Game::ENetMessage::Hello)) {
+            mIsRoomConnection = mRoomRequest != Game::ENetMessage::Hello;
+            mRoomRequest = {};
+            ShowLoadingFrame("장면을 불러오는 중");
+            if (LoadNetworkScene(Message.mPayload, Error)) {
+                return;
+            }
+            ClearGameWorld();
+        } else if (Message.mType == Game::ENetMessage::RoomError) {
+            mRoomRequest = {};
+            mRoomBrowser.SetStatus(std::move(Message.mPayload));
+            return;
+        } else {
+            Error = Message.mType == Game::ENetMessage::Rejected ? std::move(Message.mPayload) : Core::FString{"서버의 방 응답을 처리할 수 없습니다."};
+        }
+        ResetRoomConnection();
+        mRoomBrowser.ShowServer();
+        mRoomBrowser.SetStatus(std::move(Error));
+    }
+
+    void Game::FGameApplication::ResetRoomConnection() {
+        mServerConnection.reset();
+        mRoomRequest = {};
+        mIsRoomConnection = false;
+    }
+
+    void Game::FGameApplication::ShowLoadingFrame(const Core::FString& Message) {
+        if (mPlatform.IsMinimized()) {
+            return;
+        }
+        mRenderer.BeginFrame(mPlatform.GetWidth(), mPlatform.GetHeight());
+        if (!mViewport->Resize(mPlatform.GetWidth(), mPlatform.GetHeight())) {
+            return;
+        }
+        mMenuDrawList.Clear();
+        mRoomBrowser.DrawLoading(mMenuDrawList, mViewport->GetSize(), Message);
+        mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, mViewport->GetSize());
+        if (mRenderer.CopyToBackBuffer(mViewport->GetRenderTarget())) {
+            mRenderer.Present();
+        }
     }
 
     /**
