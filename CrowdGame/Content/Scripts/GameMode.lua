@@ -748,6 +748,10 @@ local function UpdateRound(DeltaTime)
 
     -- 마지막 하이더를 마지막 탄환으로 잡은 경우는 헌터 승리가 먼저입니다.
     local Hiders, Hunters, HuntersWithAmmo = CountRoles()
+    if Config.WesternPractice then
+        if Round.TimeLeft <= 0 then Game.StartRound() end
+        return
+    end
     if NetworkAuthority and Hunters == 0 and Hiders == 0 then
         Round.State = "Waiting"
         Round.TimeLeft = Config.TimeLimit

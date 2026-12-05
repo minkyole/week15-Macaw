@@ -271,6 +271,8 @@ namespace Engine {
 		Engine::APlayerController* GetFirstPlayerController() const;
 		bool SetClientPlayerController(Engine::APlayerController* Controller);
 		Engine::AHUD* GetHUD() const;
+        /** @brief Lua 기반 로컬 씬에서 UI를 표시할 HUD가 없으면 생성합니다. */
+        Engine::AHUD* EnsureHUD();
 
         bool HasLuaNetworkGame() const;
         std::optional<Core::FString> CallLuaNetworkGame(const char* Event, Engine::AActor& Pawn, Uint64 PlayerId, std::string_view Action, const FVector& Direction);
