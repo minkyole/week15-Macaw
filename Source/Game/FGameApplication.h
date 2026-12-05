@@ -70,6 +70,7 @@ namespace Game {
          * @return 성공하면 0, 실패하면 1입니다.
          */
         int BakeLandscape(const std::filesystem::path& ProjectFile, const std::filesystem::path& SceneIn, const std::filesystem::path& SceneOut, const Core::FString& HeightmapPath, Int32 ComponentsX, Int32 ComponentsY, float X, float Y);
+        int BakeStaticLighting(const std::filesystem::path& ProjectFile, const std::filesystem::path& ScenePath);
 
     private:
         struct FCaptureView {

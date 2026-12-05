@@ -25,10 +25,10 @@ namespace Renderer {
     Renderer::FDXRenderTarget::~FDXRenderTarget() = default;
 
     /**
-     * @brief 이 타깃의 앞 프레임 깊이로 만든 HZB 기록을 반환합니다.
+     * @brief 이 타깃의 HZB 자원을 반환합니다.
      */
-    Renderer::FHzbHistory& Renderer::FDXRenderTarget::GetHzbHistory() {
-        return mHzbHistory;
+    Renderer::FHzbPyramid& Renderer::FDXRenderTarget::GetHzbPyramid() {
+        return mHzbPyramid;
     }
 
     /**
@@ -100,6 +100,7 @@ namespace Renderer {
         mSceneColor = std::move(SceneColor);
         mPostProcessColor = std::move(PostProcessColor);
         mDepthOfFieldTargets.reset();
+        mHzbPyramid = {};
 
         mWidth = Width;
         mHeight = Height;

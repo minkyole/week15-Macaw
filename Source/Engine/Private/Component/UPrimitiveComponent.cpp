@@ -244,8 +244,21 @@ namespace Engine {
         Proxy.mUVOffset = mUVOffset;
         Proxy.mCastShadow = mCastShadow;
         Proxy.mCastFarShadow = mCastFarShadow;
+        Proxy.mMobility = mBodyInstance.ShouldSimulatePhysics() ? Engine::EComponentMobility::Movable : GetMobility();
         Proxy.mReceiveShadow = mReceiveShadow;
         Proxy.mReceivesDecals = mReceivesDecals;
+    }
+
+    bool Engine::UPrimitiveComponent::SetMobility(Engine::EComponentMobility Mobility) {
+        if (GetMobility() == Mobility) {
+            return true;
+        }
+        if (!Engine::USceneComponent::SetMobility(Mobility)) {
+            return false;
+        }
+
+        MarkRenderStateDirty();
+        return true;
     }
 
     void Engine::UPrimitiveComponent::ResolveRenderTransform(FMatrix& World, FBox& Bounds) const {
@@ -630,10 +643,15 @@ namespace Engine {
      * @brief 바디 인스턴스 설정을 바꾸고 물리 상태를 다시 만듭니다.
      */
     bool Engine::UPrimitiveComponent::SetBodyInstance(const PhysicsRuntime::FBodyInstance& BodyInstance) {
+        const bool SimulationChanged{mBodyInstance.ShouldSimulatePhysics() != BodyInstance.ShouldSimulatePhysics()};
         // 대입은 실제 바디를 해제하므로 물리 상태 표시와 어긋나지 않도록 상태를 먼저 해제하고 다시 만듭니다.
         DestroyPhysicsState();
         mBodyInstance = BodyInstance;
         CreatePhysicsState();
+
+        if (SimulationChanged) {
+            MarkRenderStateDirty();
+        }
 
         return true;
     }
@@ -655,6 +673,7 @@ namespace Engine {
 
         mBodyInstance.SetSimulatePhysics(Simulate);
         RecreatePhysicsState();
+        MarkRenderStateDirty();
     }
 
     /**

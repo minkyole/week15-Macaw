@@ -9,6 +9,26 @@ $RuntimePath = [IO.Path]::GetFullPath($RuntimeDirectory)
 $RedistPath = [IO.Path]::GetFullPath($RedistDirectory)
 $RuntimeConfigurations = @('Release')
 
+function Copy-RuntimeLibrary([IO.FileInfo]$Source) {
+    $DestinationPath = Join-Path $RuntimePath $Source.Name
+    $Destination = Get-Item -LiteralPath $DestinationPath -ErrorAction SilentlyContinue
+
+    if ($Destination -is [IO.FileInfo] -and $Destination.Length -eq $Source.Length) {
+        $Sha256 = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $SourceHash = [Convert]::ToBase64String($Sha256.ComputeHash([IO.File]::ReadAllBytes($Source.FullName)))
+            $DestinationHash = [Convert]::ToBase64String($Sha256.ComputeHash([IO.File]::ReadAllBytes($DestinationPath)))
+            if ($SourceHash -ceq $DestinationHash) {
+                return
+            }
+        } finally {
+            $Sha256.Dispose()
+        }
+    }
+
+    Copy-Item -LiteralPath $Source.FullName -Destination $RuntimePath -Force
+}
+
 if ($Configuration.EndsWith('Debug')) {
     $RuntimeConfigurations += 'Debug'
 }
@@ -26,10 +46,12 @@ foreach ($RuntimeConfiguration in $RuntimeConfigurations) {
             throw "Cannot locate $RuntimePattern in $RuntimeSourcePath"
         }
 
-        Get-ChildItem -LiteralPath $RuntimeSourceDirectory.FullName -File -Filter '*.dll' | Copy-Item -Destination $RuntimePath -Force
+        foreach ($Source in (Get-ChildItem -LiteralPath $RuntimeSourceDirectory.FullName -File -Filter '*.dll')) {
+            Copy-RuntimeLibrary $Source
+        }
     }
 }
 
 if ($Configuration.EndsWith('Debug')) {
-    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32/ucrtbased.dll') -Destination $RuntimePath -Force
+    Copy-RuntimeLibrary (Get-Item -LiteralPath (Join-Path $env:SystemRoot 'System32/ucrtbased.dll'))
 }
