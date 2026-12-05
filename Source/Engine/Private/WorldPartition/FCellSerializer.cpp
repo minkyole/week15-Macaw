@@ -6,6 +6,7 @@
 #include "CoreUObject/Reflection/NewObject.h"
 #include "Engine/AActor.h"
 #include "Engine/FWorldContext.h"
+#include "Engine/FStaticLightmap.h"
 #include "Engine/Navigation/ARecastNavMesh.h"
 #include "Engine/SceneSerializer.h"
 #include "Engine/ULevel.h"
@@ -233,9 +234,13 @@ namespace Engine {
 
 		Core::TArray<Uint8> CombinedPayload{};
 		std::span<const Uint8> OutputBytes{JsonBytes};
+        Core::TArray<Uint8> Lightmap{};
+        if (const auto& StaticLightmap{SourceContext->GetWorld()->GetStaticLightmap()}; StaticLightmap != nullptr && !StaticLightmap->Write(Lightmap, OutError)) {
+            return false;
+        }
 
-		if (!Navigation.empty()) {
-			if (!Engine::FSceneSerializer::BuildPayload(JsonBytes, Navigation, CombinedPayload, OutError)) {
+		if (!Navigation.empty() || !Lightmap.empty()) {
+			if (!Engine::FSceneSerializer::BuildPayload(JsonBytes, Navigation, CombinedPayload, OutError, Lightmap)) {
 				return false;
 			}
 
@@ -268,8 +273,9 @@ namespace Engine {
 		const std::span<const Uint8> RawBytes{reinterpret_cast<const Uint8*>(RawContent.data()), RawContent.size()};
 		std::span<const Uint8> Json{};
 		std::span<const Uint8> Navigation{};
+        std::span<const Uint8> Lightmap{};
 
-		if (!Engine::FSceneSerializer::SplitPayload(RawBytes, Json, Navigation, OutError)) {
+		if (!Engine::FSceneSerializer::SplitPayload(RawBytes, Json, Navigation, OutError, &Lightmap)) {
 			return nullptr;
 		}
 
@@ -307,6 +313,11 @@ namespace Engine {
 			}
 		}
 
+        std::shared_ptr<const Engine::FStaticLightmap> Data{};
+        if (!Engine::FStaticLightmap::Read(Lightmap, Data, OutError)) {
+            return nullptr;
+        }
+        Context->GetWorld()->SetStaticLightmap(std::move(Data));
 		return Context;
 	}
 

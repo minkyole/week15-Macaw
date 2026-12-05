@@ -24,6 +24,7 @@
 namespace Engine {
 
     ULandscapeComponent::ULandscapeComponent() {
+        Engine::USceneComponent::SetMobility(Engine::EComponentMobility::Static);
         SetCollisionPreset(PhysicsRuntime::ECollisionPreset::NoCollision);
     }
 

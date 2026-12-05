@@ -9,6 +9,7 @@
 #include "Core/Math/FMatrix.h"
 #include "Core/Math/FBox.h"
 #include "Engine/FSkeletalMeshSceneProxy.h"
+#include "Engine/FStaticLightmap.h"
 #include "Engine/EPrimitiveType.h"
 #include "Asset/UStaticMesh.h"
 #include "Asset/UMaterial.h"
@@ -68,6 +69,144 @@ namespace Renderer {
      * @brief 객체의 수명을 끝내고 소유한 리소스를 정리합니다.
      */
     Renderer::FScene::~FScene() = default;
+
+    void Renderer::FScene::SetStaticLightmap(const std::shared_ptr<const Engine::FStaticLightmap>& Lightmap) {
+        if (mStaticLightmap == Lightmap) {
+            return;
+        }
+
+        mStaticLightmap = Lightmap;
+        mStaticLightmapView.Reset();
+        mStaticLocalShadowView.Reset();
+        mStaticLocalShadowIndices.clear();
+        if (Lightmap != nullptr) {
+            D3D11_TEXTURE2D_DESC Description{};
+            Description.Width = Lightmap->mWidth;
+            Description.Height = Lightmap->mHeight;
+            Description.MipLevels = 1;
+            Description.ArraySize = 1;
+            Description.Format = DXGI_FORMAT_R8_UNORM;
+            Description.SampleDesc.Count = 1;
+            Description.Usage = D3D11_USAGE_IMMUTABLE;
+            Description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+            D3D11_SUBRESOURCE_DATA Data{};
+            Data.pSysMem = Lightmap->mTexels->data();
+            Data.SysMemPitch = Lightmap->mWidth;
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> Texture{};
+            if (FAILED(mDevice->CreateTexture2D(&Description, &Data, Texture.GetAddressOf())) || FAILED(mDevice->CreateShaderResourceView(Texture.Get(), nullptr, mStaticLightmapView.GetAddressOf()))) {
+                Core::ErrorHandler::Report("Static lighting", "Cannot create the static lightmap texture", Core::ErrorHandler::EErrorLevel::Warning);
+            }
+            if (!Lightmap->mLocalShadows.empty() && !CreateStaticLocalShadowView(*Lightmap)) {
+                Core::ErrorHandler::Report("Static lighting", "Cannot create the baked local shadow texture", Core::ErrorHandler::EErrorLevel::Warning);
+            }
+        }
+
+        for (auto& Primitive : mPrimitives) {
+            if (Primitive.mObjectBuffer.IsCreated()) {
+                UpdateLightmapTransform(Primitive);
+                Primitive.mObjectBuffer.Update(mContext, Primitive.mObjectConstants);
+            }
+        }
+    }
+
+    const Engine::FStaticLightmap* Renderer::FScene::GetStaticLightmap() const {
+        return mStaticLightmapView != nullptr ? mStaticLightmap.get() : nullptr;
+    }
+
+    ID3D11ShaderResourceView* Renderer::FScene::GetStaticLightmapView() const {
+        return mStaticLightmapView.Get();
+    }
+
+    ID3D11ShaderResourceView* Renderer::FScene::GetStaticLocalShadowView() const {
+        return mStaticLocalShadowView.Get();
+    }
+
+    Uint32 Renderer::FScene::GetStaticLocalShadowIndex(const Engine::FLightSceneProxy& Light) const {
+        if (!Light.mCastShadows || Light.mMobility != Engine::EComponentMobility::Stationary || (Light.mType != Engine::ELightType::Point && Light.mType != Engine::ELightType::Rect)) {
+            return 0;
+        }
+        const auto Found{mStaticLocalShadowIndices.find(Light.mId)};
+        if (Found == mStaticLocalShadowIndices.end()) {
+            return 0;
+        }
+        const auto& Baked{mStaticLightmap->mLocalShadows[Found->second]};
+        return Baked.mPosition.DistanceSquared(Light.mPosition) <= 0.000001f && std::abs(Baked.mRadius - Light.mAttenuationRadius.GetBase()) <= 0.001f ? Found->second + 1 : 0;
+    }
+
+    std::size_t Renderer::FScene::GetLightmapResourceBytes() const {
+        const std::size_t DirectionalBytes{mStaticLightmapView != nullptr ? mStaticLightmap->mTexels->size() : 0u};
+        const std::size_t LocalBytes{mStaticLocalShadowView != nullptr ? mStaticLightmap->mLocalDepths->size() * sizeof(std::uint16_t) : 0u};
+        return DirectionalBytes + LocalBytes;
+    }
+
+    bool Renderer::FScene::CreateStaticLocalShadowView(const Engine::FStaticLightmap& Lightmap) {
+        const Uint32 Count{static_cast<Uint32>(Lightmap.mLocalShadows.size())};
+        if (Lightmap.mLocalDepths == nullptr || Count > Engine::MaximumStaticLocalShadows || Lightmap.mLocalDepths->size() != static_cast<std::size_t>(Count) * Engine::StaticLocalShadowTexelCount) {
+            return false;
+        }
+
+        constexpr Uint32 Size{Engine::StaticLocalShadowResolution};
+        D3D11_TEXTURE2D_DESC Description{};
+        Description.Width = Size;
+        Description.Height = Size;
+        Description.MipLevels = 1;
+        Description.ArraySize = Count * Engine::StaticLocalShadowFaces;
+        Description.Format = DXGI_FORMAT_R16_UNORM;
+        Description.SampleDesc.Count = 1;
+        Description.Usage = D3D11_USAGE_IMMUTABLE;
+        Description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        Description.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+
+        Core::TArray<D3D11_SUBRESOURCE_DATA> Faces{Description.ArraySize};
+        for (Index_t Face{}; Face < Faces.size(); ++Face) {
+            Faces[Face].pSysMem = Lightmap.mLocalDepths->data() + Face * Size * Size;
+            Faces[Face].SysMemPitch = Size * sizeof(std::uint16_t);
+        }
+
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> Texture{};
+        D3D11_SHADER_RESOURCE_VIEW_DESC View{};
+        View.Format = Description.Format;
+        View.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBEARRAY;
+        View.TextureCubeArray.MipLevels = 1;
+        View.TextureCubeArray.NumCubes = Count;
+        if (FAILED(mDevice->CreateTexture2D(&Description, Faces.data(), Texture.GetAddressOf())) || FAILED(mDevice->CreateShaderResourceView(Texture.Get(), &View, mStaticLocalShadowView.GetAddressOf()))) {
+            return false;
+        }
+        for (Uint32 Index{}; Index < Count; ++Index) {
+            const auto& Id{Lightmap.mLocalShadows[Index].mLightId};
+            if (Id.IsValid()) {
+                mStaticLocalShadowIndices.emplace(Id, Index);
+            }
+        }
+        return true;
+    }
+
+    void Renderer::FScene::UpdateLightmapTransform(Renderer::FScenePrimitive& Primitive) {
+        auto& Transform{Primitive.mObjectConstants.mLightmapTransform};
+        Transform = {};
+        if (GetStaticLightmap() == nullptr || !Primitive.mProxy->mReceiveShadow || Primitive.mProxy->mMobility != Engine::EComponentMobility::Static) {
+            return;
+        }
+
+        const auto Receiver{mStaticLightmap->mReceivers.find(Primitive.mProxy->mId)};
+        if (Receiver == mStaticLightmap->mReceivers.end() || !Receiver->second.mWorld.Equals(Primitive.mProxy->mWorld, 0.001f)) {
+            return;
+        }
+
+        const auto& Chart{Receiver->second};
+        const auto Factory{Primitive.mProxy->GetVertexFactoryType()};
+        const auto* Mesh{Primitive.mProxy->mMesh.Get()};
+        if (Chart.mLandscape ? Factory != Engine::EVertexFactoryType::Landscape : Factory != Engine::EVertexFactoryType::Static || Mesh == nullptr || Mesh->GetUVChannelCount() < 2) {
+            return;
+        }
+
+        const float Width{static_cast<float>(mStaticLightmap->mWidth)};
+        const float Height{static_cast<float>(mStaticLightmap->mHeight)};
+        const float Range{static_cast<float>(Chart.mSize - Engine::StaticLightmapChartBorder * 2 - 1)};
+        const float Offset{static_cast<float>(Engine::StaticLightmapChartBorder) + 0.5f};
+        Transform = {Range / Width, Range / Height, (static_cast<float>(Chart.mX) + Offset) / Width, (static_cast<float>(Chart.mY) + Offset) / Height};
+    }
 
     /**
      * @brief 컴포넌트 GUID를 키로 높이 안개 프록시를 렌더 장면에 추가하거나 교체합니다.
@@ -445,6 +584,11 @@ namespace Renderer {
         return mMovableCasters;
     }
 
+    const Core::TArray<Index_t>& Renderer::FScene::GetDynamicDirectionalCasters() const {
+        RefreshPrimitiveLists();
+        return mDynamicDirectionalCasters;
+    }
+
     /**
      * @brief 지형이 아닌 움직이는 캐스터의 장면 배열 위치를 반환합니다.
      */
@@ -482,6 +626,7 @@ namespace Renderer {
         constexpr Uint32 LandscapeFlag{1u << 1};
         constexpr Uint32 SkinnedFlag{1u << 2};
         constexpr Uint32 ShadowCasterFlag{1u << 3};
+        constexpr Uint32 DynamicDirectionalCasterFlag{1u << 4};
     }
 
     Uint32 Renderer::FScene::GetListFlags(const Renderer::FScenePrimitive& Primitive) {
@@ -504,6 +649,10 @@ namespace Renderer {
             Flags |= ShadowCasterFlag;
         }
 
+        if (IsShadowDepthCaster(Primitive) && (Proxy.mMobility != Engine::EComponentMobility::Static || (Flags & SkinnedFlag) != 0)) {
+            Flags |= DynamicDirectionalCasterFlag;
+        }
+
         return Flags;
     }
 
@@ -514,6 +663,7 @@ namespace Renderer {
 
         mMovableCasters.clear();
         mMovableNonLandscapeCasters.clear();
+        mDynamicDirectionalCasters.clear();
         mLandscapes.clear();
         mSkinned.clear();
         mShadowCasterCount = 0;
@@ -528,6 +678,10 @@ namespace Renderer {
                 if ((Flags & LandscapeFlag) == 0) {
                     mMovableNonLandscapeCasters.push_back(Index);
                 }
+            }
+
+            if ((Flags & DynamicDirectionalCasterFlag) != 0) {
+                mDynamicDirectionalCasters.push_back(Index);
             }
 
             if ((Flags & LandscapeFlag) != 0) {
@@ -670,6 +824,7 @@ namespace Renderer {
         Renderer::FObjectConstants& Constants{Primitive.mObjectConstants};
         Constants.mWorld = Primitive.mProxy->mWorld;
         Constants.mUVTransform = {Primitive.mProxy->mUVScale.x, Primitive.mProxy->mUVScale.y, Primitive.mProxy->mUVOffset.x, Primitive.mProxy->mUVOffset.y};
+        UpdateLightmapTransform(Primitive);
 
         if (!Constants.mWorld.TryInverse(Constants.mWorldInverse)) {
             Core::ErrorHandler::Fatal("Renderer", "Singular render transform");

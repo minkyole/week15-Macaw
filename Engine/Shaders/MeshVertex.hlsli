@@ -18,6 +18,7 @@ cbuffer ObjectConstants : register(b0) {
      * @brief 텍스처 UV의 배율 XY와 오프셋 ZW입니다.
      */
     float4 UVTransform;
+    float4 LightmapTransform;
 };
 
 #include "ViewConstants.hlsli"
@@ -62,6 +63,11 @@ struct FMeshVertexInput {
      * @brief 배율·오프셋을 적용할 텍스처 좌표입니다.
      */
     float2 mUV : TEXCOORD0;
+
+#if defined(MACAW_STATIC_LIGHTMAP_UV)
+    float2 mLightmapUV : TEXCOORD1;
+    float4 mLightmapTransform : INSTANCE_LIGHTMAP;
+#endif
 
     /**
      * @brief 정점에서 전달하는 RGBA 색상입니다.
@@ -145,6 +151,12 @@ FPixelInput BuildPixelInput(FMeshVertexInput Input) {
     Output.mUV = Input.mUV * ObjectUV.xy + ObjectUV.zw;
     Output.mColor = Input.mColor;
 
+#if defined(MACAW_STATIC_LIGHTMAP_UV)
+    Output.mLightmapUV = saturate(Input.mLightmapUV) * Input.mLightmapTransform.xy + Input.mLightmapTransform.zw;
+#elif defined(MACAW_LANDSCAPE_LIGHTMAP_UV)
+    Output.mLightmapUV = saturate(Input.mUV) * LightmapTransform.xy + LightmapTransform.zw;
+#endif
+
 #if defined(MacawInstanced) && defined(MACAW_PARTICLE_COLOR)
     Output.mColor *= Input.mParticleColor;
 #endif
@@ -156,10 +168,17 @@ FPixelInput BuildPixelInput(FMeshVertexInput Input) {
     Normal = MappedNormal(Normal, Output.mTangent, NormalMapTexture.SampleLevel(MaterialSampler, Output.mUV, 0).xyz);
 #endif
 
+    const float BakedVisibility = {ReadStaticVisibility(Output.mLightmapUV)};
     for (uint Index = {0}; Index < (TileDimensions.w & 0x7fffffffu); ++Index) {
-        FLighting Lighting = {EvaluateLight(Lights[Index], Output.mWorldPosition, Normal)};
-        Output.mDiffuse += Lighting.mDiffuse;
-        Output.mSpecular += Lighting.mSpecular;
+        const FLight Light = {Lights[Index]};
+        const FLighting Lighting = {EvaluateLight(Light, Output.mWorldPosition, Normal)};
+        float Visibility = {BakedVisibility >= 0.0f && Light.mShadowInfo.z > 0.0f ? BakedVisibility : 1.0f};
+        [branch]
+        if (Light.mShadowInfo.w >= 1.0f && (any(Lighting.mDiffuse != 0.0f) || any(Lighting.mSpecular != 0.0f))) {
+            Visibility = ReadStaticLocalVisibility(Light, Output.mWorldPosition, Normal);
+        }
+        Output.mDiffuse += Lighting.mDiffuse * Visibility;
+        Output.mSpecular += Lighting.mSpecular * Visibility;
         Output.mAmbient += Lighting.mAmbient;
     }
 #endif

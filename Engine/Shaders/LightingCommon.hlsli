@@ -6,11 +6,41 @@ static const uint GBufferReceiveShadowsFlag = {1};
 static const uint GBufferPixelLightingFlag = {2};
 
 bool HasGBufferFlag(float Flags, uint Flag) {
-    return ((uint)Flags & Flag) != 0;
+    return ((uint)Flags & Flag) != 0u;
+}
+
+float EncodeStaticVisibility(float Visibility) {
+    return Visibility < 0.0f ? 0.0f : (round(saturate(Visibility) * 255.0f) + 1.0f) * 4.0f;
+}
+
+float DecodeStaticVisibility(float Data) {
+    return ((float)((uint)Data >> 2) - 1.0f) / 255.0f;
 }
 
 #include "MaterialCommon.hlsli"
 #include "LightData.hlsli"
+
+Texture2D<float> StaticLightmap : register(t55);
+TextureCubeArray<float> StaticLocalShadows : register(t56);
+SamplerComparisonState ShadowSampler : register(s1);
+
+float ReadStaticVisibility(float2 UV) {
+    return UV.x > 0.0f && UV.y > 0.0f ? StaticLightmap.SampleLevel(MaterialSampler, UV, 0.0f) : -1.0f;
+}
+
+float ReadStaticLocalVisibility(FLight Light, float3 Position, float3 Normal) {
+    const float3 Offset = {Position - Light.mPositionAndRadius.xyz};
+    const float3 Axes = {abs(Offset)};
+    const float Depth = {max(Axes.x, max(Axes.y, Axes.z))};
+    if (Depth <= 0.0001f) {
+        return 1.0f;
+    }
+
+    const float Incidence = {abs(dot(Normal, normalize(Offset)))};
+    const float Bias = {max(0.008f, Depth * lerp(0.012f, 0.002f, saturate(Incidence)))};
+    const float Reference = {saturate((Depth - Bias) / Light.mPositionAndRadius.w)};
+    return StaticLocalShadows.SampleCmpLevelZero(ShadowSampler, float4(Offset, Light.mShadowInfo.w - 1.0f), Reference);
+}
 
 /**
  * @brief 분리하여 누적하는 RGB 확산·정반사 조명 결과입니다.
@@ -132,11 +162,11 @@ FLighting EvaluateLight(FLight Light, float3 Position, float3 Normal, float3 Amb
     Result.mDiffuse = Radiance * (Attenuation * Diffuse);
 
 #if defined(LIGHTING_MODEL_PHONG) || defined(LIGHTING_MODEL_GOURAUD)
-    float3 V = {SafeNormal(CameraAndLightCount.xyz - Position)};
-    float3 H = {SafeNormal(L + V)};
-    float HalfVectorDeviation = {Light.mFalloffAndCones.w * 0.25f};
-    float SpecularWidthScale = {1.0f + SpecularParameters.y * HalfVectorDeviation * HalfVectorDeviation};
-    float Specular = {Diffuse > 0.0f && SpecularParameters.x > 0.0f ? pow(saturate(dot(Normal, H)), SpecularParameters.y / SpecularWidthScale) * SpecularParameters.x / SpecularWidthScale : 0.0f};
+    const float3 V = {SafeNormal(CameraAndLightCount.xyz - Position)};
+    const float3 H = {SafeNormal(L + V)};
+    const float HalfVectorDeviation = {Light.mFalloffAndCones.w * 0.25f};
+    const float SpecularWidthScale = {1.0f + SpecularParameters.y * HalfVectorDeviation * HalfVectorDeviation};
+    const float Specular = {Diffuse > 0.0f && SpecularParameters.x > 0.0f ? pow(saturate(dot(Normal, H)), SpecularParameters.y / SpecularWidthScale) * SpecularParameters.x / SpecularWidthScale : 0.0f};
     Result.mSpecular = Radiance * (Attenuation * Specular);
 #endif
 

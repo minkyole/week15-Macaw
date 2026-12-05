@@ -67,7 +67,7 @@ namespace Renderer {
             Uint32 mDrawCount{};
         };
 
-        static_assert(sizeof(FDraw) == 20 && offsetof(FInstance, mData) == 32 && sizeof(FInstance) == 192 && sizeof(Renderer::FMeshInstanceData) == 160);
+        static_assert(sizeof(FDraw) == 20 && offsetof(FInstance, mData) == 32 && sizeof(FInstance) == 208 && sizeof(Renderer::FMeshInstanceData) == 176);
 
     public:
         bool CreateShaders(ID3D11Device* Device, std::span<const Uint8> BuildCode, std::span<const Uint8> ReduceCode, std::span<const Uint8> CullCode);

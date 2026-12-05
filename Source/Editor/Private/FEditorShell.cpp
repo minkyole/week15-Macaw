@@ -234,6 +234,14 @@ void FLevelEditorToolkit::FEditorShell::DrawMenu() {
         }
 
         if (ImGui::BeginMenu("Build")) {
+            const bool CanBuild{mToolkit.mContext->CanEditWorld() && !mToolkit.mContext->IsSceneEditActive()};
+            if (ImGui::MenuItem("Bake Static Lighting", nullptr, false, CanBuild)) {
+                mToolkit.mContext->BuildStaticLighting();
+            }
+            if (ImGui::MenuItem("Clear Static Lightmap", nullptr, false, CanBuild)) {
+                mToolkit.mContext->ClearStaticLighting();
+            }
+
             if (ImGui::MenuItem("Build Navigation", nullptr, false, mToolkit.mContext->CanEditWorld() && !mToolkit.mContext->IsSceneEditActive())) {
                 mToolkit.mContext->BuildNavigation();
             }

@@ -704,6 +704,7 @@ namespace Renderer {
         mStats.mGpuBytes += mSpriteRenderer != nullptr ? mSpriteRenderer->GetResourceBytes() : 0;
         mStats.mGpuBytes += mParticleRenderer != nullptr ? mParticleRenderer->GetResourceBytes() : 0;
         mStats.mGpuBytes += mStats.mShadowAtlasBytes;
+        mStats.mGpuBytes += Scene->GetLightmapResourceBytes();
         mStats.mGpuBytes += mMeshInstanceBuffer.GetResourceBytes();
 
         for (const auto& Mesh : mMeshes) {
@@ -2174,13 +2175,20 @@ namespace Renderer {
         const Renderer::FGpuScope Scope{mGpuProfiler.get(), mContext.Get(), GpuLightCulling};
         const auto* Scene{static_cast<const Renderer::FScene*>(Family.mScene)};
 
-        return mLightingResources != nullptr && mLightingResources->Upload(mDevice.Get(), mContext.Get(), Scene->GetLights(), Family.mView, mShadowResources != nullptr ? std::span<const Core::TStaticArray<Uint32, 2>>{mShadowResources->GetLightRanges()} : std::span<const Core::TStaticArray<Uint32, 2>>{});
+        const Core::TStaticArray<ID3D11ShaderResourceView*, 2> Lightmaps{Scene->GetStaticLightmapView(), Scene->GetStaticLocalShadowView()};
+        mContext->VSSetShaderResources(55, static_cast<UINT>(Lightmaps.size()), Lightmaps.data());
+        mContext->PSSetShaderResources(55, static_cast<UINT>(Lightmaps.size()), Lightmaps.data());
+        return mLightingResources != nullptr && mLightingResources->Upload(mDevice.Get(), mContext.Get(), *Scene, Family.mView, mShadowResources != nullptr ? std::span<const Core::TStaticArray<Uint32, 2>>{mShadowResources->GetLightRanges()} : std::span<const Core::TStaticArray<Uint32, 2>>{});
     }
 
     /**
      * @brief 조명과 그림자 샘플링에 사용한 셰이더 리소스 바인딩을 해제합니다.
      */
     void Renderer::FRenderer::FinishLighting() {
+        const Core::TStaticArray<ID3D11ShaderResourceView*, 2> Lightmaps{};
+        mContext->VSSetShaderResources(55, static_cast<UINT>(Lightmaps.size()), Lightmaps.data());
+        mContext->PSSetShaderResources(55, static_cast<UINT>(Lightmaps.size()), Lightmaps.data());
+
         if (mShadowResources != nullptr) {
             mShadowResources->Unbind(mContext.Get());
         }
@@ -2373,7 +2381,7 @@ namespace Renderer {
             ShadowParameters.mRasterizer = mShadowDepthPass->GetRasterizer(Stamp.mBiasPreset, Stamp.mSlopeBiasPreset);
             ShadowParameters.mDirectionalShadowCull = mShadowResources->GetDirectionalShadowCull(Index);
             ShadowParameters.mLandscapeLods = &LandscapeLods;
-            ShadowParameters.mCasterCandidates = mShadowResources->GetTileCasters(Index);
+            ShadowParameters.mCasterCandidates = Cascade && mShadowResources->UsesDynamicCastersOnly(Index) ? &Scene.GetDynamicDirectionalCasters() : mShadowResources->GetTileCasters(Index);
 
             // 정적 캐스터 깊이는 따로 캐시해 블록에 복사하고, 움직이는 캐스터만 매 프레임 그 위에 그립니다.
             // 캐시에 움직이는 캐스터를 넣으면 쉬는 프레임마다 예전 위치의 그림자가 남아 걷는 캐릭터 그림자가 깜빡입니다.
