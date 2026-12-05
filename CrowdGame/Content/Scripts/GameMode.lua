@@ -527,7 +527,7 @@ local function TargetPose(Entry)
     end
     Pose.Rotation = Rotation
     Pose.Location = (Spine and Spine.Location or (ActorPose.Location + Vector.new(0, 0, 0.4)))
-        + Rotation:RotateVector(Vector.new(-0.17, 0, 0))
+        + Rotation:RotateVector(Vector.new(-0.15, 0, 0))
     return Pose
 end
 
@@ -547,7 +547,7 @@ function Game.RequestTarget(Hider, Direction)
         end
     end
     if not Target then return nil end
-    local Decal = World.SpawnDecal("Target_" .. Target.Id, Config.TargetTexture, TargetPose(Target), Vector.new(0.11, 0.25, 0.25))
+    local Decal = World.SpawnDecal("Target_" .. Target.Id, Config.TargetTexture, TargetPose(Target), Vector.new(0.3, 0.25, 0.25))
     if not Decal and not NetworkAuthority then return nil end
     Target.TargetDecal, Target.Targeted, Target.TargetArmLeft = Decal, true, Config.TargetArmTime
     return Target
