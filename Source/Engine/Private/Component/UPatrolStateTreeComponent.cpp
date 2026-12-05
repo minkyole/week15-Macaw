@@ -238,4 +238,59 @@ namespace Engine {
         return mStateTree.SetBoolean(Key, Value);
     }
 
+    bool UPatrolStateTreeComponent::SetBlackboardVector(Uint32 Key, const FVector& Value) {
+        return mStateTree.SetVector(Key, Value);
+    }
+
+    bool UPatrolStateTreeComponent::GetBlackboardBoolean(Uint32 Key) const {
+        return mStateTree.GetBoolean(Key);
+    }
+
+    bool UPatrolStateTreeComponent::StartResidentRoutine() {
+        if (!mRuntimePatrol || mMovement.Get() == nullptr || mPathFollowing.Get() == nullptr) {
+            return false;
+        }
+        FStateTreeDefinition Definition{};
+        Definition.mEntry = 1;
+        Definition.mKeys = {
+            {1, "Destination", EStateTreeKeyType::Vector},
+            {2, "HasDestination", EStateTreeKeyType::Boolean},
+            {3, "UseFacility", EStateTreeKeyType::Boolean},
+            {4, "ActionComplete", EStateTreeKeyType::Boolean},
+            {5, "EventPending", EStateTreeKeyType::Boolean},
+            {6, "Interrupted", EStateTreeKeyType::Boolean},
+            {7, "Carrying", EStateTreeKeyType::Boolean},
+            {8, "SlotReserved", EStateTreeKeyType::Boolean}
+        };
+        using Task = EStateTreeTask;
+        using Trigger = EStateTreeTrigger;
+        using Condition = EStateTreeCondition;
+        // Lua supplies a destination and completes the shared facility operation.
+        // Movement, arrival, cancellation and the next job remain tree transitions.
+        Definition.mStates = {
+            {1, "Choose daily activity", Task::Wait, 0, 0.1f, false, 0, 0,
+                {{1, 2, Trigger::Succeeded, Condition::BooleanTrue, 2}, {2, 1, Trigger::Succeeded}}},
+            {2, "Walk to facility", Task::MoveTo, 1, 0, false, 240, 0,
+                {{3, 8, Trigger::Tick, Condition::BooleanTrue, 6},
+                 {4, 3, Trigger::Succeeded}, {5, 7, Trigger::Failed}}},
+            {3, "Request facility interaction", Task::SetBoolean, 3, 0, true, 480, 0,
+                {{6, 4, Trigger::Succeeded}}},
+            {4, "Use facility", Task::Wait, 0, 0.1f, false, 720, 0,
+                {{7, 8, Trigger::Tick, Condition::BooleanTrue, 6},
+                 {8, 5, Trigger::Succeeded, Condition::BooleanTrue, 4}, {9, 4, Trigger::Succeeded}}},
+            {5, "Release facility", Task::SetBoolean, 3, 0, false, 960, 0,
+                {{10, 6, Trigger::Succeeded}}},
+            {6, "Choose next job", Task::SetBoolean, 2, 0, false, 1200, 0,
+                {{11, 1, Trigger::Succeeded}}},
+            {7, "Retry blocked route", Task::Wait, 0, 0.8f, false, 480, 240,
+                {{12, 5, Trigger::Succeeded}}},
+            {8, "Acknowledge interruption", Task::SetBoolean, 6, 0, false, 720, 240,
+                {{13, 5, Trigger::Succeeded}}}
+        };
+        mPathFollowing->CancelMove();
+        const bool Started{mStateTree.Start(std::make_shared<const FStateTreeDefinition>(std::move(Definition)))};
+        GetPrimaryComponentTick().SetTickEnabled(Started);
+        return Started;
+    }
+
 }

@@ -310,6 +310,17 @@ end
 -- END JUMP MOTION
 
 local function UpdateAnimation()
+    local Cargo = State.mEntry and State.mEntry.WesternCargo
+    if Shared.Western and Cargo and not State.mAction and not Game.IsDown(State.mEntry) and not State.mGunOut then
+        local Path = (State.mSpeed or 0) > 0.1 and "Animations/Farming/holding walk.masset"
+            or "Animations/Farming/holding idle.masset"
+        if State.mWesternCarryAnimation ~= Path then PlayAction(Path, true) end
+        State.mWesternCarryAnimation = Path
+        return
+    elseif State.mWesternCarryAnimation then
+        State.mWesternCarryAnimation = nil
+        if not State.mAction and not Game.IsDown(State.mEntry) then UseGraph() end
+    end
     if State.mAnimMode ~= "Graph" then
         return
     end
@@ -325,6 +336,7 @@ end
 -- 시설 이용과 동작을 끝내고 이동 애니메이션으로 돌아갑니다.
 local function StopAction()
     if State.mEntry then
+        if Shared.Western then Shared.Western.Release(State.mEntry) end
         Game.LeaveFacility(State.mEntry)
         Game.SetAction(State.mEntry, nil)
     end
@@ -864,7 +876,7 @@ local function HiderInput()
         local Target = Game.RequestTarget(State.mEntry)
         Flash(Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
     end
-    if Input.WasPressed(Key.E) then
+    if not Shared.Western and Input.WasPressed(Key.E) then
         FacilityToggle()
     end
 
@@ -1582,6 +1594,19 @@ function Tick(DeltaTime, Snapshot, Replicas)
     local WantsMove = Axis(Key.W, Key.S) ~= 0 or Axis(Key.D, Key.A) ~= 0
     if WantsMove and State.mAction ~= nil then
         StopAction()
+    end
+
+    if Shared.Western then
+        local Animation = Shared.Western.PlayerTick(Entry, Step,
+            WantsMove or not Playing or MenuOpen or State.mGunOut)
+        if Animation then
+            State.mAction = "Facility"
+            if State.mWesternAnimation ~= Animation then PlayAction(Animation, true) end
+        elseif State.mWesternAnimation then
+            State.mAction = nil
+            if not Down then UseGraph() end
+        end
+        State.mWesternAnimation = Animation
     end
 
     local CanMove = not Down and State.mAction == nil and State.mAnimMode ~= "Once" and not MenuOpen

@@ -1,6 +1,7 @@
 #include "FLuaRuntime.h"
 
 #include "Core/Literals/UnitLiterals.h"
+#include "Core/Base/ErrorHandler.h"
 #include "Core/Math/FBox.h"
 #include "Core/Math/FRotator.h"
 #include "Core/Math/FQuat.h"
@@ -15,6 +16,7 @@
 #include "Engine/APlayerController.h"
 #include "Engine/APlayerStart.h"
 #include "Engine/AStaticMeshActor.h"
+#include "Engine/ACameraActor.h"
 #include "Engine/ADecalActor.h"
 #include "Engine/AParticleSystemActor.h"
 #include "Engine/Component/UParticleSystemComponent.h"
@@ -26,6 +28,7 @@
 #include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/UPathFollowingComponent.h"
 #include "Engine/Component/UPatrolStateTreeComponent.h"
+#include "Engine/Component/ULuaScriptComponent.h"
 #include "Engine/Component/UPrimitiveComponent.h"
 #include "Engine/Component/UProjectileMovementComponent.h"
 #include "Engine/Component/USimpleVehicleMovementComponent.h"
@@ -34,9 +37,14 @@
 #include "Engine/Component/UVehicleMovementComponent.h"
 #include "Engine/FWorldHit.h"
 #include "Engine/Navigation/UNavigationSystem.h"
+#include "Engine/Navigation/ARecastNavMesh.h"
+#include "Engine/Landscape/ALandscapeProxy.h"
+#include "Engine/Landscape/ULandscapeComponent.h"
+#include "Engine/MeshPicking.h"
 #include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
 #include "Engine/Animation/UAnimSingleNodeInstance.h"
+#include "Engine/Animation/UAnimGraphInstance.h"
 #include "Engine/UI/UCanvasPanel.h"
 #include "Engine/UI/UImage.h"
 #include "Engine/UI/UTextBlock.h"
@@ -46,6 +54,7 @@
 
 #include "Asset/FAssetManager.h"
 #include "Asset/UTexture2D.h"
+#include "Asset/UStaticMesh.h"
 #include "Core/FilePath.h"
 
 #include <PxMaterial.h>
@@ -54,11 +63,13 @@
 #include <PxShape.h>
 
 #include <cmath>
+#include <exception>
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <limits>
 #include <string>
 #include <tuple>
 
@@ -367,6 +378,30 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     Component["IsPatrolMoving"] = [](const FLuaComponentRef& Ref) {
         const auto* Patrol{CoreUObject::Cast<UPatrolStateTreeComponent>(&Ref.Resolve())};
         return Patrol != nullptr && Patrol->IsPatrolMoving();
+    };
+    Component["StartResidentRoutine"] = [](const FLuaComponentRef& Ref) {
+        auto* Tree{CoreUObject::Cast<UPatrolStateTreeComponent>(&Ref.Resolve())};
+        return Tree != nullptr && Tree->StartResidentRoutine();
+    };
+    Component["SetBlackboardBoolean"] = [](const FLuaComponentRef& Ref, Uint32 Key, bool Value) {
+        auto* Tree{CoreUObject::Cast<UPatrolStateTreeComponent>(&Ref.Resolve())};
+        return Tree != nullptr && Tree->SetBlackboardBoolean(Key, Value);
+    };
+    Component["GetBlackboardBoolean"] = [](const FLuaComponentRef& Ref, Uint32 Key) {
+        const auto* Tree{CoreUObject::Cast<UPatrolStateTreeComponent>(&Ref.Resolve())};
+        return Tree != nullptr && Tree->GetBlackboardBoolean(Key);
+    };
+    Component["SetBlackboardVector"] = [](const FLuaComponentRef& Ref, Uint32 Key, const FVector& Value) {
+        auto* Tree{CoreUObject::Cast<UPatrolStateTreeComponent>(&Ref.Resolve())};
+        return Tree != nullptr && Tree->SetBlackboardVector(Key, Value);
+    };
+    Component["GetStateTreeState"] = [](const FLuaComponentRef& Ref) -> Uint32 {
+        const auto* Tree{CoreUObject::Cast<UPatrolStateTreeComponent>(&Ref.Resolve())};
+        return Tree != nullptr ? Tree->GetStateTree().GetDebugState().mActiveState : 0;
+    };
+    Component["GetStateTreeReason"] = [](const FLuaComponentRef& Ref) -> Core::FString {
+        const auto* Tree{CoreUObject::Cast<UPatrolStateTreeComponent>(&Ref.Resolve())};
+        return Tree != nullptr ? Core::FString{Tree->GetStateTree().GetDebugState().mReason} : Core::FString{};
     };
     Component["SetAnimGraphFloat"] =[](const FLuaComponentRef& Ref, const Core::FString& Name, float Value) {
         auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
@@ -865,6 +900,188 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     };
 
     auto World{Lua.create_named_table("World")};
+    World["GroundPoint"] = [this](const FVector& Near) -> sol::optional<FVector> {
+        if (!Near.IsFinite()) {
+            return sol::nullopt;
+        }
+        const FRay Ray{Near + FVector{0, 0, 128}, FVector{0, 0, -1}};
+        float Closest{std::numeric_limits<float>::max()};
+        bool FoundTerrain{};
+        for (const auto* Level : mWorld.GetActiveLevels()) {
+            for (const auto& Owner : Level->GetActors()) {
+                if (Owner->IsPendingDestroy() || !Owner->IsA<ALandscapeProxy>()) {
+                    continue;
+                }
+                for (const auto& Component : Owner->GetComponents()) {
+                    const auto* Tile{CoreUObject::Cast<ULandscapeComponent>(Component.get())};
+                    if (Tile != nullptr && Tile->Raycast(Ray, Closest)) {
+                        FoundTerrain = true;
+                    }
+                }
+            }
+        }
+        if (!FoundTerrain) {
+            return sol::nullopt;
+        }
+        // Road overlays can sit just above the heightfield. Buildings, stairs,
+        // props and character capsules never participate in ground placement.
+        for (const auto* Level : mWorld.GetActiveLevels()) {
+            for (const auto& Owner : Level->GetActors()) {
+                const auto* MeshActor{CoreUObject::Cast<AStaticMeshActor>(Owner.get())};
+                const auto* Mesh{MeshActor != nullptr ? MeshActor->GetStaticMeshComponent() : nullptr};
+                if (!Owner->IsPendingDestroy() && Mesh != nullptr
+                    && Mesh->GetMeshPath().starts_with("Meshes/WesternDesertTown/Mesh/EnvironmentAssets/SM_Road")) {
+                    RaycastMesh(&Mesh->GetMeshData(), Mesh->GetWorldMatrix(), Ray, Closest);
+                }
+            }
+        }
+        return Ray.mOrigin + Ray.mDirection * Closest + FVector{0, 0, 0.02f};
+    };
+    World["MeshBottomTransform"] = [this](const Core::FString& Path, FTransform Transform) {
+        Core::FString Error{};
+        auto* Assets{mWorld.GetAssets()};
+        const auto* Mesh{Assets != nullptr ? Assets->LoadMesh(Core::FilePath::FromUtf8(Path), Error) : nullptr};
+        if (Mesh == nullptr || !Transform.IsValid()) {
+            throw sol::error{"Cannot align mesh to its support surface: " + Path + " " + Error};
+        }
+        const FBox Bounds{Mesh->GetBounds().Transformed(Transform.ToMatrix())};
+        Transform.mLocation += FVector{
+            Transform.mLocation.x - (Bounds.mMinimum.x + Bounds.mMaximum.x) * 0.5f,
+            Transform.mLocation.y - (Bounds.mMinimum.y + Bounds.mMaximum.y) * 0.5f,
+            Transform.mLocation.z - Bounds.mMinimum.z
+        };
+        return Transform;
+    };
+    Actor["GetStaticMeshPath"] = [](const FActorRef& Ref) -> sol::optional<Core::FString> {
+        const auto* MeshActor{CoreUObject::Cast<AStaticMeshActor>(&Ref.Resolve())};
+        const auto* Mesh{MeshActor != nullptr ? MeshActor->GetStaticMeshComponent() : nullptr};
+        if (Mesh == nullptr || Mesh->GetMeshPath().empty()) {
+            return sol::nullopt;
+        }
+        return Mesh->GetMeshPath();
+    };
+    Actor["GetMeshTopCenter"] = [this](const FActorRef& Ref) -> sol::optional<FVector> {
+        const auto* MeshActor{CoreUObject::Cast<AStaticMeshActor>(&Ref.Resolve())};
+        const auto* Component{MeshActor != nullptr ? MeshActor->GetStaticMeshComponent() : nullptr};
+        auto* Assets{mWorld.GetAssets()};
+        Core::FString Error{};
+        const auto* Mesh{Component != nullptr && Assets != nullptr
+            ? Assets->LoadMesh(Core::FilePath::FromUtf8(Component->GetMeshPath()), Error) : nullptr};
+        if (Mesh == nullptr) {
+            return sol::nullopt;
+        }
+        const auto Bounds{Mesh->GetBounds().Transformed(Component->GetWorldMatrix())};
+        return FVector{(Bounds.mMinimum.x + Bounds.mMaximum.x) * 0.5f,
+                       (Bounds.mMinimum.y + Bounds.mMaximum.y) * 0.5f, Bounds.mMaximum.z};
+    };
+    World["SpawnScriptActor"] = [this](const Core::FString& Name, const Core::FString& ScriptPath) -> sol::optional<FActorRef> {
+        if (mWorld.FindActor(Name) != nullptr || mWorld.GetPersistentLevel() == nullptr) return sol::nullopt;
+        auto Owner{CoreUObject::NewObject<AActor>()};
+        auto Script{CoreUObject::NewObject<ULuaScriptComponent>()};
+        Script->SetName("Script");
+        if (!Owner->SetName(Name) || !Script->SetScriptPath(ScriptPath)
+            || !Owner->AddComponent(std::move(Script))) return sol::nullopt;
+        const auto Handle{CoreUObject::MakeObjectRef<AActor>(Owner)};
+        return mWorld.GetPersistentLevel()->AddActor(std::move(Owner))
+            ? sol::optional<FActorRef>{FActorRef{Handle}} : sol::nullopt;
+    };
+    World["SpawnScriptCharacter"] = [this](const Core::FString& Name, const Core::FString& Model,
+        const FTransform& Transform, const Core::FString& ScriptPath, bool Player) -> sol::optional<FActorRef> {
+        if (mWorld.FindActor(Name) != nullptr || !Transform.mLocation.IsFinite()
+            || mWorld.GetPersistentLevel() == nullptr || mWorld.GetAssets() == nullptr) return sol::nullopt;
+        auto Owner{CoreUObject::NewObject<AActor>()};
+        Owner->SetName(Name);
+        auto Capsule{CoreUObject::NewObject<UCapsuleComponent>()};
+        Capsule->SetName("CapsuleComponent");
+        Capsule->SetCapsuleSize(0.30_m, 0.90_m);
+        Capsule->SetHiddenInGame(true);
+        Capsule->SetCollisionPreset(PhysicsRuntime::ECollisionPreset::BlockAll);
+        auto* Root{Capsule.get()};
+        if (!Owner->AddComponent(std::move(Capsule)) || !Owner->SetRootComponent(Root)) return sol::nullopt;
+        auto Mesh{CoreUObject::NewObject<USkeletalMeshComponent>()};
+        Mesh->SetName("SkeletalMeshComponent");
+        Mesh->SetCollisionEnabled(false);
+        const auto Base{"Characters/" + Model + "/" + Model};
+        if (!Mesh->SetMeshPath(Base + ".masset") || !Mesh->SetSkeletonPath(Base + "_Skeleton.masset")) return sol::nullopt;
+        if (Player) {
+            if (!Mesh->SetAnimClass("UAnimGraphInstance")) return sol::nullopt;
+            auto* Graph{CoreUObject::Cast<UAnimGraphInstance>(Mesh->GetAnimInstance())};
+            if (Graph == nullptr || !Graph->SetAnimGraph("Animation/AG_Player.masset")) return sol::nullopt;
+        }
+        auto* Visual{Mesh.get()};
+        if (!Owner->AddComponent(std::move(Mesh)) || !Visual->SetAttachParent(Root)) return sol::nullopt;
+        Visual->SetTransform(FTransform{FVector{0, 0, -0.9f}, FQuat{FRotator{0, -90, 0}}, FVector{1, 1, 1}});
+        if (!Owner->SetActorTransform(Transform)) return sol::nullopt;
+        auto Script{CoreUObject::NewObject<ULuaScriptComponent>()};
+        Script->SetName("Script");
+        if (!Script->SetScriptPath(ScriptPath) || !Owner->AddComponent(std::move(Script))) return sol::nullopt;
+        const auto Handle{CoreUObject::MakeObjectRef<AActor>(Owner)};
+        if (!mWorld.GetPersistentLevel()->AddActor(std::move(Owner))) return sol::nullopt;
+        if (Player) mWorld.SetInputTarget(Handle.Get());
+        return FActorRef{Handle};
+    };
+    World["SpawnCamera"] = [this](const Core::FString& Name) -> sol::optional<FActorRef> {
+        if (mWorld.FindActor(Name) != nullptr) return sol::nullopt;
+        auto* Camera{mWorld.SpawnActor(ACameraActor::StaticClass())};
+        if (Camera == nullptr || !Camera->SetName(Name)) return sol::nullopt;
+        return FActorRef{CoreUObject::MakeObjectRef(Camera)};
+    };
+    World["BuildNavigation"] = [this](const FVector& Minimum, const FVector& Maximum,
+        sol::optional<sol::table> ExcludedActors) -> std::tuple<bool, Core::FString> {
+        struct FCollisionRestore {
+            UPrimitiveComponent* mComponent{};
+            PhysicsRuntime::ECollisionPreset mPreset{};
+            PhysicsRuntime::ECollisionEnabled mMode{};
+        };
+        struct FScopedCollisionRestore {
+            Core::TArray<FCollisionRestore> mComponents{};
+            ~FScopedCollisionRestore() {
+                for (const auto& Value : mComponents) {
+                    Value.mComponent->SetCollisionEnabled(Value.mMode);
+                    Value.mComponent->SetCollisionPreset(Value.mPreset);
+                }
+            }
+        } Restore{};
+        try {
+            if (!Minimum.IsFinite() || !Maximum.IsFinite() || Minimum.x >= Maximum.x
+                || Minimum.y >= Maximum.y || Minimum.z >= Maximum.z) {
+                return {false, "Navigation bounds are invalid"};
+            }
+            auto* Navigation{mWorld.GetSubsystem<UNavigationSystem>()};
+            if (Navigation == nullptr) return {false, "Navigation subsystem is unavailable"};
+            if (ExcludedActors) {
+                for (std::size_t Index{1}; Index <= ExcludedActors->size(); ++Index) {
+                    const auto Ref{ExcludedActors->get<FActorRef>(Index)};
+                    for (const auto& Component : Ref.Resolve().GetComponents()) {
+                        auto* Primitive{CoreUObject::Cast<UPrimitiveComponent>(Component.get())};
+                        if (Primitive == nullptr) continue;
+                        if (std::any_of(Restore.mComponents.begin(), Restore.mComponents.end(),
+                            [Primitive](const FCollisionRestore& Value) { return Value.mComponent == Primitive; })) {
+                            continue;
+                        }
+                        Restore.mComponents.push_back({Primitive, Primitive->GetBodyInstance().GetCollisionPreset(),
+                            Primitive->GetCollisionEnabled()});
+                        Primitive->SetCollisionEnabled(PhysicsRuntime::ECollisionEnabled::NoCollision);
+                    }
+                }
+            }
+            auto* NavMesh{CoreUObject::Cast<ARecastNavMesh>(Navigation->GetDefaultNavData())};
+            if (NavMesh == nullptr) {
+                NavMesh = CoreUObject::Cast<ARecastNavMesh>(mWorld.SpawnActor(ARecastNavMesh::StaticClass()));
+            }
+            if (NavMesh == nullptr) return {false, "Cannot create a Recast navigation mesh"};
+            Core::FString Error{};
+            const bool Built{NavMesh->BuildNavigation({FBox{Minimum, Maximum}}, Error)};
+            return {Built, std::move(Error)};
+        } catch (const std::exception& Error) {
+            return {false, "Navigation build exception: " + Core::FString{Error.what()}};
+        }
+    };
+    World["EnsureHUD"] = [this]() { return mWorld.EnsureHUD() != nullptr; };
+    World["ReportWarning"] = [this](const Core::FString& Message) {
+        Core::ErrorHandler::Report("Scene Gameplay", mWorld.GetName() + ": " + Message,
+            Core::ErrorHandler::EErrorLevel::Warning);
+    };
     World["GetName"] = [this]() { return mWorld.GetName(); };
     World["FindActor"] = [this](const Core::FString& Name) -> sol::optional<FActorRef> {
         if (auto* Found{mWorld.FindActor(Name)}) {
@@ -960,11 +1177,7 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
         return Path.mPoints.back();
     };
-    Actor["AddClientBillboardText"] = [this](const FActorRef& Ref, const FVector& Offset) -> sol::optional<FLuaComponentRef> {
-        if (mWorld.GetNetMode() != Engine::ENetMode::Client) {
-            return sol::nullopt;
-        }
-
+    const auto AddBillboardText = [](const FActorRef& Ref, const FVector& Offset) -> sol::optional<FLuaComponentRef> {
         auto& Owner{Ref.Resolve()};
         auto Marker{CoreUObject::NewObject<Engine::UBillboardTextComponent>()};
         if (!Marker || Owner.GetRootComponent() == nullptr) {
@@ -973,12 +1186,18 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
         auto* Component{Marker.get()};
         Marker->SetName("NetworkMarker");
-        Marker->SetTransform({Offset, FQuat{}, FVector{1.0f, 1.0f, 1.0f}});
+        Marker->SetTransform({Owner.GetActorLocation() + Offset, FQuat{}, FVector{1.0f, 1.0f, 1.0f}});
         if (!Owner.AddComponent(std::move(Marker)) || !Component->SetAttachParent(Owner.GetRootComponent())) {
             return sol::nullopt;
         }
 
         return FLuaComponentRef{Component};
+    };
+    Actor["AddBillboardText"] = AddBillboardText;
+    Actor["AddClientBillboardText"] = [this, AddBillboardText](const FActorRef& Ref,
+        const FVector& Offset) -> sol::optional<FLuaComponentRef> {
+        return mWorld.GetNetMode() == Engine::ENetMode::Client
+            ? AddBillboardText(Ref, Offset) : sol::nullopt;
     };
     World["Raycast"] = [this](const FVector& Origin, const FVector& Direction, const sol::optional<FActorRef>& Ignored) {
         return mWorld.Raycast(Origin, Direction, Ignored ? &Ignored->Resolve() : nullptr);
