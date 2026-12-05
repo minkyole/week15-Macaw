@@ -18,7 +18,15 @@ namespace Game {
         PlayerControllerState,
         OwnerMoveState,
         GameAction,
-        GameSnapshot
+        GameSnapshot,
+        RoomList,
+        ListRooms,
+        CreateRoom,
+        JoinRoom,
+        RoomError,
+        LobbyState,
+        StartMatch,
+        Travel
     };
 
     struct FNetMessage {

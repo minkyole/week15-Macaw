@@ -657,7 +657,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayControls() {
         mPauseButton.SetEnabled(!MultiplayerActive);
         mPauseButton.Draw(0.0f);
     } else {
-        const char* StartTooltip{Options.mConnectToServer ? "설정한 서버에 접속 (Alt+P)" : Options.mMultiplayer ? "저장된 현재 레벨로 멀티플레이 실행 (Alt+P)" : "PIE 실행 (Alt+P)"};
+        const char* StartTooltip{Options.mConnectToServer ? "설정한 서버에 접속 (Alt+P)" : Options.mRoomServer ? "로컬 서버에서 타이틀부터 실행 (Alt+P)" : Options.mMultiplayer ? "저장된 현재 레벨로 멀티플레이 실행 (Alt+P)" : "PIE 실행 (Alt+P)"};
         const char* PlayTooltip{Paused ? (Simulating ? "시뮬레이션 재개" : "PIE 재개") : CanStart ? StartTooltip : "현재 상태에서는 플레이 세션을 시작할 수 없습니다"};
 
         mPlayButton.SetEnabled(Paused || CanStart);
@@ -707,6 +707,8 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     FPlayInEditorSession::FOptions Options{mToolkit.mPlaySession->GetOptions()};
     const bool LocalMultiplayer{Options.mMultiplayer && !Options.mConnectToServer};
     const bool EditorPlay{!Options.mMultiplayer && !Options.mConnectToServer};
+    const auto* Project{mToolkit.mContext->GetProject()};
+    const bool SupportsRoomFlow{Project != nullptr && !Project->GetMultiplayerLobbyScene().empty()};
     bool Changed{};
 
     ImGui::BeginDisabled(mToolkit.mPlaySession->IsActive() || mToolkit.mPlaySession->IsMultiplayerActive());
@@ -715,6 +717,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     if (ImGui::MenuItem("Editor Viewport", nullptr, EditorPlay && !Options.mNewWindow)) {
         Options.mMultiplayer = false;
         Options.mConnectToServer = false;
+        Options.mRoomServer = false;
         Options.mNewWindow = false;
         Changed = true;
     }
@@ -722,14 +725,16 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     if (ImGui::MenuItem("New Editor Window", nullptr, EditorPlay && Options.mNewWindow)) {
         Options.mMultiplayer = false;
         Options.mConnectToServer = false;
+        Options.mRoomServer = false;
         Options.mNewWindow = true;
         Changed = true;
     }
 
-    if (ImGui::MenuItem("Multiplayer (Dedicated Server)", nullptr, LocalMultiplayer && !Options.mListenServer)) {
+    if (ImGui::MenuItem("Multiplayer (Dedicated Server)", nullptr, LocalMultiplayer && !Options.mListenServer && !Options.mRoomServer)) {
         Options.mMultiplayer = true;
         Options.mConnectToServer = false;
         Options.mListenServer = false;
+        Options.mRoomServer = false;
         Options.mClientCount = std::max(Options.mClientCount, 1u);
         Changed = true;
     }
@@ -738,6 +743,16 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
         Options.mMultiplayer = true;
         Options.mConnectToServer = false;
         Options.mListenServer = true;
+        Options.mRoomServer = false;
+        Changed = true;
+    }
+
+    if (ImGui::MenuItem("Local Room Server", nullptr, Options.mRoomServer, SupportsRoomFlow)) {
+        Options.mMultiplayer = true;
+        Options.mConnectToServer = false;
+        Options.mListenServer = false;
+        Options.mRoomServer = true;
+        Options.mClientCount = std::max(Options.mClientCount, 2u);
         Changed = true;
     }
 
@@ -745,6 +760,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     if (ImGui::MenuItem("Connect to Server", nullptr, Options.mConnectToServer)) {
         Options.mMultiplayer = false;
         Options.mConnectToServer = true;
+        Options.mRoomServer = false;
         Changed = true;
     }
     ImGui::PopItemFlag();
@@ -794,7 +810,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
             Options.mClientCount = static_cast<Uint32>(ClientCount);
             Changed = true;
         }
-        ImGui::TextDisabled("Uses the saved version of the current level");
+        ImGui::TextDisabled("%s", Options.mRoomServer ? "Starts each client at the title with a local server" : "Uses the saved version of the current level");
     }
 
     ImGui::BeginDisabled(Options.mMultiplayer || Options.mConnectToServer);
@@ -848,7 +864,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
         mToolkit.mSettings->MarkDirty();
     }
 
-    if (Options.mMultiplayer && !Options.mConnectToServer) {
+    if (Options.mMultiplayer && !Options.mConnectToServer && !Options.mRoomServer) {
         ImGui::TextUnformatted("Show Server Debug Drawing");
         ImGui::SameLine();
         if (ImGui::Checkbox("##ServerDebugDrawing", &Options.mServerDebugDrawing)) {
