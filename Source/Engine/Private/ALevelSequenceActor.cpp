@@ -19,6 +19,13 @@
 namespace Engine {
 
     /**
+     * @brief 시퀀스를 재생하도록 액터 Tick을 켭니다.
+     */
+    Engine::ALevelSequenceActor::ALevelSequenceActor() {
+        GetPrimaryActorTick().SetCanEverTick(true);
+    }
+
+    /**
      * @brief 액터의 기본 컴포넌트를 생성하고 루트 컴포넌트를 정합니다.
      */
     bool Engine::ALevelSequenceActor::InitializeDefaultComponents() {

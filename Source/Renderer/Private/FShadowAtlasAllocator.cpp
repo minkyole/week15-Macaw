@@ -7,6 +7,7 @@
 #include "Core/Types.h"
 #include "FShadowAtlasAllocator.h"
 
+#include <algorithm>
 #include <bit>
 
 namespace Renderer {
@@ -31,14 +32,15 @@ namespace Renderer {
      */
     void Renderer::FShadowAtlasAllocator::Reset() {
         mNodes.clear();
-        mNodes.push_back({{0, 0, mSize}});
+        mUndo.clear();
+        mNodes.push_back({{0, 0, mSize}, {}, mSize});
     }
 
     /**
-     * @brief 요청한 크기의 비어 있는 정사각형 아틀라스 영역을 할당합니다.
+     * @brief 크기를 검증한 뒤 빈 공간이 있으면 루트부터 빈 블록을 찾습니다.
      */
     std::optional<Renderer::FShadowAtlasBlock> Renderer::FShadowAtlasAllocator::Allocate(Uint32 Size) {
-        if (Size == 0 || Size > mSize || !std::has_single_bit(Size)) {
+        if (Size == 0 || Size > mSize || !std::has_single_bit(Size) || mNodes[0].mLargestFree < Size) {
             return std::nullopt;
         }
 
@@ -46,44 +48,77 @@ namespace Renderer {
     }
 
     /**
-     * @brief 지정한 노드에서 빈 영역을 찾고 필요하면 사분할하여 할당합니다.
+     * @brief 현재 노드 수와 되돌리기 기록 수를 지점으로 반환합니다.
+     */
+    Renderer::FShadowAtlasAllocator::FCheckpoint Renderer::FShadowAtlasAllocator::Checkpoint() const {
+        return {mNodes.size(), mUndo.size()};
+    }
+
+    /**
+     * @brief 기록을 뒤에서부터 되돌린 뒤 지점 이후에 만든 노드를 지웁니다.
+     */
+    void Renderer::FShadowAtlasAllocator::Rollback(const FCheckpoint& Point) {
+        while (mUndo.size() > Point.mUndoCount) {
+            mNodes[mUndo.back().mIndex] = mUndo.back().mNode;
+            mUndo.pop_back();
+        }
+
+        mNodes.resize(Point.mNodeCount);
+    }
+
+    /**
+     * @brief 노드의 바뀌기 전 값을 기록합니다.
+     */
+    void Renderer::FShadowAtlasAllocator::RecordUndo(Index_t Index) {
+        mUndo.push_back({Index, mNodes[Index]});
+    }
+
+    /**
+     * @brief 빈 공간이 있는 첫 자식으로 내려가 할당하고, 돌아오며 하위 트리의 가장 큰 빈 블록을 갱신합니다.
+     * @details 호출하는 쪽은 이 노드의 mLargestFree가 Size 이상일 때만 부릅니다. 자식을 0~3 순서로 보고
+     *          빈 공간이 있는 첫 자식을 고르므로, 꽉 찬 하위 트리까지 모두 내려가던 예전 탐색과 같은 블록을 고릅니다.
      */
     std::optional<Renderer::FShadowAtlasBlock> Renderer::FShadowAtlasAllocator::AllocateNode(Index_t Index, Uint32 Size) {
-        const FNode Node{mNodes[Index]};
+        RecordUndo(Index);
 
-        if (Node.mOccupied || Node.mBlock.mSize < Size) {
-            return std::nullopt;
-        }
+        if (!mNodes[Index].mSplit) {
+            const Renderer::FShadowAtlasBlock Block{mNodes[Index].mBlock};
 
-        if (Node.mSplit) {
-            for (Index_t Child : Node.mChildren) {
-                const auto Block{AllocateNode(Child, Size)};
+            if (Block.mSize == Size) {
+                mNodes[Index].mOccupied = true;
+                mNodes[Index].mLargestFree = 0;
 
-                if (Block.has_value()) {
-                    return Block;
-                }
+                return Block;
             }
 
-            return std::nullopt;
+            const Uint32 Half{Block.mSize / 2};
+            const Index_t First{static_cast<Index_t>(mNodes.size())};
+
+            for (Uint32 Child{}; Child < 4; ++Child) {
+                mNodes.push_back({{Block.mX + (Child & 1) * Half, Block.mY + (Child >> 1) * Half, Half}, {}, Half});
+            }
+
+            mNodes[Index].mChildren = {First, First + 1, First + 2, First + 3};
+            mNodes[Index].mSplit = true;
         }
 
-        if (Node.mBlock.mSize == Size) {
-            mNodes[Index].mOccupied = true;
+        std::optional<Renderer::FShadowAtlasBlock> Result{};
+        Uint32 LargestFree{};
 
-            return Node.mBlock;
+        // 자식 할당이 mNodes에 노드를 추가하면 배열이 재할당되므로, 자식 인덱스를 먼저 복사해 둡니다.
+        const Core::TStaticArray<Index_t, 4> Children{mNodes[Index].mChildren};
+
+        for (const Index_t Child : Children) {
+            if (!Result.has_value() && mNodes[Child].mLargestFree >= Size) {
+                Result = AllocateNode(Child, Size);
+            }
+
+            LargestFree = std::max(LargestFree, mNodes[Child].mLargestFree);
         }
 
-        const Uint32 Half{Node.mBlock.mSize / 2};
-        const Index_t First{static_cast<Index_t>(mNodes.size())};
+        mNodes[Index].mLargestFree = LargestFree;
 
-        mNodes[Index].mChildren = {First, First + 1, First + 2, First + 3};
-        mNodes[Index].mSplit = true;
-
-        for (Uint32 Child{}; Child < 4; ++Child) {
-            mNodes.push_back({{Node.mBlock.mX + (Child & 1) * Half, Node.mBlock.mY + (Child >> 1) * Half, Half}});
-        }
-
-        return AllocateNode(First, Size);
+        return Result;
     }
 
 }

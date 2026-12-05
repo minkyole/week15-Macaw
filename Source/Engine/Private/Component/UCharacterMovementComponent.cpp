@@ -40,7 +40,9 @@ namespace Engine {
 		}
 	}
 
-	UCharacterMovementComponent::UCharacterMovementComponent() = default;
+	UCharacterMovementComponent::UCharacterMovementComponent() {
+		GetPrimaryComponentTick().SetCanEverTick(true);
+	}
 
 	UCharacterMovementComponent::~UCharacterMovementComponent() = default;
 

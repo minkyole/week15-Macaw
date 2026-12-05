@@ -2326,15 +2326,20 @@ namespace Renderer {
         bool HasLandscape{};
         bool HasLandscapeHoles{};
 
-        for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
-            const Engine::EVertexFactoryType FactoryType{Primitive.GetVertexFactoryType()};
-            HasSkinned |= FactoryType == Engine::EVertexFactoryType::Skinned;
-            HasSkinCached |= FactoryType == Engine::EVertexFactoryType::SkinCached;
-            HasLandscape |= FactoryType == Engine::EVertexFactoryType::Landscape && Primitive.mLandscapeHoleMask == nullptr;
-            HasLandscapeHoles |= Primitive.mLandscapeHoleMask != nullptr;
+        // 그림자 맵이 없으면 깊이 셰이더가 필요 없습니다. 스키닝·스킨 캐시 정점은 스키닝 목록에만, 구멍 마스크는 지형에만 있으므로 두 목록만 봅니다.
+        if (!Maps.empty()) {
+            const auto& Primitives{Scene.GetPrimitives()};
 
-            if (HasSkinned && HasSkinCached && HasLandscape && HasLandscapeHoles) {
-                break;
+            for (const Index_t Index : Scene.GetSkinnedPrimitives()) {
+                const Engine::EVertexFactoryType FactoryType{Primitives[Index].GetVertexFactoryType()};
+                HasSkinned |= FactoryType == Engine::EVertexFactoryType::Skinned;
+                HasSkinCached |= FactoryType == Engine::EVertexFactoryType::SkinCached;
+            }
+
+            for (const Index_t Index : Scene.GetLandscapePrimitives()) {
+                const bool Holes{Primitives[Index].mLandscapeHoleMask != nullptr};
+                HasLandscape |= !Holes;
+                HasLandscapeHoles |= Holes;
             }
         }
 
@@ -2367,7 +2372,7 @@ namespace Renderer {
                 CascadeScope.reset();
             }
 
-            const Renderer::FShadowTileStamp Stamp{mShadowResources->MakeTileStamp(Index, DepthShaderRevision, LandscapeLods.mShadowRevision)};
+            const Renderer::FShadowTileStamp Stamp{mShadowResources->MakeTileStamp(Index, DepthShaderRevision, mShadowResources->GetTileLandscapeSignature(Index, Scene, LandscapeLods))};
 
             if (mShadowResources->IsTileCurrent(Index, Stamp)) {
                 ++mStats.mShadowCachedTiles;
@@ -2380,13 +2385,14 @@ namespace Renderer {
             ShadowParameters.mRasterizer = mShadowDepthPass->GetRasterizer(Stamp.mBiasPreset, Stamp.mSlopeBiasPreset);
             ShadowParameters.mDirectionalShadowCull = mShadowResources->GetDirectionalShadowCull(Index);
             ShadowParameters.mLandscapeLods = &LandscapeLods;
+            ShadowParameters.mCasterCandidates = mShadowResources->GetTileCasters(Index);
 
             // 정적 캐스터 깊이는 따로 캐시해 블록에 복사하고, 움직이는 캐스터만 매 프레임 그 위에 그립니다.
             // 캐시에 움직이는 캐스터를 넣으면 쉬는 프레임마다 예전 위치의 그림자가 남아 걷는 캐릭터 그림자가 깜빡입니다.
             if (mShadowResources->UsesStaticCache(Index) && DepthPipeline != nullptr) {
                 mShadowResources->BindDepth(mContext.Get(), Index);
 
-                if (mShadowResources->NeedsStaticRedraw(Index, DepthShaderRevision, LandscapeLods.mShadowRevision)) {
+                if (mShadowResources->NeedsStaticRedraw(Index, DepthShaderRevision)) {
                     Renderer::FMeshPassParameters StaticParameters{ShadowParameters};
                     StaticParameters.mTarget = mShadowResources->GetStaticTarget(mDevice.Get(), Index);
                     StaticParameters.mCasterMobility = Renderer::EShadowCasterMobility::Static;
@@ -2396,7 +2402,7 @@ namespace Renderer {
                         mContext->ClearDepthStencilView(StaticParameters.mTarget.mDepth, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
 
                         if (DrawMeshPass(*mShadowDepthPass, Scene, Family, StaticParameters)) {
-                            mShadowResources->CommitStaticCascade(Index, DepthShaderRevision, LandscapeLods.mShadowRevision);
+                            mShadowResources->CommitStaticCascade(Index, DepthShaderRevision);
                             RedrawnStaticCascades.Add(1.0);
                         }
                     }
@@ -2458,7 +2464,7 @@ namespace Renderer {
 
         Core::TArray<Renderer::FMeshDrawCommand> Commands{};
         Uint32 Primitives{};
-        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives, Parameters.mCasterMobility)};
+        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives, Parameters.mCasterMobility, Parameters.mCasterCandidates)};
 
         if (Built) {
             const bool Wireframe{OpaquePass && Family.mViewMode == Engine::EViewMode::Wireframe};

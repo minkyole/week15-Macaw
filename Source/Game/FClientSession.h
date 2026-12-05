@@ -43,7 +43,9 @@ namespace Game {
 
     public:
         bool Start(Engine::UWorld& World, const Game::FPlayerControllerState& State);
-        bool Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& Error);
+        bool Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& TravelOffer, Core::FString& Error);
+        std::optional<Uint8> GetLobbyState() const;
+        const Core::FString& GetRoomNotice() const;
 
     private:
         bool ApplyPawnBunch(Engine::UWorld& World, const Game::FPawnBunch& Bunch);
@@ -70,6 +72,8 @@ namespace Game {
         std::deque<Game::FClientSession::FPendingMove> mPendingMoves{};
         Core::TArray<Game::FPlayerMove> mUnsentMoves{};
         Core::FString mGameSnapshot{};
+        Core::FString mRoomNotice{};
+        std::optional<Uint8> mLobbyState{};
         FVector mLastMoveDirection{};
         FVector mOwnerPresentationOffset{};
         Core::FGuid mServerControllerId{Core::FGuid::Null()};

@@ -17,6 +17,7 @@
 #include "Engine/FSceneViewFamily.h"
 #include "Asset/UTexture2D.h"
 #include "Core/Math/FBox.h"
+#include "Core/GuidHash.h"
 #include "RenderCore/FRenderStats.h"
 #include "RenderCore/FShadowAtlasView.h"
 #include "RenderCore/FShadowSettings.h"
@@ -30,6 +31,7 @@ namespace Renderer {
 
     class FScene;
     class FViewVisibility;
+    struct FLandscapeViewLods;
 
     /**
      * @brief 그림자 샘플링에 필요한 광원 행렬과 아틀라스·캐스케이드 정보입니다.
@@ -143,7 +145,6 @@ namespace Renderer {
             Core::TStaticArray<FVector4, 2> mDepthConstants{};
             Core::FRevision mStaticCasters{};
             Uint64 mDepthShaderRevision{};
-            Core::FRevision mLandscapeRevision{};
             std::unique_ptr<Asset::UTexture2D> mDepth{};
         };
 
@@ -155,6 +156,22 @@ namespace Renderer {
             Core::FRevision mSceneCasters{};
             FMatrix mViewProjection{};
             Uint64 mSignature{};
+        };
+
+        /**
+         * @brief 점·스포트 광원 하나의 구와 겹치는 그림자 깊이 캐스터 후보입니다.
+         * @details 정적 캐스터 후보는 장면의 정적 캐스터 배치나 광원 구가 바뀔 때만 다시 모으고, 움직이는 캐스터는 매 프레임 장면의 움직이는 캐스터 목록에서만 다시 고릅니다.
+         *          그래서 캐릭터 포즈가 바뀌어도 광원마다 장면 전체를 다시 훑지 않습니다.
+         */
+        struct FLightCasters {
+            Core::FRevision mStaticLayout{}; ///< mStatic을 모을 때의 FScene::GetStaticCasterLayoutRevision 값입니다.
+            FVector mCenter{};
+            float mRadius{};
+            Core::TArray<Index_t> mStatic{}; ///< 구와 겹치는 정적 캐스터의 장면 배열 위치입니다.
+            Core::FRevision mLandscapeLayout{}; ///< mLandscape를 모을 때의 FScene::GetLandscapeLayoutRevision 값입니다.
+            Core::TArray<Index_t> mLandscape{}; ///< 구와 겹치는 지형 캐스터의 장면 배열 위치이며, 타일의 지형 LOD 서명을 만들 때 씁니다.
+            Core::TArray<Index_t> mAll{}; ///< 이번 프레임의 정적·움직이는 후보를 합쳐 오름차순으로 정렬한 위치입니다.
+            Uint64 mLastFrame{}; ///< 마지막으로 쓴 mFrameNumber이며 오래 쓰지 않은 광원을 지울 때 봅니다.
         };
 
     public:
@@ -212,7 +229,17 @@ namespace Renderer {
          * @param[in] DepthShaderRevision 깊이를 그릴 깊이 전용 정점 셰이더의 리비전입니다.
          * @return 블록, 광원 행렬, 캐스터와 셰이더의 리비전, 바이어스 프리셋을 묶은 스탬프입니다.
          */
-        Renderer::FShadowTileStamp MakeTileStamp(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeLodRevision) const;
+        Renderer::FShadowTileStamp MakeTileStamp(Index_t Index, Uint64 DepthShaderRevision, Uint64 LandscapeLods) const;
+
+        /**
+         * @brief 점·스포트 광원 타일의 절두체에 든 그림자 캐스터 지형 컴포넌트의 그림자 리비전을 섞은 서명을 반환합니다.
+         * @details 장면 어딘가의 지형 LOD가 바뀌어도, 이 타일이 그리는 지형의 LOD가 그대로면 서명이 같아 캐시를 유지합니다.
+         * @param[in] Index GetMaps 기준 그림자 맵 인덱스입니다.
+         * @param[in] Scene 지형 프록시 경계를 조회할 렌더 장면입니다.
+         * @param[in] LandscapeLods 이번 뷰의 지형 LOD와 컴포넌트별 그림자 리비전입니다.
+         * @return 지형 LOD 서명이며, 방향광 캐스케이드나 후보를 모으지 않은 타일은 0입니다.
+         */
+        Uint64 GetTileLandscapeSignature(Index_t Index, const Renderer::FScene& Scene, const Renderer::FLandscapeViewLods& LandscapeLods) const;
 
         /**
          * @brief 아틀라스 타일이 이미 같은 입력으로 그려져 있는지 검사합니다.
@@ -263,6 +290,12 @@ namespace Renderer {
         void BindDepth(ID3D11DeviceContext* Context, Index_t Index) const;
 
         /**
+         * @brief 점·스포트 광원 타일이 그릴 수 있는 캐스터 후보(광원 구와 겹치는 그림자 깊이 캐스터)의 장면 배열 위치를 오름차순으로 반환합니다.
+         * @details 깊이 패스가 장면 전체 대신 이 목록만 돌게 하려고 씁니다. 방향광 캐스케이드나 후보를 모으지 않은 타일은 nullptr입니다.
+         */
+        const Core::TArray<Index_t>* GetTileCasters(Index_t Index) const;
+
+        /**
          * @brief 이 그림자 맵이 정적 캐스터 깊이 캐시와 움직이는 캐스터로 나눠 그리는 캐스케이드인지 반환합니다.
          */
         bool UsesStaticCache(Index_t Index) const;
@@ -270,9 +303,8 @@ namespace Renderer {
         /**
          * @brief 정적 캐스터 깊이를 이번 프레임에 다시 그려야 하는지 반환합니다.
          * @param[in] DepthShaderRevision 깊이 셰이더 리비전이며 바뀌면 예전 깊이를 쓰지 않습니다.
-         * @param[in] LandscapeRevision 지형 그림자 LOD 리비전이며 바뀌면 예전 깊이를 쓰지 않습니다.
          */
-        bool NeedsStaticRedraw(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision) const;
+        bool NeedsStaticRedraw(Index_t Index, Uint64 DepthShaderRevision) const;
 
         /**
          * @brief 정적 캐스터 깊이 텍스처를 필요하면 만들고, 그 안의 타일 영역 타깃을 반환합니다.
@@ -283,7 +315,7 @@ namespace Renderer {
         /**
          * @brief 정적 캐스터 깊이를 다시 그렸음을 기록합니다.
          */
-        void CommitStaticCascade(Index_t Index, Uint64 DepthShaderRevision, Core::FRevision LandscapeRevision);
+        void CommitStaticCascade(Index_t Index, Uint64 DepthShaderRevision);
 
         /**
          * @brief 아틀라스 블록에 복사할 정적 캐스터 깊이의 셰이더 리소스 뷰입니다.
@@ -321,11 +353,12 @@ namespace Renderer {
          */
         /**
          * @brief 점·스포트 광원 타일마다 절두체 안 캐스터들의 해시를 계산합니다.
-         * @details 장면 캐스터 개정과 뷰 투영이 지난번과 같은 광원은 이전 해시를 재사용하고, 달라진 광원만 장면을 훑습니다.
+         * @details 광원마다 캐스터 후보(FLightCasters)를 먼저 갱신하고, 장면 캐스터 개정과 뷰 투영이 지난번과 같은 광원은 이전 해시를 재사용합니다.
+         *          해시는 장면 전체가 아니라 후보만 훑습니다.
          */
         void UpdateCasterSignatures(const Renderer::FScene& Scene);
 
-        static bool AffectsView(const Engine::FLightSceneProxy& Light, std::span<const FBox> Receivers, std::span<const FBox> Casters);
+        static bool AffectsView(const Engine::FLightSceneProxy& Light, std::span<const FBox> Receivers, std::span<const FBox> StaticCasters, std::span<const FBox> MovableCasters);
 
         /**
          * @brief 구성한 그림자 맵의 샘플링 정보를 GPU 구조화 버퍼에 업로드합니다.
@@ -394,6 +427,22 @@ namespace Renderer {
          * @brief 타일별로 마지막에 계산한 캐스터 해시입니다.
          */
         Core::TMap<Renderer::FShadowTileKey, FCasterSignature, Renderer::FShadowTileKeyHash> mCasterSignatures{};
+
+        /**
+         * @brief 점·스포트 광원별 캐스터 후보입니다.
+         */
+        Core::TMap<Core::FGuid, FLightCasters, Core::FGuidHash> mLightCasters{};
+
+        /**
+         * @brief 움직이지 않는 그림자 캐스터의 경계이며, 지역광이 화면에 영향을 주는지 판정할 때 씁니다.
+         * @details 매 프레임 장면 전체를 훑지 않도록 mStaticCasterBoundsLayout이 바뀔 때만 다시 모읍니다.
+         */
+        Core::TArray<FBox> mStaticCasterBounds{};
+
+        /**
+         * @brief mStaticCasterBounds를 모을 때의 FScene::GetStaticCasterLayoutRevision 값입니다.
+         */
+        Core::FRevision mStaticCasterBoundsLayout{};
 
         /**
          * @brief 방향광 캐스케이드 번호별로 마지막에 그린 상태입니다.

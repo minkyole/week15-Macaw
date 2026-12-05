@@ -18,6 +18,7 @@ namespace Engine {
      */
     Engine::URotationMovementComponent::URotationMovementComponent()
 		: mRotationRate{0_deg, 90_degps * 1_s, 0_deg} {
+        GetPrimaryComponentTick().SetCanEverTick(true);
     }
 
     /**

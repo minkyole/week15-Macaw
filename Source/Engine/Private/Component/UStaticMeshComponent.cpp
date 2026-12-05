@@ -51,6 +51,7 @@ namespace Engine {
         if (mPrimitive != Type) {
             mPrimitive = Type;
             mPrimitiveBodySetup.reset();
+            Engine::UWorld::MarkRaycastStructureChanged();
 
             MarkRenderStateDirty();
             RecreatePhysicsState();
@@ -148,6 +149,7 @@ namespace Engine {
 
         if (mStaticMesh != Mesh) {
             mStaticMesh = Mesh;
+            Engine::UWorld::MarkRaycastStructureChanged();
 
             MarkRenderStateDirty();
             RecreatePhysicsState();

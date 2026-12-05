@@ -15,6 +15,7 @@ namespace Engine {
 
 	USpringArmComponent::USpringArmComponent() {
 		SetTickGroup(Engine::ETickingGroup::PostPhysics);
+		GetPrimaryComponentTick().SetCanEverTick(true);
 	}
 
 	USpringArmComponent::~USpringArmComponent() = default;

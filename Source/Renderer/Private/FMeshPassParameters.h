@@ -74,6 +74,11 @@ namespace Renderer {
          */
         EShadowCasterMobility mCasterMobility{EShadowCasterMobility::All};
 
+        /**
+         * @brief nullptr가 아니면 장면 전체 대신 이 장면 배열 위치(오름차순)만 그립니다. 점·스포트 광원 그림자 타일이 광원 구와 겹치는 캐스터만 넘깁니다.
+         */
+        const Core::TArray<Index_t>* mCasterCandidates{};
+
         // BeginRenderingViewFamily()가 소유하는 테이블을 패스들이 공유합니다.
         const FLandscapeViewLods* mLandscapeLods{};
 

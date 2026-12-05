@@ -62,8 +62,9 @@ namespace Editor {
 
     bool FPlayInEditorSession::SetOptions(const FOptions& Options) {
         const bool MissingDedicatedClient{Options.mMultiplayer && !Options.mListenServer && Options.mClientCount == 0};
+        const bool InvalidRoomMode{Options.mRoomServer && (!Options.mMultiplayer || Options.mConnectToServer || Options.mListenServer)};
         const bool InvalidRemoteOptions{Options.mRemoteServerPort == 0 || Options.mRemoteServerPort > 65535 || Options.mRemoteClientCount == 0 || Options.mRemoteClientCount > Editor::MaxMultiplayerPlayClients};
-        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || MissingDedicatedClient || Options.mClientCount > Editor::MaxMultiplayerPlayClients || InvalidRemoteOptions) {
+        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || MissingDedicatedClient || Options.mClientCount > Editor::MaxMultiplayerPlayClients || InvalidRemoteOptions || InvalidRoomMode) {
             return false;
         }
 
@@ -93,6 +94,11 @@ namespace Editor {
 
 		if (Mode == EMode::Play && mOptions.mConnectToServer) {
 			return mContext->GetProject() != nullptr;
+		}
+
+		if (Mode == EMode::Play && mOptions.mRoomServer) {
+			const auto* Project{mContext->GetProject()};
+			return Project != nullptr && !Project->GetMultiplayerLobbyScene().empty();
 		}
 
 		if (mViewport == nullptr || mContext->IsSceneEditActive() || !mContext->CanEditWorld() || mContext->GetWorld()->GetPersistentLevel() == nullptr || mViewport->GetClient()->GetGizmo().IsDragging()) {
@@ -552,7 +558,7 @@ namespace Editor {
     }
 
     bool Editor::FPlayInEditorSession::CanInspectServer() const {
-        return IsMultiplayerActive() && !mOptions.mConnectToServer;
+        return IsMultiplayerActive() && !mOptions.mConnectToServer && !mOptions.mRoomServer;
     }
 
     void Editor::FPlayInEditorSession::SetInspectingServer(bool Inspect) {
@@ -602,8 +608,16 @@ namespace Editor {
 
     bool Editor::FPlayInEditorSession::StartMultiplayer() {
         Core::FString Error{};
-        const auto Scene{GetSavedMultiplayerScene(Error)};
         const Engine::FProject& Project{*mContext->GetProject()};
+        if (mOptions.mRoomServer) {
+            const auto Scene{Project.ResolveMultiplayerScene({})};
+            if (!mMultiplayerSession->Start(Project.GetFilePath(), Scene, mOptions.mClientCount, false, 0, Error, true)) {
+                mContext->AddLog(Error);
+                return false;
+            }
+            return true;
+        }
+        const auto Scene{GetSavedMultiplayerScene(Error)};
         const auto ScenePath{Scene.empty() ? std::filesystem::path{} : Project.GetAssets()->ResolvePath(Core::FilePath::FromUtf8(Scene), Error)};
         if (ScenePath.empty() || !mMultiplayerSession->Start(Project.GetFilePath(), Scene, mOptions.mClientCount, mOptions.mServerDebugDrawing, 0, Error)) {
             mContext->AddLog(Error);

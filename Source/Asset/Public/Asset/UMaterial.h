@@ -132,6 +132,13 @@ namespace Asset {
         Core::FRevision GetBlendModeRevision() const;
 
         /**
+         * @brief 어느 머티리얼이든 블렌드 방식이 마지막으로 바뀐 리비전을 반환합니다.
+         * @details 그림자 캐시가 캐스터 머티리얼을 매 프레임 하나씩 훑지 않고 이 값 하나로 블렌드 변경을 감지합니다. 관계없는 머티리얼의 변경에도 캐시를 버리지만, 블렌드 변경은 편집 중에만 드뭅니다.
+         * @return 마지막 블렌드 변경 리비전이며, 변경이 없었으면 무효 번호입니다.
+         */
+        static Core::FRevision GetLatestBlendModeRevision();
+
+        /**
          * @brief Content 기준 기본색 텍스처 경로를 반환합니다.
          * @return 이 객체가 보관하는 값의 참조입니다.
          */
@@ -373,6 +380,11 @@ namespace Asset {
         Asset::UTexture2D* GetReflectionTexture() const;
 
     private:
+        /**
+         * @brief 이 머티리얼과 전역 블렌드 변경 리비전을 새 번호로 올립니다.
+         */
+        void MarkBlendModeChanged();
+
         void DeferTextureResolution(Asset::FAssetManager& Assets);
         void InvalidateTextureResolution();
         void CancelTextureRequests() const;

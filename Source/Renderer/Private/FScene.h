@@ -164,9 +164,24 @@ namespace Renderer {
          * @brief 그림자 깊이 결과에 영향을 주는 캐스터 상태의 리비전을 반환합니다.
          * @details 그림자를 드리우는 메시 프리미티브의 추가·제거·변환·프록시 교체를 반영합니다.
          * 캐시에 올라간 메시 에셋은 내용이 바뀌지 않으므로, 메시가 바뀌는 경우는 프록시 교체뿐입니다.
+         * 머티리얼 블렌드 변경은 캐스터를 하나씩 훑지 않고 UMaterial::GetLatestBlendModeRevision으로 반영합니다.
          * @return 캐스터 상태가 바뀔 때마다 커지는 리비전입니다.
          */
         Core::FRevision GetCasterRevision() const;
+
+        /**
+         * @brief 정적 캐스터(IsMovableCaster가 false인 캐스터)의 배열 위치나 경계가 바뀔 수 있는 변경마다 커지는 리비전입니다.
+         * @details 종류별 목록을 다시 모았거나(추가·제거·소속 변경·첫 이동) 정적 캐스터 프록시를 교체했을 때 바뀝니다. 머티리얼 블렌드 변경은 넣지 않습니다.
+         *          광원마다 정적 캐스터 후보를 기억해 두고, 이 값이 그대로면 장면을 다시 훑지 않으려고 씁니다.
+         */
+        Core::FRevision GetStaticCasterLayoutRevision() const;
+
+        /**
+         * @brief 지형 프리미티브의 배열 위치나 경계가 바뀔 수 있는 변경마다 커지는 리비전입니다.
+         * @details 종류별 목록을 다시 모았거나 지형 프록시를 추가·교체·이동했을 때 바뀝니다.
+         *          지형은 모핑 때문에 움직이는 캐스터로 분류되지만 위치는 그대로이므로, 광원마다 지형 후보를 기억해 두고 이 값이 그대로면 다시 훑지 않으려고 씁니다.
+         */
+        Core::FRevision GetLandscapeLayoutRevision() const;
 
         /**
          * @brief 그림자 깊이 패스가 그리는 캐스터인지 검사합니다. 파티클은 깊이 패스에서 빠지므로 제외합니다.
@@ -182,8 +197,38 @@ namespace Renderer {
         static bool IsMovableCaster(const Renderer::FScenePrimitive& Primitive);
 
         /**
+         * @brief IsMovableCaster가 true인 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
+         * @details 움직이는 캐스터만 그리는 그림자 패스가 장면 전체를 돌지 않게 하려고 씁니다. 추가·제거, 목록 소속이 바뀐 교체, 첫 이동 뒤 처음 부를 때 다시 모읍니다.
+         */
+        std::span<const Index_t> GetMovableCasters() const;
+
+        /**
+         * @brief GetMovableCasters 중 지형을 뺀 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
+         * @details 실제로 위치나 포즈가 바뀌는 캐스터만 매 프레임 거르려고 씁니다. 지형은 GetLandscapeLayoutRevision으로 따로 다룹니다.
+         */
+        std::span<const Index_t> GetMovableNonLandscapeCasters() const;
+
+        /**
+         * @brief 지형 정점 방식 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
+         * @details 지형 LOD 준비와 그림자 패스의 정점 방식 조사가 장면 전체를 돌지 않게 하려고 씁니다.
+         */
+        std::span<const Index_t> GetLandscapePrimitives() const;
+
+        /**
+         * @brief 스키닝 프록시(FindSkinnedProxy가 nullptr가 아닌) 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
+         * @details 스킨 캐시 출력은 이 목록의 프리미티브에만 있으므로 스킨 캐시 갱신과 정점 방식 조사가 이 목록만 봅니다.
+         */
+        std::span<const Index_t> GetSkinnedPrimitives() const;
+
+        /**
+         * @brief IsShadowCaster가 true인 프리미티브 개수를 반환합니다.
+         */
+        Uint32 GetShadowCasterCount() const;
+
+        /**
          * @brief 정적 캐스터(IsMovableCaster가 false인 캐스터)의 추가·제거·교체·머티리얼 블렌드 변경을 반영한 리비전입니다.
          * @details 움직이는 캐릭터의 포즈·위치 변화로는 바뀌지 않으므로, 정적 캐스터만 그린 그림자 깊이를 재사용할지 판단하는 데 씁니다.
+         *          장면을 훑지 않도록 머티리얼 블렌드 변경은 UMaterial::GetLatestBlendModeRevision으로 반영합니다.
          * @param[out] StaticCasterCount nullptr가 아니면 정적 캐스터 개수를 받습니다.
          */
         Core::FRevision GetStaticCasterRevision(Uint32* StaticCasterCount = nullptr) const;
@@ -224,6 +269,17 @@ namespace Renderer {
          * @return 그림자를 드리우는 메시 프리미티브이면 true입니다.
          */
         static bool IsShadowCaster(const Engine::FPrimitiveSceneProxy& Proxy);
+
+        /**
+         * @brief 프리미티브가 어느 종류별 목록에 들어가는지 비트로 반환합니다.
+         * @details 교체 전후 값이 같으면 목록을 다시 모으지 않습니다. 스켈레탈 메시는 프레임마다 프록시를 교체하므로 이 비교가 없으면 매 프레임 장면 전체를 다시 돕니다.
+         */
+        static Uint32 GetListFlags(const Renderer::FScenePrimitive& Primitive);
+
+        /**
+         * @brief mPrimitiveListsDirty면 종류별 목록과 캐스터 개수를 장면 한 번 순회로 다시 모읍니다.
+         */
+        void RefreshPrimitiveLists() const;
 
     private:
 
@@ -276,6 +332,46 @@ namespace Renderer {
         Core::TMap<Core::FGuid, Index_t, Core::FGuidHash> mIndices{};
 
         /**
+         * @brief IsMovableCaster가 true인 프리미티브의 장면 배열 위치이며, mPrimitiveListsDirty면 다음 조회 때 다시 모읍니다.
+         */
+        mutable Core::TArray<Index_t> mMovableCasters{};
+
+        /**
+         * @brief mMovableCasters 중 지형이 아닌 프리미티브의 장면 배열 위치입니다.
+         */
+        mutable Core::TArray<Index_t> mMovableNonLandscapeCasters{};
+
+        /**
+         * @brief 지형 프리미티브의 장면 배열 위치입니다.
+         */
+        mutable Core::TArray<Index_t> mLandscapes{};
+
+        /**
+         * @brief 스키닝 프록시 프리미티브의 장면 배열 위치입니다.
+         */
+        mutable Core::TArray<Index_t> mSkinned{};
+
+        /**
+         * @brief IsShadowCaster가 true인 프리미티브 개수입니다.
+         */
+        mutable Uint32 mShadowCasterCount{};
+
+        /**
+         * @brief 움직이지 않는 그림자 캐스터 개수입니다.
+         */
+        mutable Uint32 mStaticCasterCount{};
+
+        /**
+         * @brief 종류별 목록을 마지막으로 다시 모은 리비전입니다. 목록의 배열 위치가 바뀌었을 수 있음을 알립니다.
+         */
+        mutable Core::FRevision mPrimitiveListsRevision{};
+
+        /**
+         * @brief 프리미티브 추가·제거, 목록 소속이 바뀐 교체, 첫 이동 뒤 종류별 목록을 다시 모아야 하면 true입니다.
+         */
+        mutable bool mPrimitiveListsDirty{true};
+
+        /**
          * @brief 소비 전 누적된 객체 상수 버퍼 갱신 수입니다.
          */
         mutable Uint32 mTransformUpdates{};
@@ -294,6 +390,11 @@ namespace Renderer {
          * @brief 정적 캐스터가 추가·제거·교체되거나 처음 움직여 동적으로 바뀔 때 새로 받는 리비전입니다.
          */
         Core::FRevision mStaticCasterRevision{Core::FRevision::Next()};
+
+        /**
+         * @brief 지형 프리미티브가 추가·제거·교체되거나 움직일 때 새로 받는 리비전입니다.
+         */
+        Core::FRevision mLandscapeRevision{Core::FRevision::Next()};
     };
 
 }

@@ -208,7 +208,7 @@ namespace Asset {
         mGraphRevision = Core::FRevision::Next();
 
         if (PreviousBlendMode != GetBlendMode()) {
-            mBlendModeRevision = Core::FRevision::Next();
+            MarkBlendModeChanged();
         }
 
         return true;
@@ -296,7 +296,7 @@ namespace Asset {
         }
 
         if (PreviousBlendMode != GetBlendMode()) {
-            mBlendModeRevision = Core::FRevision::Next();
+            MarkBlendModeChanged();
         }
 
         return true;
@@ -319,7 +319,7 @@ namespace Asset {
         mBlendMode = BlendMode == Asset::EBlendMode::Opaque && mBaseColor.w != 1.0f ? Asset::EBlendMode::Translucent : BlendMode;
 
         if (PreviousBlendMode != GetBlendMode()) {
-            mBlendModeRevision = Core::FRevision::Next();
+            MarkBlendModeChanged();
         }
 
         return true;
@@ -327,6 +327,22 @@ namespace Asset {
 
     Core::FRevision Asset::UMaterial::GetBlendModeRevision() const {
         return mBlendModeRevision;
+    }
+
+    namespace {
+        /**
+         * @brief 어느 머티리얼이든 마지막으로 블렌드 방식이 바뀐 리비전입니다. 렌더링은 한 스레드에서만 읽고 씁니다.
+         */
+        Core::FRevision GLatestBlendModeRevision{};
+    }
+
+    Core::FRevision Asset::UMaterial::GetLatestBlendModeRevision() {
+        return GLatestBlendModeRevision;
+    }
+
+    void Asset::UMaterial::MarkBlendModeChanged() {
+        mBlendModeRevision = Core::FRevision::Next();
+        GLatestBlendModeRevision = mBlendModeRevision;
     }
 
     /**

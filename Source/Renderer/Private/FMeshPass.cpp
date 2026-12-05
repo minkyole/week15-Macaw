@@ -134,7 +134,7 @@ namespace Renderer {
     /**
      * @brief 패스 정책으로 프리미티브를 선별하고 파이프라인·머티리얼·메시 순으로 정렬된 드로 목록을 만듭니다.
      */
-    bool Renderer::FMeshPass::BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives, Renderer::EShadowCasterMobility CasterMobility) {
+    bool Renderer::FMeshPass::BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives, Renderer::EShadowCasterMobility CasterMobility, const Core::TArray<Index_t>* Candidates) {
         Commands.clear();
 
         Primitives = 0;
@@ -154,11 +154,12 @@ namespace Renderer {
         const Renderer::FViewFrustum Frustum{ViewProjection};
 
         const auto AddPrimitive{[&](const Renderer::FScenePrimitive& Primitive) {
-            if (Primitive.mProxy->mText.has_value() || Primitive.mProxy->mSprite.has_value() || !Includes(Primitive, Family)) {
+            // 정적·움직이는 캐스터 패스는 대부분이 반대쪽 캐스터이므로 이 검사로 먼저 걸러 가상 호출을 줄입니다.
+            if (CasterMobility != Renderer::EShadowCasterMobility::All && Renderer::FScene::IsMovableCaster(Primitive) != (CasterMobility == Renderer::EShadowCasterMobility::Movable)) {
                 return;
             }
 
-            if (CasterMobility != Renderer::EShadowCasterMobility::All && Renderer::FScene::IsMovableCaster(Primitive) != (CasterMobility == Renderer::EShadowCasterMobility::Movable)) {
+            if (Primitive.mProxy->mText.has_value() || Primitive.mProxy->mSprite.has_value() || !Includes(Primitive, Family)) {
                 return;
             }
 
@@ -233,6 +234,20 @@ namespace Renderer {
             const auto& ScenePrimitives{Scene.GetPrimitives()};
 
             for (const Index_t Index : Visibility->GetDrawnPrimitives()) {
+                AddAnyPrimitive(ScenePrimitives[Index]);
+            }
+        } else if (Candidates != nullptr) {
+            // 점·스포트 광원 타일은 광원 구와 겹치는 캐스터 후보만 봅니다. 후보는 오름차순이라 명령 순서가 장면 전체를 돌 때와 같습니다.
+            const auto& ScenePrimitives{Scene.GetPrimitives()};
+
+            for (const Index_t Index : *Candidates) {
+                AddAnyPrimitive(ScenePrimitives[Index]);
+            }
+        } else if (CasterMobility == Renderer::EShadowCasterMobility::Movable) {
+            // 움직이는 캐스터 패스는 장면 대부분인 정적 캐스터를 건너뛰고 미리 모은 목록만 돕니다.
+            const auto& ScenePrimitives{Scene.GetPrimitives()};
+
+            for (const Index_t Index : Scene.GetMovableCasters()) {
                 AddAnyPrimitive(ScenePrimitives[Index]);
             }
         } else {

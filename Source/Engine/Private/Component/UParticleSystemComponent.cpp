@@ -36,6 +36,7 @@ namespace Engine {
     Engine::UParticleSystemComponent::UParticleSystemComponent() {
         // 에디터 월드에서도 배치한 자리에서 미리 보이도록 Tick합니다.
         SetEditorTickable(true);
+        GetPrimaryComponentTick().SetCanEverTick(true);
     }
 
     Engine::UParticleSystemComponent::~UParticleSystemComponent() = default;
