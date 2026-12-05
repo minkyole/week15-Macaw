@@ -465,15 +465,16 @@ namespace Renderer {
             mSplitStaticCasters = StaticCasters >= MinimumStaticCasters;
         }
 
-        const auto& Primitives{Scene.GetPrimitives()};
+        const auto Primitives{Scene.GetPrimitiveVisibilityData()};
+
         if (Visibility != nullptr && !Visibility->Matches(Family.mView.mViewProjection)) {
             Visibility = nullptr;
         }
 
         const Renderer::FViewFrustum Frustum{Family.mView.mViewProjection};
         const auto IsReceiverInView{[&](Index_t Index) {
-            const Engine::FPrimitiveSceneProxy& Proxy{*Primitives[Index].mProxy};
-            return !Proxy.mSprite.has_value() && !Proxy.mText.has_value() && Proxy.mReceiveShadow && (Visibility != nullptr ? Visibility->IsInFrustum(Index) : Frustum.Intersects(Proxy.mBounds));
+            const auto& Primitive{Primitives[Index]};
+            return Primitive.ReceivesShadow() && (Visibility != nullptr ? Visibility->IsInFrustum(Index) : Frustum.Intersects(Primitive.GetBounds()));
         }};
 
         // 방향광은 뷰에 수신자와 캐스터가 하나씩만 있으면 되므로, 경계 배열은 지역광이 처음 물을 때만 모읍니다.
@@ -491,11 +492,6 @@ namespace Renderer {
             return *HasReceiverInView;
         }};
 
-        // 영향 판정의 캐스터는 깊이 패스와 달리 파티클도 포함합니다(FScene::IsShadowCaster와 같은 조건).
-        const auto IsBoundsCaster{[](const Engine::FPrimitiveSceneProxy& Proxy) {
-            return Proxy.mCastShadow && !Proxy.mSprite.has_value() && !Proxy.mText.has_value();
-        }};
-
         bool BoundsCollected{};
         const auto CollectBounds{[&] {
             if (BoundsCollected) {
@@ -506,11 +502,13 @@ namespace Renderer {
 
             // 움직이지 않는 캐스터의 경계는 배치가 바뀔 때만 다시 모으고, 움직이는 캐스터만 매 프레임 그 목록에서 모읍니다.
             if (const Core::FRevision Layout{Scene.GetStaticCasterLayoutRevision()}; !(mStaticCasterBoundsLayout == Layout)) {
+                const auto& ScenePrimitives{Scene.GetPrimitives()};
                 mStaticCasterBounds.clear();
 
-                for (const Renderer::FScenePrimitive& Primitive : Primitives) {
-                    if (IsBoundsCaster(*Primitive.mProxy) && !Renderer::FScene::IsMovableCaster(Primitive)) {
-                        mStaticCasterBounds.push_back(Primitive.mProxy->mBounds);
+                // 영향 판정의 캐스터는 깊이 패스와 달리 파티클도 포함합니다(FScene::IsShadowCaster와 같은 조건).
+                for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+                    if (Primitives[Index].CastsShadow() && !Renderer::FScene::IsMovableCaster(ScenePrimitives[Index])) {
+                        mStaticCasterBounds.push_back(Primitives[Index].GetBounds());
                     }
                 }
 
@@ -518,8 +516,8 @@ namespace Renderer {
             }
 
             for (const Index_t Index : Scene.GetMovableCasters()) {
-                if (IsBoundsCaster(*Primitives[Index].mProxy)) {
-                    MovableCasterBounds.push_back(Primitives[Index].mProxy->mBounds);
+                if (Primitives[Index].CastsShadow()) {
+                    MovableCasterBounds.push_back(Primitives[Index].GetBounds());
                 }
             }
 
@@ -527,13 +525,13 @@ namespace Renderer {
             if (Visibility != nullptr) {
                 for (const Index_t Index : Visibility->GetInFrustumPrimitives()) {
                     if (IsReceiverInView(Index)) {
-                        ReceiverBounds.push_back(Primitives[Index].mProxy->mBounds);
+                        ReceiverBounds.push_back(Primitives[Index].GetBounds());
                     }
                 }
             } else {
                 for (Index_t Index{}; Index < Primitives.size(); ++Index) {
                     if (IsReceiverInView(Index)) {
-                        ReceiverBounds.push_back(Primitives[Index].mProxy->mBounds);
+                        ReceiverBounds.push_back(Primitives[Index].GetBounds());
                     }
                 }
             }
@@ -826,6 +824,74 @@ namespace Renderer {
         return true;
     }
 
+    void Renderer::FShadowResources::BuildStaticCasterCells(const Renderer::FScene& Scene, Core::FRevision Layout) {
+        constexpr float CellSize{(16.0_m).GetBase()};
+        const auto& Primitives{Scene.GetPrimitives()};
+        Core::TMap<Uint64, Index_t> CellsByLocation{};
+        mStaticCasterCells.clear();
+
+        for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+            const Renderer::FScenePrimitive& Primitive{Primitives[Index]};
+
+            if (!Renderer::FScene::IsShadowDepthCaster(Primitive) || Renderer::FScene::IsMovableCaster(Primitive)) {
+                continue;
+            }
+
+            const FBox& Bounds{Primitive.mProxy->mBounds};
+            const Uint32 X{std::bit_cast<Uint32>(std::floor(std::midpoint(Bounds.mMinimum.x, Bounds.mMaximum.x) / CellSize))};
+            const Uint32 Y{std::bit_cast<Uint32>(std::floor(std::midpoint(Bounds.mMinimum.y, Bounds.mMaximum.y) / CellSize))};
+            const Uint64 Key{(static_cast<Uint64>(X) << 32) | Y};
+            const auto [Position, Inserted]{CellsByLocation.try_emplace(Key, mStaticCasterCells.size())};
+
+            if (Inserted) {
+                mStaticCasterCells.emplace_back().mBounds = Bounds;
+            } else {
+                FBox& CellBounds{mStaticCasterCells[Position->second].mBounds};
+                CellBounds.mMinimum = CellBounds.mMinimum.Min(Bounds.mMinimum);
+                CellBounds.mMaximum = CellBounds.mMaximum.Max(Bounds.mMaximum);
+            }
+
+            mStaticCasterCells[Position->second].mIndices.push_back(Index);
+        }
+
+        mStaticCellLayout = Layout;
+    }
+
+    void Renderer::FShadowResources::CollectStaticCasters(const Renderer::FScene& Scene, Core::FRevision Layout, const FVector& Center, float Radius, Core::TArray<Index_t>& Candidates) {
+        const auto& Primitives{Scene.GetPrimitives()};
+        Candidates.clear();
+
+        if (mTiles.front().mLightId == mTiles.back().mLightId || Primitives.size() < 256) {
+            for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+                const Renderer::FScenePrimitive& Primitive{Primitives[Index]};
+
+                if (Renderer::FScene::IsShadowDepthCaster(Primitive) && !Renderer::FScene::IsMovableCaster(Primitive) && IntersectsSphere(Primitive.mProxy->mBounds, Center, Radius)) {
+                    Candidates.push_back(Index);
+                }
+            }
+
+            return;
+        }
+
+        if (mStaticCellLayout != Layout) {
+            BuildStaticCasterCells(Scene, Layout);
+        }
+
+        for (const FStaticCasterCell& Cell : mStaticCasterCells) {
+            if (!IntersectsSphere(Cell.mBounds, Center, Radius)) {
+                continue;
+            }
+
+            for (const Index_t Index : Cell.mIndices) {
+                if (IntersectsSphere(Primitives[Index].mProxy->mBounds, Center, Radius)) {
+                    Candidates.push_back(Index);
+                }
+            }
+        }
+
+        std::sort(Candidates.begin(), Candidates.end());
+    }
+
     void Renderer::FShadowResources::UpdateCasterSignatures(const Renderer::FScene& Scene) {
         static Core::FStat Rebuilds{"shadow", "Caster hash rebuilt lights"};
         static Core::FStat StaticRebuilds{"shadow", "Static caster candidates rebuilt lights"};
@@ -874,16 +940,7 @@ namespace Renderer {
 
             if (Casters.mStaticLayout != StaticLayout || SphereChanged) {
                 StaticRebuilds.Add();
-                Casters.mStatic.clear();
-
-                for (Index_t Index{}; Index < Primitives.size(); ++Index) {
-                    const Renderer::FScenePrimitive& Primitive{Primitives[Index]};
-
-                    if (Renderer::FScene::IsShadowDepthCaster(Primitive) && !Renderer::FScene::IsMovableCaster(Primitive) && IntersectsSphere(Primitive.mProxy->mBounds, Center, Radius)) {
-                        Casters.mStatic.push_back(Index);
-                    }
-                }
-
+                CollectStaticCasters(Scene, StaticLayout, Center, Radius, Casters.mStatic);
                 Casters.mStaticLayout = StaticLayout;
                 Casters.mCenter = Center;
                 Casters.mRadius = Radius;

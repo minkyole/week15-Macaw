@@ -24,6 +24,38 @@
 
 namespace Renderer {
 
+    FScene::FPrimitiveVisibilityData::FPrimitiveVisibilityData(const Engine::FPrimitiveSceneProxy& Proxy)
+		: mBounds{Proxy.mBounds},
+		  mMesh{!Proxy.mText.has_value() && !Proxy.mSprite.has_value()},
+		  mParticles{Proxy.mParticles != nullptr},
+		  mCastShadow{mMesh && Proxy.mCastShadow},
+		  mReceiveShadow{mMesh && Proxy.mReceiveShadow} {
+    }
+
+    const FBox& FScene::FPrimitiveVisibilityData::GetBounds() const {
+        return mBounds;
+    }
+
+    void FScene::FPrimitiveVisibilityData::SetBounds(const FBox& Bounds) {
+        mBounds = Bounds;
+    }
+
+    bool FScene::FPrimitiveVisibilityData::IsMeshPassCandidate() const {
+        return mMesh;
+    }
+
+    bool FScene::FPrimitiveVisibilityData::HasParticles() const {
+        return mParticles;
+    }
+
+    bool FScene::FPrimitiveVisibilityData::CastsShadow() const {
+        return mCastShadow;
+    }
+
+    bool FScene::FPrimitiveVisibilityData::ReceivesShadow() const {
+        return mReceiveShadow;
+    }
+
     /**
      * @brief FScene의 초기 상태와 전달받은 의존성을 구성합니다.
      */
@@ -233,6 +265,7 @@ namespace Renderer {
             LandscapeChanged = LandscapeChanged || Primitive.mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape;
             const Uint32 PreviousListFlags{GetListFlags(Primitive)};
             Primitive.mProxy = std::move(Proxy);
+            mPrimitiveVisibilityData[Position->second] = FPrimitiveVisibilityData{*Primitive.mProxy};
 
             // 스킨 캐시 출력은 스키닝 프록시에만 있어야 스킨 캐시가 스키닝 목록만 돌아도 됩니다.
             if (Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Primitive.mProxy) == nullptr) {
@@ -255,6 +288,7 @@ namespace Renderer {
 
             StaticCasterChanged = IsShadowCaster(*Primitive.mProxy) && !IsMovableCaster(Primitive);
             mIndices.emplace(Id, mPrimitives.size());
+            mPrimitiveVisibilityData.emplace_back(*Primitive.mProxy);
             mPrimitives.push_back(std::move(Primitive));
             mPrimitiveListsDirty = true;
         }
@@ -291,6 +325,7 @@ namespace Renderer {
 
         Primitive.mProxy->mWorld = World;
         Primitive.mProxy->mBounds = Bounds;
+        mPrimitiveVisibilityData[Position->second].SetBounds(Bounds);
         Primitive.mShadowRevision = Core::FRevision::Next();
 
         if (Primitive.mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
@@ -337,6 +372,7 @@ namespace Renderer {
         auto& Proxy{static_cast<Engine::FSkeletalMeshSceneProxy&>(*Primitive.mProxy)};
         Proxy.SetPose(SkinMatrices, PoseRevision);
         Proxy.mBounds = Bounds;
+        mPrimitiveVisibilityData[Position->second].SetBounds(Bounds);
         Primitive.mShadowRevision = Core::FRevision::Next();
 
         if (!UploadSkinning(Primitive, &Proxy)) {
@@ -373,10 +409,12 @@ namespace Renderer {
 
         if (Index + 1 != mPrimitives.size()) {
             mPrimitives[Index] = std::move(mPrimitives.back());
+            mPrimitiveVisibilityData[Index] = mPrimitiveVisibilityData.back();
             mIndices[mPrimitives[Index].mProxy->mId] = Index;
         }
 
         mPrimitives.pop_back();
+        mPrimitiveVisibilityData.pop_back();
         mIndices.erase(Position);
         mPrimitiveListsDirty = true;
     }
@@ -393,6 +431,10 @@ namespace Renderer {
      */
     const Core::TArray<Renderer::FScenePrimitive>& Renderer::FScene::GetPrimitives() const {
         return mPrimitives;
+    }
+
+    std::span<const FScene::FPrimitiveVisibilityData> FScene::GetPrimitiveVisibilityData() const {
+        return mPrimitiveVisibilityData;
     }
 
     /**

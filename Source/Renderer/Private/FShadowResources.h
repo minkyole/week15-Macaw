@@ -174,6 +174,14 @@ namespace Renderer {
             Uint64 mLastFrame{}; ///< 마지막으로 쓴 mFrameNumber이며 오래 쓰지 않은 광원을 지울 때 봅니다.
         };
 
+        struct FStaticCasterCell {
+        private:
+            friend class FShadowResources;
+
+            FBox mBounds{};
+            Core::TArray<Index_t> mIndices{};
+        };
+
     public:
 
         /**
@@ -358,6 +366,9 @@ namespace Renderer {
          */
         void UpdateCasterSignatures(const Renderer::FScene& Scene);
 
+        void BuildStaticCasterCells(const Renderer::FScene& Scene, Core::FRevision Layout);
+        void CollectStaticCasters(const Renderer::FScene& Scene, Core::FRevision Layout, const FVector& Center, float Radius, Core::TArray<Index_t>& Candidates);
+
         static bool AffectsView(const Engine::FLightSceneProxy& Light, std::span<const FBox> Receivers, std::span<const FBox> StaticCasters, std::span<const FBox> MovableCasters);
 
         /**
@@ -432,6 +443,9 @@ namespace Renderer {
          * @brief 점·스포트 광원별 캐스터 후보입니다.
          */
         Core::TMap<Core::FGuid, FLightCasters, Core::FGuidHash> mLightCasters{};
+
+        Core::TArray<FStaticCasterCell> mStaticCasterCells{};
+        Core::FRevision mStaticCellLayout{};
 
         /**
          * @brief 움직이지 않는 그림자 캐스터의 경계이며, 지역광이 화면에 영향을 주는지 판정할 때 씁니다.
