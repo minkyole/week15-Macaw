@@ -18,4 +18,3 @@ MacawContentSceneIconResource RCDATA "Resources/UE5ContentIcons/AssetIcons/World
 MacawContentLuaIconResource RCDATA "Resources/UE5ContentIcons/AssetIcons/SourceCodeEditor_64x.png"
 MacawContentParticleSystemIconResource RCDATA "Resources/UE5ContentIcons/AssetIcons/ParticleSystem_64x.png"
 MacawContentIconNoticeResource RCDATA "Resources/UE5ContentIcons/Sources.txt"
-MacawEditorVersionControlResource RCDATA "Scripts/EditorVersionControl.py"

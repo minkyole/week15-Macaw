@@ -13,7 +13,6 @@
 #include "FLevelEditorModeManager.h"
 #include "FAssetImportController.h"
 #include "FAssetEditorManager.h"
-#include "FContentBrowserWidget.h"
 #include "Editor/Subsystem/ULevelEditorSubsystem.h"
 #include "Editor/FEditorTabManager.h"
 #include "Editor/FEditorTab.h"
@@ -30,7 +29,6 @@
 #include "Engine/UWorld.h"
 #include "Engine/FWorldContext.h"
 #include "Asset/UTexture2D.h"
-#include "Asset/FAssetManager.h"
 #include "Platform/Window.h"
 #include "Platform/WindowResources.h"
 #include "RenderCore/IRendererModule.h"
@@ -291,10 +289,6 @@ void FLevelEditorToolkit::FEditorShell::DrawMenu() {
             ImGui::EndMenu();
         }
 
-        if (ImGui::MenuItem("Version Control", nullptr, mVersionControl.IsOpen(), !mToolkit.mPlaySession->IsActive() && !mToolkit.mPlaySession->IsMultiplayerActive())) {
-            mVersionControl.Open();
-        }
-
         const Core::FString& Project{mToolkit.mContext->GetProject()->GetName()};
         const float ControlsWidth{138.0f * Scale};
         const float ControlsLeft{ImGui::GetWindowWidth() - ControlsWidth};
@@ -360,26 +354,6 @@ void FLevelEditorToolkit::FEditorShell::DrawMenu() {
             mToolkit.mCommands->NewLevel();
         }
     }
-}
-
-void FLevelEditorToolkit::FEditorShell::DrawVersionControl() {
-    if (!mVersionControl.IsOpen()) {
-        return;
-    }
-
-    auto* const Context{mToolkit.mContext};
-    auto* const Project{Context->GetProject()};
-    const auto& Selected{mToolkit.mBrowser->GetSelectedPath()};
-    Core::FString Error{};
-    const auto AssetPath{Selected.empty() || Selected.is_absolute() ? Selected : Project->GetAssets()->ResolvePath(Selected, Error)};
-    const bool CanWrite{!mToolkit.mPlaySession->IsActive() && !mToolkit.mPlaySession->IsMultiplayerActive() && Context->CanEditWorld() && !Context->IsSceneDirty() && !Context->IsSceneEditActive() && mToolkit.mAssetEditors->CollectSavePrompts().empty()};
-    if (mVersionControl.Draw(Project->GetRootPath(), Project->GetAssets()->GetContentRoot(), AssetPath, CanWrite)) {
-        Context->RequestProject(Project->GetFilePath(), false);
-    }
-}
-
-bool FLevelEditorToolkit::FEditorShell::IsVersionControlBusy() const {
-    return mVersionControl.IsBusy();
 }
 
 void FLevelEditorToolkit::FEditorShell::DrawWindowControls() {
