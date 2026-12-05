@@ -48,6 +48,8 @@ namespace Renderer {
     class FLightingResources;
     class FGpuSkinCache;
     class FHzbOcclusion;
+    class FHzbPyramid;
+    class FDXRenderTarget;
     class FViewVisibility;
     class FShadowResources;
     class FPostProcessResources;
@@ -297,7 +299,7 @@ namespace Renderer {
         void SetHzbOcclusionEnabled(bool Enabled) override;
 
         /**
-         * @brief 지금 그리는 카메라 뷰의 절두체·가림 판정 결과를 반환합니다.
+         * @brief 지금 그리는 카메라 뷰의 절두체 판정 결과를 반환합니다.
          * @return 그림자 준비와 불투명·반투명 패스를 그리는 동안만 유효하며, 없으면 nullptr입니다.
          */
         const Renderer::FViewVisibility* GetActiveVisibility() const;
@@ -518,7 +520,11 @@ namespace Renderer {
          * @param MarkDecalReceivers 명령의 데칼 수신 여부를 스텐실에 기록할지 여부입니다.
          * @return 제출한 드로 호출 수입니다.
          */
-        Uint32 SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush = nullptr, bool UploadInstances = true);
+        Uint32 SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush = nullptr, bool UploadInstances = true, const Renderer::FHzbPyramid* OcclusionPyramid = nullptr);
+
+        Index_t GetMeshCommandBatchEnd(std::span<const Renderer::FMeshDrawCommand> Commands, Index_t First, bool TranslucencyPass, bool MarkDecalReceivers) const;
+        bool BuildOcclusionPyramid(Renderer::FDXRenderTarget& Target, const FMatrix& ViewProjection);
+        ID3D11Buffer* CullMeshCommands(const Renderer::FHzbPyramid& Pyramid, std::span<const Renderer::FMeshDrawCommand> Commands, bool TranslucencyPass, bool MarkDecalReceivers);
 
         /**
          * @brief 화면에서 크게 보이는 정적 메시(가림막)만 픽셀 셰이더 없이 깊이를 먼저 기록합니다.
@@ -549,12 +555,12 @@ namespace Renderer {
         std::unique_ptr<Renderer::FGpuSkinCache> mGpuSkinCache{};
 
         /**
-         * @brief 조명 패스 뒤 불투명 깊이로 HZB를 만들어 CPU로 회수하는 컴퓨트 자원입니다.
+         * @brief 현재 뷰의 HZB와 간접 드로 인자를 만드는 컴퓨트 자원입니다.
          */
         std::unique_ptr<Renderer::FHzbOcclusion> mHzbOcclusion{};
 
         /**
-         * @brief 뷰마다 다시 채우는 절두체·가림 판정 결과입니다.
+         * @brief 뷰마다 다시 채우는 절두체 판정 결과입니다.
          */
         std::unique_ptr<Renderer::FViewVisibility> mViewVisibility{};
 
@@ -606,7 +612,7 @@ namespace Renderer {
         bool mMeshLod{true};
 
         /**
-         * @brief 앞 프레임 불투명 깊이의 HZB로 가려진 프리미티브를 뺄지 여부이며, 콘솔 r.HZBOcclusion으로 바꿉니다.
+         * @brief 현재 프레임 깊이의 HZB로 가려진 인스턴스를 GPU에서 뺄지 여부이며, 콘솔 r.HZBOcclusion으로 바꿉니다.
          * @details 언리얼은 기본으로 가림 컬링을 켜고(r.AllowOcclusionQueries), r.HZBOcclusion(SceneVisibility.cpp:123)이 HZB 방식을 고릅니다.
          */
         bool mHzbOcclusionCulling{true};

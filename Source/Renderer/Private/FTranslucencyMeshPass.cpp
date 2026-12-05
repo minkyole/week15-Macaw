@@ -149,7 +149,7 @@ namespace Renderer {
 
             ID3D11RasterizerState* Rasterizer{Family.mViewMode == Engine::EViewMode::Wireframe ? Parameters.mWireframeRasterizer : nullptr};
             mContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            Result.mDrawCalls += mRenderer->SubmitMeshCommands(Rasterizer, GetType(), MeshRun, false);
+            Result.mDrawCalls += mRenderer->SubmitMeshCommands(Rasterizer, GetType(), MeshRun, false, nullptr, true, Parameters.mOcclusionPyramid);
             Result.mVisiblePrimitives += static_cast<Uint32>(MeshRun.size());
             MeshRun.clear();
         }};

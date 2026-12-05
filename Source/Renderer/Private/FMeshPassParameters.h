@@ -18,6 +18,7 @@ namespace Renderer {
 
     struct FLandscapeViewLods;
     struct FMeshDrawCommand;
+    class FDXRenderTarget;
 
     struct FDirectionalShadowCull {
     public:
@@ -84,6 +85,7 @@ namespace Renderer {
 
         // 디버그 표시가 켜진 뷰의 불투명 지형 드로를 수집합니다.
         Core::TArray<FMeshDrawCommand>* mLandscapeDebugCommands{};
+        Renderer::FDXRenderTarget* mOcclusionTarget{};
     };
 
 }
