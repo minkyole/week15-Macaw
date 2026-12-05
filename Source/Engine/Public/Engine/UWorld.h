@@ -470,6 +470,7 @@ namespace Engine {
 
         /**
          * @brief 레벨·액터·컴포넌트 구성이나 프리미티브 메시가 바뀌어 모든 월드의 광선 검사 경계 캐시를 다시 모아야 함을 알립니다.
+         * @note 겹침 이벤트 후보 목록도 같은 리비전으로 다시 모으므로, 겹침 이벤트 설정이 바뀔 때도 호출합니다.
          */
         static void MarkRaycastStructureChanged();
 
@@ -560,6 +561,12 @@ namespace Engine {
 
 		// 시작 시점에 이미 겹친 쌍을 이벤트 없이 초기 상태로 기록
 		void SyncInitialOverlaps();
+
+        /**
+         * @brief 겹침 이벤트를 켠 프리미티브를 레벨·액터·컴포넌트 순서로 반환하며, 구성 리비전이 바뀌었을 때만 다시 모읍니다.
+         * @return 다음 구성 변경 전까지 유효한 후보 목록입니다.
+         */
+        const Core::TArray<Engine::UPrimitiveComponent*>& GetOverlapCandidates();
 
 		// 전달받은 시작 태그에 해당하는 PlayerStart로 플레이어 배치
 		void ApplyIncomingPlayerStart();
@@ -756,6 +763,16 @@ namespace Engine {
          * @brief mRaycastEntries를 모을 때의 구성 리비전이며, 0이면 아직 모으지 않았습니다.
          */
         mutable Uint64 mRaycastBuiltRevision{};
+
+        /**
+         * @brief 활성 레벨에서 겹침 이벤트를 켠 프리미티브이며, 장면 전체를 매 프레임 순회하지 않으려고 캐시합니다.
+         */
+        Core::TArray<Engine::UPrimitiveComponent*> mOverlapCandidates{};
+
+        /**
+         * @brief mOverlapCandidates를 모을 때의 구성 리비전이며, 0이면 아직 모으지 않았습니다.
+         */
+        Uint64 mOverlapBuiltRevision{};
 
         /**
          * @brief 지난 갱신에서 겹쳐 있던 컴포넌트 쌍이며, 주소가 작은 컴포넌트가 앞에 옵니다.
