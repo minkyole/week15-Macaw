@@ -24,17 +24,29 @@ local Mesh
 local Loop
 local Rate
 local OneShot = false  -- 한 번 재생하는 동작(따귀 반응, 일어나기)이 끝나면 반복 애니메이션으로 돌아갑니다.
+-- 전용 서버는 애니메이션 시간을 흘리지 않을 수 있어 "재생 중" 판정만 믿으면 NPC가 동작 중에 멈춥니다. 이 시간이 지나면 끝난 것으로 봅니다.
+local OneShotLimit = 3.0
+local OneShotLeft = 0
+local Following = false
+local FollowSpeed = 1.55   -- 플레이어 걷기 속도와 같습니다.
+local FollowStop = 1.6     -- 헌터와 이 거리(m)까지만 다가갑니다.
 local WorkRange = 0.5  -- 맵에서 시설 자리 위에 놓인 NPC는 그 자리를 잡고 시설 동작(농사일 등)을 반복합니다.
 local Patrol
 local PatrolWalking = false
 local WalkAnimation = "Animations/ActionAdventure/walking.masset"
+local Working = false  -- 시설 동작을 반복 애니메이션으로 쓰는 중인지
 
 -- 지금 서 있는 시설 자리를 잡으면 그 시설 동작을 반복 애니메이션으로 씁니다.
+-- 자리를 못 잡았는데(쓰러지거나 헌터를 따라가 자리를 벗어남) 시설 동작이 남아 있으면 기본 대기 동작으로 바꿉니다.
 local function TakeWorkSlot()
     local Slot = Shared.Game.TryUseFacility(Entry, WorkRange)
     if Slot then
         Loop = Slot.Animation
         Rate = 1
+        Working = true
+    elseif Working then
+        Loop = IdleAnimation
+        Working = false
     end
 end
 
@@ -55,6 +67,8 @@ end
 local function PlayOnce(Path)
     if Patrol then Patrol:SetPatrolPaused(true) end
     OneShot = true
+    OneShotLeft = OneShotLimit
+    Following = false
     PlayAnimation(Path, false, 1)
 end
 
@@ -107,16 +121,55 @@ function BeginPlay()
     PlayLoop()
 end
 
+-- 오인 사격한 헌터를 따라갑니다(Entry.FollowTarget은 GameMode가 정하고 시간이 지나면 지웁니다).
+local function UpdateFollow(DeltaTime)
+    local Target = Entry.FollowTarget
+    if not Target or not Target.Actor:IsValid() then
+        if Following then
+            Following = false
+            if not Patrol then TakeWorkSlot() end
+            PlayLoop()
+            if Patrol then Patrol:SetPatrolPaused(false) end
+        end
+        return false
+    end
+    if not Following then
+        Following = true
+        Shared.Game.LeaveFacility(Entry)
+        if Patrol then Patrol:SetPatrolPaused(true) end
+    end
+    local Here = Actor:GetActorLocation()
+    local Offset = Target.Actor:GetActorLocation() - Here
+    Offset = Vector.new(Offset.x, Offset.y, 0)
+    local Distance = Offset:Length()
+    local Pose = Actor:GetActorTransform()
+    if Distance > 0.01 then
+        Pose.Rotation = Quat.new(Vector.new(0, 0, 1), math.atan2(Offset.y, Offset.x))
+        Actor:SetActorTransform(Pose)
+    end
+    if Distance > FollowStop then
+        Actor:AddActorWorldOffset(Offset * (math.min(FollowSpeed * DeltaTime, Distance - FollowStop) / Distance), true)
+        if Entry.Animation ~= WalkAnimation then PlayAnimation(WalkAnimation, true, 1) end
+    elseif Entry.Animation ~= IdleAnimation then
+        PlayAnimation(IdleAnimation, true, 1)
+    end
+    return true
+end
+
 function Tick(DeltaTime)
     if Removed or Entry == nil then
         return
     end
     if Shared.Game.IsDown(Entry) then return end
     if not OneShot and Shared.Game.TryNpcAttack(Entry) then return end
-    if OneShot and not Mesh:IsAnimationPlaying() then
-        PlayLoop()
-        if Patrol then Patrol:SetPatrolPaused(false) end
+    if OneShot then
+        OneShotLeft = OneShotLeft - DeltaTime
+        if not Mesh:IsAnimationPlaying() or OneShotLeft <= 0 then
+            PlayLoop()
+            if Patrol then Patrol:SetPatrolPaused(false) end
+        end
     end
+    if not OneShot and UpdateFollow(DeltaTime) then return end
     if Patrol and not OneShot then
         local Moving = Patrol:IsPatrolMoving()
         if Moving and not PatrolWalking then

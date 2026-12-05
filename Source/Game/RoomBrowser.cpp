@@ -51,6 +51,10 @@ namespace Game {
         mHasTitle = HasTitle;
     }
 
+    void FRoomBrowser::SetCredits(Core::TArray<Core::FString> Lines) {
+        mCredits = std::move(Lines);
+    }
+
     void FRoomBrowser::ShowTitle() {
         mPage = mHasTitle ? EPage::Title : EPage::Server;
         SetStatus({});
@@ -170,6 +174,9 @@ namespace Game {
         case EPage::Create:
             DrawCreate(DrawList);
             break;
+        case EPage::Credits:
+            DrawCredits(DrawList);
+            break;
         case EPage::None:
             break;
         }
@@ -225,16 +232,20 @@ namespace Game {
         DrawList.AddSolidRect(ScaleRect({58.0f, 82.0f, 4.0f, 558.0f}), Gold, 4);
         DrawLabel(DrawList, {107.0f, 139.0f, 477.0f, 84.0f}, "CROWD", 72.0f, Cream);
         DrawLabel(DrawList, {107.0f, 222.0f, 477.0f, 87.0f}, "HIDE & SEEK", 64.0f, Gold);
-        if (Button(DrawList, {107.0f, 382.0f, 325.0f, 56.0f}, "멀티플레이", true) || mPressedEnter) {
+        if (Button(DrawList, {107.0f, 352.0f, 325.0f, 56.0f}, "멀티플레이", true) || mPressedEnter) {
             ShowServer();
         }
-        if (Button(DrawList, {107.0f, 455.0f, 325.0f, 56.0f}, "혼자 플레이", false)) {
+        if (Button(DrawList, {107.0f, 420.0f, 325.0f, 56.0f}, "혼자 플레이", false)) {
             mCommand.mAction = EAction::SinglePlayer;
         }
-        if (Button(DrawList, {107.0f, 528.0f, 325.0f, 48.0f}, "종료", false)) {
+        if (Button(DrawList, {107.0f, 488.0f, 325.0f, 48.0f}, "크레딧", false)) {
+            mPage = EPage::Credits;
+            SetStatus({});
+        }
+        if (Button(DrawList, {107.0f, 548.0f, 325.0f, 48.0f}, "종료", false)) {
             mCommand.mAction = EAction::Quit;
         }
-        DrawLabel(DrawList, {107.0f, 586.0f, 477.0f, 34.0f}, mStatus, 16.0f, Gold);
+        DrawLabel(DrawList, {107.0f, 600.0f, 477.0f, 34.0f}, mStatus, 16.0f, Gold);
     }
 
     void FRoomBrowser::DrawServer(Engine::FWidgetDrawList& DrawList) {
@@ -320,10 +331,56 @@ namespace Game {
         }
     }
 
+    // 크레딧 줄을 왼쪽 열부터 채우고, 넘치면 오른쪽 열로 넘깁니다. 두 열을 넘는 줄은 그리지 않습니다.
+    void FRoomBrowser::DrawCredits(Engine::FWidgetDrawList& DrawList) {
+        DrawPanel(DrawList, {169.0f, 64.0f, 942.0f, 592.0f});
+        DrawLabel(DrawList, {209.0f, 85.0f, 510.0f, 59.0f}, "크레딧", 42.0f, Cream);
+
+        constexpr float Top{160.0f};
+        constexpr float Bottom{565.0f};
+        constexpr float ColumnWidth{410.0f};
+        const float Columns[]{209.0f, 650.0f};
+        std::size_t Column{};
+        float Y{Top};
+        for (const auto& Entry : mCredits) {
+            const bool Heading{Entry.starts_with("# ")};
+            const float Height{Entry.empty() ? 10.0f : (Heading ? 34.0f : 25.0f)};
+            if (Heading && Y > Top && Y + Height + 25.0f > Bottom) {
+                Y = Bottom;  // 제목만 열 끝에 홀로 남지 않도록 다음 열에서 시작합니다.
+            }
+            if (Y + Height > Bottom) {
+                if (++Column >= std::size(Columns)) {
+                    break;
+                }
+                Y = Top;
+                if (Entry.empty()) {
+                    continue;
+                }
+            }
+            if (Heading) {
+                DrawLabel(DrawList, {Columns[Column], Y, ColumnWidth, Height}, FitLabel(std::string_view{Entry}.substr(2), 30), 21.0f, Gold);
+            } else if (!Entry.empty()) {
+                DrawLabel(DrawList, {Columns[Column] + 12.0f, Y, ColumnWidth - 12.0f, Height}, FitLabel(Entry, 40), 16.0f, Cream);
+            }
+            Y += Height;
+        }
+        if (mCredits.empty()) {
+            DrawLabel(DrawList, {209.0f, 300.0f, 861.0f, 57.0f}, "Content/Credits.txt를 찾지 못했습니다.", 21.0f, Muted, Engine::EWidgetHorizontalAlignment::Center);
+        }
+
+        DrawLabel(DrawList, {600.0f, 583.0f, 470.0f, 46.0f}, "플레이해 주셔서 감사합니다!", 20.0f, Gold, Engine::EWidgetHorizontalAlignment::Right);
+        if (Button(DrawList, {209.0f, 583.0f, 133.0f, 46.0f}, "뒤로", false) || mPressedEnter) {
+            NavigateBack();
+        }
+    }
+
     void FRoomBrowser::NavigateBack() {
         switch (mPage) {
         case EPage::Title:
             mCommand.mAction = EAction::Quit;
+            break;
+        case EPage::Credits:
+            ShowTitle();
             break;
         case EPage::Server:
             if (mHasTitle) {
