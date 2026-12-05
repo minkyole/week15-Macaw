@@ -357,7 +357,7 @@ namespace Renderer {
          */
         void UpdateCasterSignatures(const Renderer::FScene& Scene);
 
-        static bool AffectsView(const Engine::FLightSceneProxy& Light, std::span<const FBox> Receivers, std::span<const FBox> Casters);
+        static bool AffectsView(const Engine::FLightSceneProxy& Light, std::span<const FBox> Receivers, std::span<const FBox> StaticCasters, std::span<const FBox> MovableCasters);
 
         /**
          * @brief 구성한 그림자 맵의 샘플링 정보를 GPU 구조화 버퍼에 업로드합니다.
@@ -431,6 +431,17 @@ namespace Renderer {
          * @brief 점·스포트 광원별 캐스터 후보입니다.
          */
         Core::TMap<Core::FGuid, FLightCasters, Core::FGuidHash> mLightCasters{};
+
+        /**
+         * @brief 움직이지 않는 그림자 캐스터의 경계이며, 지역광이 화면에 영향을 주는지 판정할 때 씁니다.
+         * @details 매 프레임 장면 전체를 훑지 않도록 mStaticCasterBoundsLayout이 바뀔 때만 다시 모읍니다.
+         */
+        Core::TArray<FBox> mStaticCasterBounds{};
+
+        /**
+         * @brief mStaticCasterBounds를 모을 때의 FScene::GetStaticCasterLayoutRevision 값입니다.
+         */
+        Core::FRevision mStaticCasterBoundsLayout{};
 
         /**
          * @brief 방향광 캐스케이드 번호별로 마지막에 그린 상태입니다.
