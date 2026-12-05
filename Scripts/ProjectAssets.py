@@ -1,5 +1,6 @@
 import argparse
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -184,8 +185,36 @@ def PlanTree(Folder, Assets, State):
     return Sizes
 
 
+@functools.cache
+def FindRclone():
+    if os.name != "nt":
+        return shutil.which("rclone")
+
+    import winreg
+
+    Paths = os.get_exec_path()
+    for Registry, Location in (
+        (winreg.HKEY_CURRENT_USER, r"Environment"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+    ):
+        with contextlib.suppress(OSError):
+            with winreg.OpenKey(Registry, Location) as Key:
+                Registered = winreg.QueryValueEx(Key, "Path")[0]
+            if isinstance(Registered, str):
+                Paths.extend(winreg.ExpandEnvironmentStrings(Registered).split(os.pathsep))
+
+    for Entry in Paths:
+        Directory = Path(Entry.strip().strip('"'))
+        if Directory.is_absolute():
+            Candidate = Directory / "rclone.exe"
+            if Candidate.is_file():
+                return str(Candidate)
+
+    return None
+
+
 def RunRclone(*Arguments, Capture=False):
-    Executable = shutil.which("rclone")
+    Executable = FindRclone()
     if Executable is None:
         raise ValueError("Install rclone, add it to PATH, and configure the Drive store with rclone config.")
 
