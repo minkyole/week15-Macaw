@@ -113,6 +113,159 @@ local Characters = {}   -- UUID -> Entry
 local Order = {}        -- 등록 순서(점수판, 결정적 순회용)
 local Facilities = {}
 
+------------------------------------------------------------------ 소리
+-- 파일은 Content/Audio/<폴더>/<이름>_01.wav 형식이고, 재생할 때 변형 중 하나를 고릅니다(출처는 Audio/CREDITS.md).
+-- 판정에서 나는 소리(Sound.Emit)는 서버가 스냅샷 "A" 줄로 클라이언트에 보내고, 클라이언트가 같은 자리에서 재생합니다.
+-- 발소리·UI·환경음처럼 보기 좋으라고 내는 소리는 각자 자기 화면에서만 냅니다.
+
+local Sound = {Events = {}, NextId = 1, Clock = 0, Steps = {}}
+Shared.Sound = Sound
+
+-- 이름 = {폴더, 변형 수, 음량, 최소 거리, 최대 거리}
+Sound.Catalog = {
+    SFX_Player_Step_Walk_Dirt = {"Player", 6, 0.45, 1.5, 25}, SFX_Player_Step_Run_Dirt = {"Player", 6, 0.6, 1.5, 30},
+    SFX_Player_Step_Walk_Gravel = {"Player", 6, 0.45, 1.5, 25}, SFX_Player_Step_Run_Gravel = {"Player", 6, 0.6, 1.5, 30},
+    SFX_Player_Step_Walk_Sand = {"Player", 6, 0.4, 1.5, 25}, SFX_Player_Step_Run_Sand = {"Player", 6, 0.55, 1.5, 30},
+    SFX_Player_Step_Walk_Wood = {"Player", 6, 0.5, 1.5, 25}, SFX_Player_Step_Run_Wood = {"Player", 6, 0.65, 1.5, 30},
+    SFX_Player_Step_Walk_Rock = {"Player", 6, 0.45, 1.5, 25}, SFX_Player_Step_Run_Rock = {"Player", 6, 0.6, 1.5, 30},
+    SFX_Player_Land_Light_Dirt = {"Player", 4, 0.6, 1.5, 25}, SFX_Player_Land_Heavy_Dirt = {"Player", 4, 0.9, 2, 35},
+    SFX_Combat_Revolver_Shot_Player = {"Combat", 5, 1.0, 6, 120}, SFX_Combat_Revolver_Shot_NPC = {"Combat", 5, 0.9, 6, 120},
+    SFX_Combat_Revolver_Draw = {"Combat", 3, 0.6, 1.5, 20}, SFX_Combat_Revolver_Holster = {"Combat", 3, 0.5, 1.5, 20},
+    SFX_Combat_Revolver_Hammer = {"Combat", 4, 0.7, 1.5, 20},
+    SFX_Combat_Impact_Dirt = {"Combat", 5, 0.8, 2, 40}, SFX_Combat_Impact_Wood = {"Combat", 5, 0.8, 2, 40},
+    SFX_Combat_Impact_Stone = {"Combat", 5, 0.8, 2, 40}, SFX_Combat_Impact_Metal = {"Combat", 5, 0.8, 2, 40},
+    SFX_Horse_Call_Whistle = {"Horse", 2, 1.0, 4, 60},
+    SFX_Tack_Saddle_Seat_Leather = {"Tack", 3, 0.6, 1.5, 15},
+    AMB_Desert_Wind_Calm_Loop = {"Ambience", 2, 0.3}, AMB_Desert_Wind_Gust = {"Ambience", 5, 0.35},
+    AMB_Town_Day_Loop = {"Ambience", 2, 0.2}, AMB_Fire_Camp_Loop = {"Ambience", 2, 0.8, 1.5, 15},
+    UI_Focus_Move = {"UI", 3, 0.5}, UI_Select_Confirm = {"UI", 3, 0.6}, UI_Back_Cancel = {"UI", 3, 0.5},
+    UI_Action_Disabled = {"UI", 3, 0.55}, UI_Inventory_Open = {"UI", 2, 0.5}, UI_Item_Pickup = {"UI", 4, 0.6},
+    UI_Item_Equip = {"UI", 3, 0.6}, UI_Quest_Accept = {"UI", 3, 0.6}, UI_Quest_Update = {"UI", 3, 0.6},
+    UI_Quest_Complete = {"UI", 2, 0.7},
+}
+Sound.Music = "Audio/Music/MUS_Saloon_Piano_InWorld_01.wav"
+
+local CanHear = NetMode ~= "DedicatedServer" and Audio ~= nil
+
+function Sound.Path(Name, Variant)
+    local Entry = Sound.Catalog[Name]
+    if not Entry then return nil end
+    return string.format("Audio/%s/%s_%02d.wav", Entry[1], Name, Variant or math.random(Entry[2]))
+end
+
+-- 이 화면에서만 냅니다. Location이 없으면 2D(귀 앞), 있으면 그 자리의 3D 소리입니다. 핸들을 돌려줍니다.
+function Sound.Play(Name, Location, Options)
+    if not CanHear then return nil end
+    local Entry = Sound.Catalog[Name]
+    local Path = Sound.Path(Name)
+    if not Path then return nil end
+    Options = Options or {}
+    local Params = {Volume = (Options.Volume or 1) * Entry[3], Pitch = Options.Pitch or (0.95 + math.random() * 0.1),
+                    Loop = Options.Loop, MinDistance = Entry[4], MaxDistance = Entry[5]}
+    local Ok, Handle
+    if Options.Actor then
+        Ok, Handle = pcall(Audio.PlaySoundAttached, Path, Options.Actor, Params)
+    elseif Location then
+        Ok, Handle = pcall(Audio.PlaySoundAtLocation, Path, Location, Params)
+    else
+        Ok, Handle = pcall(Audio.PlaySound, Path, Params)
+    end
+    return Ok and Handle or nil
+end
+
+-- 판정에서 나는 소리입니다. 여기서 내고, 서버면 접속한 클라이언트에게도 보냅니다.
+function Sound.Emit(Name, Location)
+    Sound.Play(Name, Location)
+    if NetworkAuthority and Location then
+        table.insert(Sound.Events, {Id = Sound.NextId, Name = Name, Location = Location, Time = Sound.Clock})
+        Sound.NextId = Sound.NextId + 1
+    end
+end
+
+function Sound.TickEvents(DeltaTime)
+    Sound.Clock = Sound.Clock + DeltaTime
+    while Sound.Events[1] and Sound.Clock - Sound.Events[1].Time > 1.5 do
+        table.remove(Sound.Events, 1)
+    end
+end
+
+-- 바닥 이름으로 발소리 재질을 고릅니다.
+local Surfaces = {
+    {"Wood", {"Floor", "Wood", "Plank", "Porch", "Stair", "Box", "Barrel", "Deck", "Bridge"}},
+    {"Sand", {"Sand", "Dune"}},
+    {"Rock", {"Rock", "Stone", "Mountain", "Cliff", "Concrete"}},
+    {"Gravel", {"Gravel", "Road"}},
+}
+
+function Sound.Surface(Location, Ignored)
+    local Hit = World.Raycast(Location + Vector.new(0, 0, 0.5), Vector.new(0, 0, -1), Ignored)
+    if not (Hit.IsHit and Hit.Distance < 3 and Hit.Actor) then return "Dirt" end
+    local Name = Hit.Actor:GetName()
+    for _, Surface in ipairs(Surfaces) do
+        for _, Word in ipairs(Surface[2]) do
+            if Name:find(Word, 1, true) then return Surface[1] end
+        end
+    end
+    return "Dirt"
+end
+
+-- 움직이는 캐릭터의 발소리입니다. Actors = {키 = 액터}. 듣는 사람에게서 먼 캐릭터는 건너뜁니다.
+function Sound.TickFootsteps(DeltaTime, Actors, Listener)
+    if not CanHear or DeltaTime <= 0 then return end
+    local Seen = {}
+    for Key, ActorRef in pairs(Actors) do
+        if ActorRef:IsValid() then
+            Seen[Key] = true
+            local Here = ActorRef:GetActorLocation()
+            local Step = Sound.Steps[Key]
+            if not Step then
+                Step = {Last = Here, Distance = 0}
+                Sound.Steps[Key] = Step
+            end
+            local Moved = Vector.new(Here.x - Step.Last.x, Here.y - Step.Last.y, 0):Length()
+            local Speed = Moved / DeltaTime
+            Step.Last = Here
+            if Speed < 0.4 or Speed > 9 or (Listener and (Here - Listener):Length() > 30) then
+                Step.Distance = Speed < 0.4 and 0.45 or Step.Distance
+            else
+                Step.Distance = Step.Distance + Moved
+                local Run = Speed > 2.8
+                local Stride = Run and 1.45 or 0.8
+                if Step.Distance >= Stride then
+                    Step.Distance = 0
+                    local Surface = Sound.Surface(Here, ActorRef)
+                    Sound.Play("SFX_Player_Step_" .. (Run and "Run_" or "Walk_") .. Surface, Here)
+                end
+            end
+        end
+    end
+    for Key in pairs(Sound.Steps) do
+        if not Seen[Key] then Sound.Steps[Key] = nil end
+    end
+end
+
+-- 사막 바람·마을 소리와 음악을 깔고, 가끔 돌풍을 냅니다. 시설 모닥불에는 불 소리를 붙입니다.
+function Sound.StartAmbience()
+    if not CanHear or Sound.Ambience then return end
+    Sound.Ambience = {GustLeft = 8 + math.random() * 10}
+    Sound.Play("AMB_Desert_Wind_Calm_Loop", nil, {Loop = true, Pitch = 1})
+    Sound.Play("AMB_Town_Day_Loop", nil, {Loop = true, Pitch = 1})
+    pcall(Audio.PlayMusic, Sound.Music, 0.18, true, 0)
+    for _, ActorRef in ipairs(World.FindActorsByPrefix("Facility_Fire")) do
+        Sound.Play("AMB_Fire_Camp_Loop", ActorRef:GetActorLocation(), {Loop = true, Pitch = 1})
+    end
+end
+
+function Sound.TickAmbience(DeltaTime)
+    local State = Sound.Ambience
+    if not State then return end
+    State.GustLeft = State.GustLeft - DeltaTime
+    if State.GustLeft <= 0 then
+        State.GustLeft = 15 + math.random() * 20
+        Sound.Play("AMB_Desert_Wind_Gust", nil, {Volume = 0.6 + math.random() * 0.4})
+    end
+end
+
 Shared.Round = {State = "Waiting", TimeLeft = Config.TimeLimit, Winner = nil, Message = "", HintsGiven = 0, Number = 0, Final = false}
 local Round = Shared.Round
 
@@ -307,6 +460,7 @@ local function KnockDown(Entry, Seconds, Reason, Ragdoll, Attacker)
     Entry.DownLeft = Seconds
     Entry.Aiming = false
     if Ragdoll then StartRagdoll(Entry, Attacker) end
+    Sound.Emit("SFX_Player_Land_Heavy_Dirt", Entry.Actor:GetActorLocation())
     Entry.OnDown(Entry, Seconds, Reason)
 end
 
@@ -436,6 +590,15 @@ function Game.RequestShoot(Shooter, Origin, Direction)
     end
     local Hit = World.Raycast(Origin, Direction, Shooter.Actor)
     local Target = Hit.IsHit and Game.Find(Hit.Actor) or nil
+    Sound.Emit(Shooter.Kind == "Player" and "SFX_Combat_Revolver_Shot_Player" or "SFX_Combat_Revolver_Shot_NPC",
+        Shooter.Actor:GetActorLocation() + Vector.new(0, 0, 1.2))
+    if Hit.IsHit and Target == nil and Hit.Position then
+        local Material = ({Wood = "Wood", Rock = "Stone", Gravel = "Stone"})[Sound.Surface(Hit.Position + Vector.new(0, 0, -0.4))] or "Dirt"
+        local Name = Hit.Actor and Hit.Actor:GetName() or ""
+        if Name:find("Metal", 1, true) or Name:find("Pail", 1, true) or Name:find("Lantern", 1, true) then Material = "Metal"
+        elseif Name:find("Wood", 1, true) or Name:find("Barrel", 1, true) or Name:find("Fence", 1, true) then Material = "Wood" end
+        Sound.Emit("SFX_Combat_Impact_" .. Material, Hit.Position)
+    end
     if Target == nil or Target == Shooter or IsDown(Target) then
         return nil
     end
@@ -608,6 +771,7 @@ function Game.RequestTaunt(Hider)
     Hider.Score = Hider.Score + Points
     Hider.Noise = Config.TauntNoiseTime
     Hider.Cooldowns.Taunt = Config.TauntCooldown
+    Sound.Emit("SFX_Horse_Call_Whistle", Hider.Actor:GetActorLocation() + Vector.new(0, 0, 1.5))
     return Points
 end
 
@@ -1119,6 +1283,10 @@ function Network.Snapshot(Pawn)
     for _, Row in ipairs(Board) do
         SnapshotRow(Rows, "B", Row.Name, Row.Role, Row.Score, Row.Down and 1 or 0)
     end
+    -- 최근 소리 이벤트. 클라이언트는 처음 보는 Id만 재생합니다.
+    for _, Event in ipairs(Sound.Events) do
+        SnapshotRow(Rows, "A", Event.Id, Event.Name, Event.Location.x, Event.Location.y, Event.Location.z)
+    end
     return table.concat(Rows)
 end
 
@@ -1154,5 +1322,15 @@ function Tick(DeltaTime)
         elseif Entry.Targeted then Game.ClearTarget(Entry) end
     end
     UpdateRound(DeltaTime)
+    if NetworkAuthority then Sound.TickEvents(DeltaTime) end
     if NetMode ~= "DedicatedServer" then UpdateMarkers() end
+    if NetMode ~= "DedicatedServer" and NetMode ~= "Client" then
+        local Walkers = {}
+        for Id, Entry in pairs(Characters) do
+            if IsAlive(Entry) and not Entry.Ragdoll then Walkers[Id] = Entry.Actor end
+        end
+        local Viewer = Game.LocalPlayer()
+        Sound.TickFootsteps(DeltaTime, Walkers, Viewer and IsAlive(Viewer) and Viewer.Actor:GetActorLocation() or nil)
+        Sound.TickAmbience(DeltaTime)
+    end
 end

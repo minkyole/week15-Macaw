@@ -4,6 +4,7 @@
 #include "Core/Base/ErrorHandler.h"
 #include "Core/FilePath.h"
 #include "Engine/AActor.h"
+#include "Engine/Audio/FAudioSystem.h"
 #include "Engine/Component/ULuaScriptComponent.h"
 #include "Engine/UWorld.h"
 
@@ -18,8 +19,9 @@ FLuaRuntime::FLuaRuntime(Engine::UWorld& World)
 }
 
 FLuaRuntime::~FLuaRuntime() {
-    // 플레이가 끝나면 스크립트가 틀어 둔 배경 음악도 끕니다.
+    // 플레이가 끝나면 스크립트가 틀어 둔 배경 음악과 이 월드의 효과음도 끕니다.
     StopLuaMusic();
+    Engine::FAudioSystem::Get().StopWorld(&mWorld);
 
     for (auto& Entry : mInstances) {
         auto& Instance{Entry.second};

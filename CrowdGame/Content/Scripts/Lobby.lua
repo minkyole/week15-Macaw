@@ -48,6 +48,50 @@ local InteractionRange = 2.4
 local Stations
 local ErrorMessage = nil
 
+-- BEGIN LOBBY GAMEPAD
+local LobbyPad, LobbyPadSlot
+local NavDirection, NavLeft = "", 0
+local NavReady, PointerVisible = true, false
+local function UpdateLobbyPad()
+    if not Input.GetGamepadState then LobbyPad, LobbyPadSlot = nil, nil return end
+    LobbyPadSlot = nil
+    for I = 0, 3 do if Input.IsGamepadConnected(I) then LobbyPadSlot = I break end end
+    LobbyPad = LobbyPadSlot ~= nil and Input.GetGamepadState(LobbyPadSlot) or nil
+end
+local function LobbyButton(Name, Pressed)
+    if not LobbyPad then return false end
+    return (Pressed and Input.WasGamepadButtonPressed or Input.IsGamepadButtonDown)(GamepadButton[Name], LobbyPadSlot)
+end
+local function LobbyConfirmLabel()
+    return not LobbyPad and "Enter" or LobbyPad.Type == "PlayStation" and "X" or LobbyPad.Type == "Nintendo" and "B" or "A"
+end
+local function LobbyInteractLabel()
+    return not LobbyPad and "E" or LobbyPad.Type == "PlayStation" and "O" or LobbyPad.Type == "Nintendo" and "A" or "B"
+end
+local function LobbyNavigate(DeltaTime)
+    if not LobbyPad then NavDirection, NavLeft = "", 0 return 0, 0 end
+    local X = LobbyButton("DpadRight") and 1 or LobbyButton("DpadLeft") and -1 or LobbyPad.LeftX
+    local Y = LobbyButton("DpadUp") and 1 or LobbyButton("DpadDown") and -1 or LobbyPad.LeftY
+    local Direction = math.abs(Y) >= 0.55 and (Y > 0 and "Up" or "Down")
+        or math.abs(X) >= 0.55 and (X > 0 and "Right" or "Left") or ""
+    if not NavReady then
+        if Direction == "" then NavReady = true end
+        return 0, 0
+    end
+    local Fire = false
+    if Direction ~= NavDirection then NavDirection, NavLeft, Fire = Direction, 0.35, Direction ~= ""
+    elseif Direction ~= "" then
+        NavLeft = NavLeft - math.max(0, DeltaTime)
+        if NavLeft <= 0 then NavLeft, Fire = 0.12, true end
+    end
+    if not Fire then return 0, 0 end
+    PointerVisible = false
+    return Direction == "Right" and 1 or Direction == "Left" and -1 or 0,
+           Direction == "Up" and 1 or Direction == "Down" and -1 or 0
+end
+-- END LOBBY GAMEPAD
+
+
 ------------------------------------------------------------------ 값 저장
 
 local function SessionKey(Option)
@@ -223,11 +267,13 @@ local function Draw(HoverTarget, HoverStep)
     Txt("StartText", "저장하고 닫기", {X = StartButton.X, Y = StartButton.Y, Width = StartButton.W, Size = 32, Z = 4,
         Color = StartHot and Gold or Cream})
 
-    Txt("Help", "W/S 항목 선택   A/D 값 변경   Enter / E / Esc 저장 후 닫기",
+    Txt("Help", LobbyPad and ("방향키 / 왼쪽 스틱 항목·값 변경   " .. LobbyConfirmLabel() .. " / " .. LobbyInteractLabel() .. " 저장 후 닫기") or "W/S 항목 선택   A/D 값 변경   Enter / E / Esc 저장 후 닫기",
         {AnchorY = 1, Y = -46, Width = 1400, Size = 20, Color = Dim, Z = 2})
 
+    if not LobbyPad or PointerVisible then
     Img("Cursor", "Circle", {X = Cursor.X, Y = Cursor.Y, Width = 22, Height = 22, Z = 40, Color = Gold})
     Img("CursorDot", "Circle", {X = Cursor.X, Y = Cursor.Y, Width = 8, Height = 8, Z = 41, Color = {0.1, 0.08, 0.05, 1}})
+    end
 end
 
 ------------------------------------------------------------------ 수명
@@ -263,6 +309,7 @@ function BeginPlay()
 end
 
 function Tick(DeltaTime)
+    UpdateLobbyPad()
     local _, ScreenHeight = UI.GetScreenSize()
     if ScreenHeight and ScreenHeight > 0 then Scale = ScreenHeight / 1080 end
 
@@ -277,27 +324,29 @@ function Tick(DeltaTime)
             end
         end
     elseif SettingsOpen then
-        if Input.WasPressed(Key.Escape) or Input.WasPressed(Key.E) or Input.WasPressed(Key.Enter) then
+        if Input.WasPressed(Key.Escape) or Input.WasPressed(Key.E) or Input.WasPressed(Key.Enter) or LobbyButton("East", true) or LobbyButton("South", true) or LobbyButton("Start", true) then
             CloseSettings()
             Consumed = true
         else
-            if Input.WasPressed(Key.W) then
+            local NavX, NavY = LobbyNavigate(DeltaTime)
+            if Input.WasPressed(Key.W) or NavY > 0 then
                 Selected = (Selected - 2) % (#Options + 1) + 1
-            elseif Input.WasPressed(Key.S) then
+            elseif Input.WasPressed(Key.S) or NavY < 0 then
                 Selected = Selected % (#Options + 1) + 1
             end
             if Selected <= #Options then
-                if Input.WasPressed(Key.A) then Change(Options[Selected], -1)
-                elseif Input.WasPressed(Key.D) then Change(Options[Selected], 1) end
+                if Input.WasPressed(Key.A) or NavX < 0 then Change(Options[Selected], -1)
+                elseif Input.WasPressed(Key.D) or NavX > 0 then Change(Options[Selected], 1) end
             end
 
             local MouseX, MouseY = Input.GetMouseDelta()
+            if MouseX ~= 0 or MouseY ~= 0 or Input.WasPressed(Key.MouseLeft) then PointerVisible = true end
             local Width = select(1, UI.GetScreenSize())
             local HalfW = (Width and Width > 0 and Width / Scale or 1920) / 2
             Cursor.X = math.max(-HalfW, math.min(HalfW, Cursor.X + MouseX / Scale))
             Cursor.Y = math.max(-540, math.min(540, Cursor.Y + MouseY / Scale))
             local Target, Step = Hover()
-            if Target and Target ~= "Start" and Step == 0 then Selected = Target end
+            if Target and Target ~= "Start" and Step == 0 and (not LobbyPad or MouseX ~= 0 or MouseY ~= 0) then Selected = Target end
             if Input.WasPressed(Key.MouseLeft) then
                 if Target == "Start" then
                     CloseSettings()
@@ -310,11 +359,12 @@ function Tick(DeltaTime)
         end
     else
         local Station = NearestStation()
-        if Station and Input.WasPressed(Key.E) then
+        if Station and (Input.WasPressed(Key.E) or LobbyButton("East", true)) then
             Consumed = true
             ErrorMessage = nil
             if Station.Kind == "Settings" then
                 SettingsOpen = true
+                NavDirection, NavLeft, NavReady, PointerVisible = "", 0, false, false
                 Cursor.X, Cursor.Y = 0, 380
             else
                 Start()
@@ -333,20 +383,24 @@ function Tick(DeltaTime)
         Txt("LoadingText", "불러오는 중...", {AnchorY = 1, Y = -150, Width = 1000, Size = 40, Color = Gold, Z = 61})
         Txt("LoadingTip", "팁: 하이더는 NPC 사이에서 같은 일을 하면 눈에 덜 띄어요", {AnchorY = 1, Y = -95, Width = 1400, Size = 24, Color = Cream, Z = 61})
     elseif SettingsOpen then
-        Draw(Hover())
+        if LobbyPad and not PointerVisible then Draw(nil, nil) else Draw(Hover()) end
     else
         Txt("LobbyTitle", "CROWD HIDE & SEEK  |  로비", {AnchorY = 0, Y = 50, Width = 1200, Size = 36, Color = Gold, Z = 10})
         Txt("LobbySummary", Options[1].Values[Options[1].Index].Text .. "  |  NPC " .. Options[2].Values[Options[2].Index].Text
             .. "  |  " .. Options[3].Values[Options[3].Index].Text .. "  |  " .. Options[4].Values[Options[4].Index].Text,
             {AnchorY = 0, Y = 95, Width = 1400, Size = 23, Color = Cream, Z = 10})
-        Txt("LobbyHelp", "WASD 걷기   Shift 달리기   Space 점프   우클릭 조준 + 좌클릭 사격 (무제한)   E 상호작용",
+        local PS = LobbyPad and LobbyPad.Type == "PlayStation"
+        local Nintendo = LobbyPad and LobbyPad.Type == "Nintendo"
+        local PadHelp = "왼쪽 스틱 이동 · 오른쪽 스틱 시점 · " .. (PS and "R1" or Nintendo and "R" or "RB") .. " 달리기 · " .. LobbyConfirmLabel() .. " 점프 · "
+            .. (PS and "L2 조준 + R2 사격" or Nintendo and "ZL 조준 + ZR 사격" or "LT 조준 + RT 사격") .. " · " .. LobbyInteractLabel() .. " 상호작용"
+        Txt("LobbyHelp", LobbyPad and PadHelp or "WASD 걷기   Shift 달리기   Space 점프   우클릭 조준 + 좌클릭 사격 (무제한)   E 상호작용",
             {AnchorY = 1, Y = -45, Width = 1700, Size = 22, Color = Cream, Z = 10})
         local Station = NearestStation()
         if Starting then
             Txt("LobbyPrompt", "선택한 맵으로 출발합니다...", {Y = 190, Width = 1200, Size = 32, Color = Gold, Z = 10})
         elseif Station then
             Panel("Interaction", 0, 190, 700, 80, 9)
-            Txt("LobbyPrompt", Station.Label, {Y = 190, Width = 680, Size = 30, Color = Gold, Z = 10})
+            Txt("LobbyPrompt", LobbyInteractLabel() .. Station.Label:sub(2), {Y = 190, Width = 680, Size = 30, Color = Gold, Z = 10})
         end
         if ErrorMessage then
             Txt("LobbyError", ErrorMessage, {Y = 280, Width = 1400, Size = 24, Color = {1, 0.4, 0.3, 1}, Z = 10})

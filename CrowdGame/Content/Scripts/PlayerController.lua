@@ -53,6 +53,77 @@ local State = {}
 local Config
 local Game
 
+-- BEGIN GAMEPAD CONTROLS
+-- 패드 연결 여부를 안내 기준으로 사용합니다. 키보드·마우스 입력도 함께 사용할 수 있습니다.
+local Controls = {Pad = nil, Slot = nil, Triggers = {}, TriggerPressed = {}}
+local function UpdateControls()
+    local PreviousId = Controls.Pad and Controls.Pad.DeviceId
+    local Slot = Controls.Slot
+    if not Input.GetGamepadState then Controls.Pad, Controls.Slot = nil, nil return end
+    Slot = nil
+    for I = 0, 3 do if Input.IsGamepadConnected(I) then Slot = I break end end
+    Controls.Slot = Slot
+    Controls.Pad = Slot ~= nil and Input.GetGamepadState(Slot) or nil
+    Controls.PadChanged = PreviousId ~= nil and (Controls.Pad == nil or Controls.Pad.DeviceId ~= PreviousId)
+    for _, Name in ipairs({"LeftTrigger", "RightTrigger"}) do
+        local Down = Controls.Pad ~= nil and Controls.Pad[Name] >= 0.5
+        Controls.TriggerPressed[Name] = Down and not Controls.Triggers[Name] and Controls.Pad.DeviceId == PreviousId
+        Controls.Triggers[Name] = Down
+    end
+end
+local function PadButton(KeyCode)
+    if not GamepadButton then return nil end
+    local Map = {[Key.Space] = GamepadButton.South, [Key.E] = GamepadButton.East,
+        [Key.Q] = GamepadButton.West, [Key.T] = GamepadButton.North, [Key.R] = GamepadButton.LeftShoulder,
+        [Key.Shift] = GamepadButton.RightShoulder, [Key.Tab] = GamepadButton.Back, [Key.Alt] = GamepadButton.RightStick}
+    return Map[KeyCode]
+end
+local function ControlDown(KeyCode)
+    if Input.IsDown(KeyCode) then return true end
+    if not Controls.Pad then return false end
+    if KeyCode == Key.MouseRight then return Controls.Triggers.LeftTrigger end
+    if KeyCode == Key.MouseLeft then return Controls.Triggers.RightTrigger end
+    if KeyCode == Key.Tab and Input.IsGamepadButtonDown(GamepadButton.Touchpad, Controls.Slot) then return true end
+    local Button = PadButton(KeyCode)
+    return Button ~= nil and Input.IsGamepadButtonDown(Button, Controls.Slot) or false
+end
+local function ControlPressed(KeyCode)
+    if Input.WasPressed(KeyCode) then return true end
+    if not Controls.Pad then return false end
+    if KeyCode == Key.MouseRight then return Controls.TriggerPressed.LeftTrigger end
+    if KeyCode == Key.MouseLeft then return Controls.TriggerPressed.RightTrigger end
+    local Button = PadButton(KeyCode)
+    return Button ~= nil and Input.WasGamepadButtonPressed(Button, Controls.Slot) or false
+end
+local function ControlAxis(Positive, Negative)
+    local Value = (Input.IsDown(Positive) and 1 or 0) - (Input.IsDown(Negative) and 1 or 0)
+    if Controls.Pad then
+        Value = Value + (Positive == Key.W and Controls.Pad.LeftY or Positive == Key.D and Controls.Pad.LeftX or 0)
+    end
+    return math.max(-1, math.min(1, Value))
+end
+local function ControlHint(Keyboard, KeyCode)
+    local Pad = Controls.Pad
+    if not Pad then return Keyboard end
+    local PS, Nintendo = Pad.Type == "PlayStation", Pad.Type == "Nintendo"
+    local Labels = {[Key.Space] = PS and "X" or Nintendo and "B" or "A",
+        [Key.E] = PS and "O" or Nintendo and "A" or "B",
+        [Key.Q] = PS and "네모" or Nintendo and "Y" or "X", [Key.T] = PS and "세모" or Nintendo and "X" or "Y",
+        [Key.R] = PS and "L1" or Nintendo and "L" or "LB", [Key.Shift] = PS and "R1" or Nintendo and "R" or "RB",
+        [Key.MouseRight] = PS and "L2" or Nintendo and "ZL" or "LT",
+        [Key.MouseLeft] = PS and "R2" or Nintendo and "ZR" or "RT",
+        [Key.Alt] = PS and "R3" or "RS", [Key.Tab] = PS and "터치패드" or Nintendo and "-" or "VIEW"}
+    return Labels[KeyCode] or Keyboard
+end
+local function PadMenuSelection(Menu)
+    local Pad = Controls.Pad
+    if Pad and Pad.RightX * Pad.RightX + Pad.RightY * Pad.RightY > 0.04 then
+        Menu.X, Menu.Y = Pad.RightX * 150, -Pad.RightY * 150
+    end
+end
+-- END GAMEPAD CONTROLS
+
+
 local UnitX = Vector.new(1, 0, 0)
 local UnitY = Vector.new(0, 1, 0)
 local UnitZ = Vector.new(0, 0, 1)
@@ -67,7 +138,7 @@ local function WrapAngle(Angle)
 end
 
 local function Axis(Positive, Negative)
-    return (Input.IsDown(Positive) and 1 or 0) - (Input.IsDown(Negative) and 1 or 0)
+    return ControlAxis(Positive, Negative)
 end
 
 local function Dot(A, B)
@@ -244,9 +315,36 @@ local function PillText(Id, Value, P)
     end
 end
 
+-- 소리는 GameMode.lua의 Shared.Sound가 냅니다. Location이 없으면 귀 앞(2D)에서 납니다.
+local function Cue(Name, Location)
+    if Shared.Sound then Shared.Sound.Play(Name, Location) end
+end
+
+-- 안내 문구마다 어울리는 UI 소리입니다. 로컬 판정과 서버 안내(NoticeId)가 모두 Flash를 거칩니다.
+local FlashSounds = {
+    {"탄약이 없어요", "SFX_Combat_Revolver_Hammer"},
+    {"하이더를 잡았어요", "UI_Quest_Complete"},
+    {"일반 시민이었어요", "UI_Action_Disabled"},
+    {"용의자를 표시했어요", "UI_Quest_Update"},
+    {"타깃설정 완료", "UI_Item_Pickup"},
+    {"변장했어요", "UI_Item_Equip"},
+    {"헌터가 되었어요", "UI_Quest_Accept"},
+    {"하이더가 되었어요", "UI_Quest_Accept"},
+    {"뒤에 쓸 수 있어요", "UI_Action_Disabled"},
+    {"표시할 사람을 바라보세요", "UI_Action_Disabled"},
+    {"등 뒤에서 타깃설정하세요", "UI_Action_Disabled"},
+    {"따라 할 동작이 없어요", "UI_Action_Disabled"},
+}
+
 local function Flash(Message, Duration)
     State.mFlash = Message
     State.mFlashLeft = Duration or 1.5
+    for _, Pair in ipairs(FlashSounds) do
+        if Message and Message:find(Pair[1], 1, true) then
+            Cue(Pair[2])
+            break
+        end
+    end
 end
 
 ------------------------------------------------------------------ 애니메이션
@@ -291,6 +389,7 @@ local function UpdateJumpMotion(Step)
     if State.mGrounded then
         if State.mWasGrounded == false and (State.mAirTime or 0) >= Settings.JumpMinLandingAirTime then
             State.mLandLeft = Settings.JumpLandingTime
+            Cue("SFX_Player_Land_Light_Dirt", Actor:GetActorLocation())
         end
         State.mAirTime = 0
         State.mJumpStarted = false
@@ -510,7 +609,7 @@ local function MovePlayer(Step, CanMove)
         end
     end
 
-    local Running = not State.mGunOut and IsDownAny(Key.Shift, Key.LeftShift, Key.RightShift)
+    local Running = not State.mGunOut and (ControlDown(Key.Shift) or IsDownAny(Key.LeftShift, Key.RightShift))
     local Speed = State.mGunOut and Settings.AimSpeed or (Running and Settings.RunSpeed or Settings.WalkSpeed)
     local Desired = Direction * Speed
 
@@ -835,8 +934,9 @@ local function EmoteIndex(X, Y)
 end
 
 local function UpdateEmoteMenu(MouseX, MouseY)
-    if Input.WasPressed(Key.R) and State.mAnimMode ~= "Once" then
+    if ControlPressed(Key.R) and State.mAnimMode ~= "Once" then
         State.mEmoteMenu = {X = 0, Y = 0}
+        Cue("UI_Inventory_Open")
     end
     local Menu = State.mEmoteMenu
     if Menu == nil then
@@ -846,9 +946,11 @@ local function UpdateEmoteMenu(MouseX, MouseY)
     Menu.X = Clamp(Menu.X + MouseX, -150, 150)
     Menu.Y = Clamp(Menu.Y + MouseY, -150, 150)
 
-    if not Input.IsDown(Key.R) then
+    if not ControlDown(Key.R) then
+        PadMenuSelection(Menu)
         local Index = EmoteIndex(Menu.X, Menu.Y)
         State.mEmoteMenu = nil
+        Cue(Index and "UI_Select_Confirm" or "UI_Back_Cancel")
         if Index then
             StopAction()
             State.mAction = "Emote"
@@ -860,21 +962,21 @@ local function UpdateEmoteMenu(MouseX, MouseY)
 end
 
 local function HiderInput()
-    if Input.WasPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
+    if ControlPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
         local Target = Game.RequestTarget(State.mEntry)
         Flash(Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
     end
-    if Input.WasPressed(Key.E) then
+    if ControlPressed(Key.E) then
         FacilityToggle()
     end
 
-    if Input.WasPressed(Key.MouseLeft) and State.mAnimMode ~= "Once" then
+    if ControlPressed(Key.MouseLeft) and State.mAnimMode ~= "Once" then
         StopAction()
         Game.RequestSlap(State.mEntry)
         PlayAction(Config.Anim.Slap, false)
     end
 
-    if Input.WasPressed(Key.Q) then
+    if ControlPressed(Key.Q) then
         local Model = Game.RequestDisguise(State.mEntry)
         if Model then
             State.mMesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset",
@@ -885,7 +987,7 @@ local function HiderInput()
         end
     end
 
-    if Input.WasPressed(Key.T) and State.mAnimMode ~= "Once" then
+    if ControlPressed(Key.T) and State.mAnimMode ~= "Once" then
         local Points = Game.RequestTaunt(State.mEntry)
         if Points then
             StopAction()
@@ -900,9 +1002,9 @@ end
 ------------------------------------------------------------------ 헌터 입력
 
 local function HunterInput()
-    State.mGunOut = Input.IsDown(Key.MouseRight)
+    State.mGunOut = ControlDown(Key.MouseRight)
 
-    if State.mGunOut and Input.WasPressed(Key.MouseLeft) then
+    if State.mGunOut and ControlPressed(Key.MouseLeft) then
         if State.mEntry.Ammo <= 0 then
             Flash("탄약이 없어요")
         else
@@ -918,7 +1020,7 @@ local function HunterInput()
         end
     end
 
-    if not Config.IsLobby and Input.WasPressed(Key.T) then
+    if not Config.IsLobby and ControlPressed(Key.T) then
         local Origin, Direction = Aim()
         if Game.CooldownLeft(State.mEntry, "Mark") > 0 then
             Flash("표시는 " .. Seconds(Game.CooldownLeft(State.mEntry, "Mark")) .. " 뒤에 쓸 수 있어요")
@@ -1037,17 +1139,17 @@ local function DrawAbilities(Entry)
         Ability("Ab" .. Name, P)
     end
     if Entry.Role == "Hider" then
-        Slot("Top", {Icon = "IconTaunt", Key = "T", Left = Game.CooldownLeft(Entry, "Taunt")})
-        Slot("Left", {Icon = "IconEmote", Key = "R", Active = State.mEmoteMenu ~= nil})
-        Slot("Right", {Icon = "IconSlap", Key = "좌", Left = Game.CooldownLeft(Entry, "Slap")})
-        Slot("Bottom", {Icon = "IconDisguise", Key = "Q", Left = Game.CooldownLeft(Entry, "Disguise")})
-        Ability("AbTarget", {X = 330, Y = -172, Icon = "TargetTaunt", Key = "우"})
+        Slot("Top", {Icon = "IconTaunt", Key = ControlHint("T", Key.T), Left = Game.CooldownLeft(Entry, "Taunt")})
+        Slot("Left", {Icon = "IconEmote", Key = ControlHint("R", Key.R), Active = State.mEmoteMenu ~= nil})
+        Slot("Right", {Icon = "IconSlap", Key = ControlHint("좌", Key.MouseLeft), Left = Game.CooldownLeft(Entry, "Slap")})
+        Slot("Bottom", {Icon = "IconDisguise", Key = ControlHint("Q", Key.Q), Left = Game.CooldownLeft(Entry, "Disguise")})
+        Ability("AbTarget", {X = 330, Y = -172, Icon = "TargetTaunt", Key = ControlHint("우", Key.MouseRight)})
         Txt("TargetLabel", "타깃설정", {AnchorX = 0, AnchorY = 1, X = 330, Y = -110, Size = 16, Width = 150, Color = Cream, Z = 4})
     elseif Entry.Role == "Hunter" then
-        Slot("Top", {Icon = "IconMark", Key = "T", Left = Game.CooldownLeft(Entry, "Mark")})
+        Slot("Top", {Icon = "IconMark", Key = ControlHint("T", Key.T), Left = Game.CooldownLeft(Entry, "Mark")})
         Slot("Right", {Icon = "IconAmmo", Badge = tostring(Entry.Ammo),
                        Left = Entry.Ammo <= 0 and (Config.AmmoRecoverTime - Entry.AmmoRecover) or 0})
-        Slot("Bottom", {Icon = "IconLook", Key = "우", Active = State.mGunOut})
+        Slot("Bottom", {Icon = "IconLook", Key = ControlHint("우", Key.MouseRight), Active = State.mGunOut})
     end
 end
 
@@ -1061,12 +1163,12 @@ end
 local function DrawBottom(Entry)
     local Keys
     if Entry.Role == "Hunter" then
-        Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Tab 점수판"}
-        if NetMode ~= "Client" and not State.mGunOut then table.insert(Keys, 3, "Alt 둘러보기") end
+        Keys = State.mGunOut and {ControlHint("좌클릭", Key.MouseLeft) .. " 발사", "총을 꺼내면 정체가 드러나요"} or {ControlHint("우클릭", Key.MouseRight) .. " 조준", ControlHint("Shift", Key.Shift) .. " 달리기", ControlHint("Tab", Key.Tab) .. " 점수판"}
+        if NetMode ~= "Client" and not State.mGunOut then table.insert(Keys, 3, ControlHint("Alt", Key.Alt) .. " 둘러보기") end
     elseif Entry.Role == "Hider" then
-        Keys = State.mAction == "Facility" and {"E 동작 멈추기", "움직이면 동작이 끝나요"}
-            or {"우클릭 타깃설정", "Shift 달리기", "Space 점프", "Tab 점수판"}
-        if NetMode ~= "Client" and State.mAction ~= "Facility" then table.insert(Keys, 4, "Alt 둘러보기") end
+        Keys = State.mAction == "Facility" and {ControlHint("E", Key.E) .. " 동작 멈추기", "움직이면 동작이 끝나요"}
+            or {ControlHint("우클릭", Key.MouseRight) .. " 타깃설정", ControlHint("Shift", Key.Shift) .. " 달리기", ControlHint("Space", Key.Space) .. " 점프", ControlHint("Tab", Key.Tab) .. " 점수판"}
+        if NetMode ~= "Client" and State.mAction ~= "Facility" then table.insert(Keys, 4, ControlHint("Alt", Key.Alt) .. " 둘러보기") end
     end
     if Keys then
         PillText("Keys", Keys, {AnchorY = 1, Y = -40, Size = 19, H = 46, Color = Cream})
@@ -1087,7 +1189,7 @@ local function DrawFacilityPrompt(Entry)
     local Width = TextWidth(Label, Size) + 90
     PillText("UsePrompt", Label, {AnchorY = 0.5, X = 22, Y = Y, Size = Size, H = 52, Color = Cream, Z = 6})
     Img("UsePromptKey", "KeyBadge", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Height = 46, Z = 9})
-    Txt("UsePromptKeyText", "E", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Size = 22, Color = Gold, Z = 10})
+    Txt("UsePromptKeyText", ControlHint("E", Key.E), {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Size = 22, Color = Gold, Z = 10})
 end
 
 local function DrawWarnings(Entry, Step)
@@ -1137,6 +1239,7 @@ local function DrawEmoteMenu()
     if Menu == nil then
         return
     end
+    PadMenuSelection(Menu)
     local Selected = EmoteIndex(Menu.X, Menu.Y)
     local Count = #Config.Emotes
     Img("Wheel", "Wheel", {Width = 400, Height = 400, Z = 30})
@@ -1149,11 +1252,12 @@ local function DrawEmoteMenu()
         Txt("Emote" .. Index, EmoteLabels[Emote.Name] or Emote.Name, {X = math.sin(Angle) * 136, Y = -math.cos(Angle) * 136,
             Width = 120, Size = 20, Color = Index == Selected and Cream or Dim, Z = 32})
     end
+    Txt("EmoteHelp", ControlHint("R", Key.R) .. (Controls.Pad and " 유지 · 오른쪽 스틱으로 선택 · 놓으면 실행" or " 유지 · 마우스로 선택 · 놓으면 실행"), {Y = 260, Width = 900, Size = 19, Color = Cream, Z = 32})
     Txt("EmoteCenter", Selected and (EmoteLabels[Config.Emotes[Selected].Name] or "") or "동작", {Width = 140, Size = 20, Color = Gold, Z = 32})
 end
 
 local function DrawScoreboard()
-    if not Input.IsDown(Key.Tab) then
+    if not ControlDown(Key.Tab) then
         return
     end
     local Rows = NetMode == "Client" and NetworkView.Board or Game.Scoreboard()
@@ -1181,9 +1285,30 @@ local function DrawScoreboard()
     end
 end
 
+-- 상태가 바뀌는 순간의 소리입니다(총 꺼내기·넣기, 라운드 결과, 거리 힌트). 로컬과 네트워크 모두 HUD 갱신 때 확인합니다.
+local function UpdateSoundCues(Entry, Round)
+    local Cues = State.mCues or {}
+    State.mCues = Cues
+    local GunOut = State.mGunOut and true or false
+    if Cues.GunOut ~= nil and GunOut ~= Cues.GunOut then
+        local Here = Actor:IsValid() and Actor:GetActorLocation() or nil
+        if NetMode == "Client" then Here = nil end
+        Cue(GunOut and "SFX_Combat_Revolver_Draw" or "SFX_Combat_Revolver_Holster", Here)
+    end
+    Cues.GunOut = GunOut
+    if Cues.Round ~= nil and Round.State ~= Cues.Round and Round.State == "Ended" then
+        Cue("UI_Quest_Complete")
+    end
+    Cues.Round = Round.State
+    local Hint = Entry and Entry.Hint and Entry.Hint.Text or nil
+    if Hint and Hint ~= Cues.Hint then Cue("UI_Quest_Update") end
+    Cues.Hint = Hint
+end
+
 local function UpdateHUD(Step)
     local Entry = State.mEntry
     local Round = Shared.Round
+    UpdateSoundCues(Entry, Round)
     local _, ScreenHeight = UI.GetScreenSize()
     if ScreenHeight > 0 then
         Scale = ScreenHeight / 1080
@@ -1243,9 +1368,18 @@ local function ReadNetworkSnapshot(Snapshot)
                 Hint = OptionalText(Fields[15]) and {Text = Fields[15]}, Exposed = tonumber(Fields[16]), Targeted = tonumber(Fields[17]) == 1,
                 TargetArmLeft = tonumber(Fields[18]), TotalScore = tonumber(Fields[19])}
             NetworkView.Facility = OptionalText(Fields[20])
+            NetworkView.PlayerId = tonumber(Fields[2])
             local NoticeId = tonumber(Fields[21])
             if NoticeId ~= NetworkView.NoticeId and OptionalText(Fields[22]) then Flash(Fields[22]) end
             NetworkView.NoticeId = NoticeId
+        elseif Fields[1] == "A" then
+            local Id = tonumber(Fields[2])
+            if Id and Id > (NetworkView.SoundId or 0) then
+                if not FirstSnapshot and Shared.Sound then
+                    Shared.Sound.Play(Fields[3], Vector.new(tonumber(Fields[4]), tonumber(Fields[5]), tonumber(Fields[6])))
+                end
+                NetworkView.SoundId = Id
+            end
         elseif Fields[1] == "B" then
             table.insert(NetworkView.Board, {Name = Fields[2], Role = Fields[3], Score = tonumber(Fields[4]), Down = tonumber(Fields[5]) == 1})
         elseif Fields[1] == "P" then
@@ -1409,7 +1543,7 @@ end
 
 local function NetworkInput(Entry)
     local Playing = Shared.Round.State == "Playing" and not Game.IsDown(Entry)
-    State.mGunOut = Playing and Entry.Role == "Hunter" and Input.IsDown(Key.MouseRight)
+    State.mGunOut = Playing and Entry.Role == "Hunter" and ControlDown(Key.MouseRight)
     local Requests = Shared.NetworkActions
     if State.mGunOut ~= NetworkView.GunOut then
         if State.mGunOut or NetworkView.GunOut then
@@ -1423,26 +1557,31 @@ local function NetworkInput(Entry)
     end
 
     if Entry.Role == "Hunter" then
-        if State.mGunOut and Input.WasPressed(Key.MouseLeft) then table.insert(Requests, "Shoot") end
-        if Input.WasPressed(Key.T) then table.insert(Requests, "Mark") end
+        if State.mGunOut and ControlPressed(Key.MouseLeft) then table.insert(Requests, "Shoot") end
+        if ControlPressed(Key.T) then table.insert(Requests, "Mark") end
     elseif Entry.Role == "Hider" then
-        if Input.WasPressed(Key.R) then State.mEmoteMenu = {X = 0, Y = 0} end
+        if ControlPressed(Key.R) then
+            State.mEmoteMenu = {X = 0, Y = 0}
+            Cue("UI_Inventory_Open")
+        end
         local Menu = State.mEmoteMenu
         if Menu then
             local MouseX, MouseY = Input.GetMouseDelta()
             Menu.X, Menu.Y = Clamp(Menu.X + MouseX, -150, 150), Clamp(Menu.Y + MouseY, -150, 150)
-            if not Input.IsDown(Key.R) then
-                local Index = EmoteIndex(Menu.X, Menu.Y)
+            if not ControlDown(Key.R) then
+                PadMenuSelection(Menu)
+        local Index = EmoteIndex(Menu.X, Menu.Y)
                 if Index then table.insert(Requests, "Emote" .. Index) end
+                Cue(Index and "UI_Select_Confirm" or "UI_Back_Cancel")
                 State.mEmoteMenu = nil
             end
             return
         end
-        if Input.WasPressed(Key.MouseRight) then table.insert(Requests, "Target") end
-        if Input.WasPressed(Key.MouseLeft) then table.insert(Requests, "Slap") end
-        if Input.WasPressed(Key.Q) then table.insert(Requests, "Disguise") end
-        if Input.WasPressed(Key.T) then table.insert(Requests, "Taunt") end
-        if Input.WasPressed(Key.E) then table.insert(Requests, "Facility") end
+        if ControlPressed(Key.MouseRight) then table.insert(Requests, "Target") end
+        if ControlPressed(Key.MouseLeft) then table.insert(Requests, "Slap") end
+        if ControlPressed(Key.Q) then table.insert(Requests, "Disguise") end
+        if ControlPressed(Key.T) then table.insert(Requests, "Taunt") end
+        if ControlPressed(Key.E) then table.insert(Requests, "Facility") end
     end
 end
 
@@ -1454,6 +1593,15 @@ function NetworkView.Tick(DeltaTime, Snapshot, Replicas)
     local Entry = assert(State.mEntry, "Missing owning player state")
     State.mAction = Entry.Action and Config.Facilities[Entry.Action] and "Facility" or Entry.Action
     UpdateNetworkActors(DeltaTime, Replicas, SnapshotChanged)
+    if Shared.Sound then
+        local Walkers = {}
+        for Key, Visual in pairs(NetworkView.Visuals) do
+            if Visual.Actor:IsValid() then Walkers[Key] = Visual.Actor end
+        end
+        local Own = NetworkView.PlayerId and Replicas[NetworkView.PlayerId]
+        Shared.Sound.TickFootsteps(DeltaTime, Walkers, Own and Own:IsValid() and Own:GetActorLocation() or nil)
+        Shared.Sound.TickAmbience(DeltaTime)
+    end
     NetworkInput(Entry)
     UpdateHUD(Step)
 end
@@ -1466,6 +1614,7 @@ function BeginPlay()
     end
     if NetMode == "Client" then
         Config, Game = Shared.Config, Shared.Game
+        if Shared.Sound then Shared.Sound.StartAmbience() end
         local PlacedPlayer = World.FindActor("Player")
         if PlacedPlayer then World.DestroyActor(PlacedPlayer) end
         return
@@ -1485,6 +1634,7 @@ function BeginPlay()
     State.mShakeLeft = 0
     State.mGunOut = false
 
+    if Shared.Sound then Shared.Sound.StartAmbience() end
     State.mEntry = Game.Register(Actor, "Player")
     if NetMode == "ListenServer" then State.mEntry.PlayerId = 1 end
     State.mEntry.Model = Settings.StartModel
@@ -1499,6 +1649,8 @@ function BeginPlay()
 end
 
 function Tick(DeltaTime, Snapshot, Replicas)
+    UpdateControls()
+    if Controls.PadChanged then State.mEmoteMenu = nil end
     if NetMode == "Client" then
         NetworkView.Tick(DeltaTime, Snapshot, Replicas)
         return
@@ -1537,12 +1689,12 @@ function Tick(DeltaTime, Snapshot, Replicas)
     end
 
     if not MenuOpen then
-        State.mYaw = WrapAngle(State.mYaw + MouseX * Settings.LookSensitivity)
-        State.mPitch = Clamp(State.mPitch - MouseY * Settings.LookSensitivity, -1.15, 0.9)
+        State.mYaw = WrapAngle(State.mYaw + MouseX * Settings.LookSensitivity + (Controls.Pad and Controls.Pad.RightX or 0) * 2.8 * Step)
+        State.mPitch = Clamp(State.mPitch - MouseY * Settings.LookSensitivity + (Controls.Pad and Controls.Pad.RightY or 0) * 2.2 * Step, -1.15, 0.9)
     end
 
     -- Alt: 몸 방향과 이동 기준은 그대로 두고 카메라만 돌립니다. 떼면 카메라가 이동 방향으로 돌아옵니다.
-    local FreeLook = IsDownAny(Key.Alt, Key.LeftAlt, Key.RightAlt) and not State.mGunOut
+    local FreeLook = (ControlDown(Key.Alt) or IsDownAny(Key.LeftAlt, Key.RightAlt)) and not State.mGunOut
     if not FreeLook then
         local Offset = WrapAngle(State.mYaw - State.mMoveYaw)
         if math.abs(Offset) > 0.01 and State.mWasFreeLook then
@@ -1555,10 +1707,10 @@ function Tick(DeltaTime, Snapshot, Replicas)
         State.mWasFreeLook = true
     end
 
-    if not Down and Input.WasPressed(Key.Backspace) then
+    if not Down and ControlPressed(Key.Backspace) then
         ResetPlayer()
     end
-    if NetMode == "Standalone" and not Config.IsLobby and Input.WasPressed(Key.P) then
+    if NetMode == "Standalone" and not Config.IsLobby and ControlPressed(Key.P) then
         Game.StartRound(Entry.Role == "Hunter" and "Hider" or "Hunter")
     end
 
@@ -1585,7 +1737,7 @@ function Tick(DeltaTime, Snapshot, Replicas)
     end
 
     local CanMove = not Down and State.mAction == nil and State.mAnimMode ~= "Once" and not MenuOpen
-    UpdateJumpIntent(Step, CanMove, Input.WasPressed(Key.Space))
+    UpdateJumpIntent(Step, CanMove, ControlPressed(Key.Space))
 
     if not Entry.Ragdoll then
         MovePlayer(Step, CanMove)
