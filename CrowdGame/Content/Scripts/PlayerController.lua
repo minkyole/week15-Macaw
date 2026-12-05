@@ -1454,6 +1454,7 @@ function NetworkView.Tick(DeltaTime, Snapshot, Replicas)
     local Entry = assert(State.mEntry, "Missing owning player state")
     State.mAction = Entry.Action and Config.Facilities[Entry.Action] and "Facility" or Entry.Action
     UpdateNetworkActors(DeltaTime, Replicas, SnapshotChanged)
+    if Shared.Round.State == "Lobby" then return end
     NetworkInput(Entry)
     UpdateHUD(Step)
 end

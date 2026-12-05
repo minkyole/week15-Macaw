@@ -238,6 +238,7 @@ namespace Engine {
         Core::FString Name{};
         Core::FString StartupScene{};
         Core::FString MultiplayerStartupScene{};
+        Core::FString MultiplayerLobbyScene{};
 		Core::FString DefaultGameMode{};
         std::optional<Engine::FPlayerCharacterDefaults> DefaultPlayerCharacter{};
         bool ForwardShading{};
@@ -264,6 +265,9 @@ namespace Engine {
         if (Archive.HasField("MultiplayerStartupScene")) {
             Archive.Serialize("MultiplayerStartupScene", MultiplayerStartupScene);
         }
+        if (Archive.HasField("MultiplayerLobbyScene")) {
+            Archive.Serialize("MultiplayerLobbyScene", MultiplayerLobbyScene);
+        }
 
         if (Archive.HasField("ForwardShading")) {
             Archive.Serialize("ForwardShading", ForwardShading);
@@ -274,7 +278,7 @@ namespace Engine {
 		}
         SerializeDefaultPlayerCharacter(Archive, DefaultPlayerCharacter);
 
-        if (Archive.HasError() || Name.empty() || Name.find('\0') != Core::FString::npos || StartupScene.empty() || StartupScene.find('\0') != Core::FString::npos || MultiplayerStartupScene.find('\0') != Core::FString::npos || DefaultGameMode.find('\0') != Core::FString::npos) {
+        if (Archive.HasError() || Name.empty() || Name.find('\0') != Core::FString::npos || StartupScene.empty() || StartupScene.find('\0') != Core::FString::npos || MultiplayerStartupScene.find('\0') != Core::FString::npos || MultiplayerLobbyScene.find('\0') != Core::FString::npos || DefaultGameMode.find('\0') != Core::FString::npos) {
             Error = Archive.HasError() ? Archive.GetError() : "Unsupported or invalid project settings";
 
             return false;
@@ -313,11 +317,24 @@ namespace Engine {
             }
         }
 
+        if (!MultiplayerLobbyScene.empty()) {
+            const auto RelativeLobbyScene{Core::FilePath::FromUtf8(MultiplayerLobbyScene)};
+            if (Core::FilePath::GetContentMount(RelativeLobbyScene) != Core::FilePath::EContentMount::Game) {
+                Error = "The multiplayer lobby scene must use a Content relative path";
+                return false;
+            }
+            MultiplayerLobbyScene = Assets->GetRelativePath(RelativeLobbyScene, Error);
+            if (MultiplayerLobbyScene.empty()) {
+                return false;
+            }
+        }
+
         mVersion = Version;
         mFilePath = File;
         mName = std::move(Name);
         mStartupScene = RelativePath;
         mMultiplayerStartupScene = std::move(MultiplayerStartupScene);
+        mMultiplayerLobbyScene = std::move(MultiplayerLobbyScene);
 		mDefaultGameMode = std::move(DefaultGameMode);
         mDefaultPlayerCharacter = std::move(DefaultPlayerCharacter);
         mForwardShading = ForwardShading;
@@ -343,6 +360,7 @@ namespace Engine {
         Core::FString Name{mName};
         Core::FString StartupScene{mStartupScene};
         Core::FString MultiplayerStartupScene{mMultiplayerStartupScene};
+        Core::FString MultiplayerLobbyScene{mMultiplayerLobbyScene};
 		Core::FString DefaultGameMode{mDefaultGameMode};
         auto DefaultPlayerCharacter{mDefaultPlayerCharacter};
         bool ForwardShading{mForwardShading};
@@ -352,6 +370,9 @@ namespace Engine {
         Archive.Serialize("StartupScene", StartupScene);
         if (!MultiplayerStartupScene.empty()) {
             Archive.Serialize("MultiplayerStartupScene", MultiplayerStartupScene);
+        }
+        if (!MultiplayerLobbyScene.empty()) {
+            Archive.Serialize("MultiplayerLobbyScene", MultiplayerLobbyScene);
         }
 
 		Archive.Serialize("DefaultGameMode", DefaultGameMode);
@@ -460,6 +481,10 @@ const Engine::FPlayerCharacterDefaults* Engine::FProject::GetDefaultPlayerCharac
      */
     const Core::FString& Engine::FProject::GetStartupScene() const {
         return mStartupScene;
+    }
+
+    const Core::FString& Engine::FProject::GetMultiplayerLobbyScene() const {
+        return mMultiplayerLobbyScene;
     }
 
     Core::FString Engine::FProject::ResolveMultiplayerScene(const Core::FString& Scene) const {
