@@ -9,7 +9,6 @@
 #include "Core/Math/FBox.h"
 #include "Core/Stats.h"
 #include "FScenePrimitive.h"
-#include "FHzbOcclusion.h"
 #include "FScene.h"
 #include "Engine/Particles/FParticleRenderData.h"
 
@@ -60,47 +59,41 @@ namespace Renderer {
         return true;
     }
 
-    void Renderer::FViewVisibility::Build(const Renderer::FScene& Scene, const FMatrix& ViewProjection, const Renderer::FHzbOcclusionView* Occlusion) {
+    void Renderer::FViewVisibility::Build(const Renderer::FScene& Scene, const FMatrix& ViewProjection) {
         static Core::FStat BuildTime{"render", "View visibility CPU", Core::EStatUnit::Milliseconds};
-        static Core::FStat OccludedPrimitives{"render", "HZB occluded primitives (sum of views)"};
         const Core::FScopedStatTimer BuildTimer{BuildTime};
 
-        const auto& Primitives{Scene.GetPrimitives()};
+        const auto Primitives{Scene.GetPrimitiveVisibilityData()};
         const Renderer::FViewFrustum Frustum{ViewProjection};
 
         mViewProjection = ViewProjection;
         mInFrustum.assign(Primitives.size(), 0);
         mDrawnPrimitives.clear();
+        mInFrustumPrimitives.clear();
         mValid = true;
 
-        Uint32 Occluded{};
-
         for (Index_t Index{}; Index < Primitives.size(); ++Index) {
-            const Engine::FPrimitiveSceneProxy& Proxy{*Primitives[Index].mProxy};
-            const bool InFrustum{Frustum.Intersects(Proxy.mBounds)};
+            const auto& Primitive{Primitives[Index]};
+            const bool InFrustum{Frustum.Intersects(Primitive.GetBounds())};
             mInFrustum[Index] = InFrustum;
 
+            if (InFrustum) {
+                mInFrustumPrimitives.push_back(Index);
+            }
+
             // 파티클은 인스턴스마다 경계가 따로 있어 패스가 직접 판정하고, 글자·스프라이트는 메시 패스가 그리지 않습니다.
-            if (Proxy.mParticles != nullptr) {
+            if (Primitive.HasParticles()) {
                 mDrawnPrimitives.push_back(Index);
 
                 continue;
             }
 
-            if (!InFrustum || Proxy.mText.has_value() || Proxy.mSprite.has_value()) {
-                continue;
-            }
-
-            if (Occlusion != nullptr && Occlusion->IsOccluded(Proxy.mBounds)) {
-                ++Occluded;
-
+            if (!InFrustum || !Primitive.IsMeshPassCandidate()) {
                 continue;
             }
 
             mDrawnPrimitives.push_back(Index);
         }
-
-        OccludedPrimitives.Add(Occluded);
     }
 
     void Renderer::FViewVisibility::Reset() {
@@ -117,6 +110,10 @@ namespace Renderer {
 
     std::span<const Index_t> Renderer::FViewVisibility::GetDrawnPrimitives() const {
         return mDrawnPrimitives;
+    }
+
+    std::span<const Index_t> Renderer::FViewVisibility::GetInFrustumPrimitives() const {
+        return mInFrustumPrimitives;
     }
 
 }

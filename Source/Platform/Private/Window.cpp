@@ -7,6 +7,8 @@
 #include "Platform/Window.h"
 #include "Platform/WindowResources.h"
 #include "FMouseCapture.h"
+#include "FSdlGamepadInput.h"
+#include <SDL3/SDL_error.h>
 #include "Core/Base/ErrorHandler.h"
 
 #include <windowsx.h>
@@ -168,6 +170,11 @@ namespace Platform {
         mWidth = static_cast<Uint32>(Client.right);
         mHeight = static_cast<Uint32>(Client.bottom);
 
+        mGamepadInput = std::make_unique<FSdlGamepadInput>();
+        if (!mGamepadInput->Initialize()) {
+            Core::ErrorHandler::Report("Gamepad", SDL_GetError(), Core::ErrorHandler::EErrorLevel::Warning);
+            mGamepadInput.reset();
+        }
         mRunning = true;
 
         if (Visible) {
@@ -201,6 +208,7 @@ namespace Platform {
             DispatchMessageW(&Message);
         }
 
+        if (mRunning && mGamepadInput) mGamepadInput->Poll(mInput);
         return mRunning;
     }
 
@@ -210,6 +218,7 @@ namespace Platform {
     void Platform::FWindowsApplication::Shutdown() {
         ReleaseMouseCapture();
         mMouseCapture.reset();
+        mGamepadInput.reset();
         mMessageHandler = {};
 
         if (mWindow != nullptr && IsWindow(mWindow)) {
@@ -224,6 +233,10 @@ namespace Platform {
         mMinimumWidth = 0;
         mMinimumHeight = 0;
         mInput = {};
+    }
+
+    bool FWindowsApplication::SetGamepadRumble(Index_t Index, float LowFrequency, float HighFrequency, Uint32 Milliseconds) {
+        return mGamepadInput && mInput.IsGameInputEnabled() && mGamepadInput->Rumble(Index, LowFrequency, HighFrequency, Milliseconds);
     }
 
     bool FWindowsApplication::CaptureMouse(const RECT& Bounds) {

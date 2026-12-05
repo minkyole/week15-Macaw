@@ -43,7 +43,12 @@ namespace Renderer {
         Uint32 SkinnedVertices{};
         bool Bound{};
 
-        for (const Renderer::FScenePrimitive& Primitive : Scene.GetPrimitives()) {
+        // 스킨 캐시 출력은 스키닝 프록시에만 생기므로(FScene::AddPrimitive가 교체 때 나머지를 무효화) 스키닝 목록만 봅니다.
+        // 캐시를 끈 프레임에도 이 목록의 출력은 무효로 돌려야 표면 패스가 예전 스키닝 결과를 읽지 않습니다.
+        const auto& Primitives{Scene.GetPrimitives()};
+
+        for (const Index_t PrimitiveIndex : Scene.GetSkinnedPrimitives()) {
+            const Renderer::FScenePrimitive& Primitive{Primitives[PrimitiveIndex]};
             Renderer::FScenePrimitive::FSkinCacheEntry& Cache{Primitive.mSkinCache};
             const auto* Skinned{Engine::FSkeletalMeshSceneProxy::FindSkinnedProxy(*Primitive.mProxy)};
             Asset::USkeletalMesh* SkeletalMesh{Skinned != nullptr ? Skinned->GetSkeletalMesh() : nullptr};

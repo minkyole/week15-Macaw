@@ -375,6 +375,9 @@ local function ReportStartupFailure(Failure)
 end
 
 function BeginPlay()
+    -- The master game map uses its own Game Mode and regular Facility_* actors.
+    -- Only activate this prototype for a scene containing its authored markers.
+    if not World.FindActor("WesternFacility_Bucket") then return end
     assert(World.GetNetMode() == "Standalone", "Western town setup currently requires standalone PIE")
     Shared.Western = Town
     if World.EnsureHUD then assert(World.EnsureHUD(), "Cannot create the western HUD") end
@@ -385,6 +388,7 @@ function BeginPlay()
 end
 
 function Tick(DeltaTime)
+    if Shared.Western ~= Town then return end
     if not Ready then
         PlacementRetry = PlacementRetry - DeltaTime
         if PlacementRetry > 0 then return end
@@ -451,5 +455,5 @@ function Tick(DeltaTime)
 end
 
 function EndPlay()
-    Shared.Western = nil
+    if Shared.Western == Town then Shared.Western = nil end
 end

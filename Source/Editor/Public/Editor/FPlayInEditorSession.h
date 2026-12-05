@@ -73,6 +73,7 @@ namespace Editor {
             Uint32 mClientCount{2};
             bool mListenServer{};
             bool mServerDebugDrawing{};
+            bool mRoomServer{};
 
             bool mConnectToServer{};
             Core::FString mRemoteServerAddress{};

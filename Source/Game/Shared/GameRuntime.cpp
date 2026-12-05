@@ -38,23 +38,25 @@ namespace Game {
             std::copy_n(Text.begin(), Count, Destination.begin());
         }
 
-        bool ParseEndpoint(const Core::FString& Text, Game::FLaunchOptions& Options) {
-            const std::size_t Separator{Text.find(':')};
-            if (Text.empty() || Separator == 0 || Text.find_first_of(" \t\r\n") != Core::FString::npos) {
+    }
+
+    bool ParseNetworkEndpoint(std::string_view Text, Core::FString& Host, std::uint16_t& Port) {
+        const std::size_t Separator{Text.find(':')};
+        if (Text.empty() || Separator == 0 || Text.find_first_of(" \t\r\n") != std::string_view::npos || Text.find('\0') != std::string_view::npos) {
+            return false;
+        }
+
+        std::uint16_t EndpointPort{Game::DefaultNetPort};
+        if (Separator != std::string_view::npos) {
+            const char* End{Text.data() + Text.size()};
+            const auto Parsed{std::from_chars(Text.data() + Separator + 1, End, EndpointPort)};
+            if (Parsed.ec != std::errc{} || Parsed.ptr != End || EndpointPort == 0) {
                 return false;
             }
-
-            Options.mHost = Text.substr(0, Separator);
-            Options.mPort = Game::DefaultNetPort;
-            if (Separator != Core::FString::npos) {
-                const char* End{Text.data() + Text.size()};
-                const auto Parsed{std::from_chars(Text.data() + Separator + 1, End, Options.mPort)};
-                if (Parsed.ec != std::errc{} || Parsed.ptr != End || Options.mPort == 0) {
-                    return false;
-                }
-            }
-            return true;
         }
+        Host = Text.substr(0, Separator);
+        Port = EndpointPort;
+        return true;
     }
 
     bool ParseLaunchOptions(int ArgumentCount, wchar_t* const* Arguments, bool DedicatedServer, Game::FLaunchOptions& Options) {
@@ -77,7 +79,9 @@ namespace Game {
                 if (!Core::FGuid::Parse(Core::FilePath::ToUtf8(Value), Options.mEditorSession) || !Options.mEditorSession.IsValid()) {
                     return false;
                 }
-            } else if (Flag != EndpointFlag || !ParseEndpoint(Core::FilePath::ToUtf8(Value), Options)) {
+            } else if (Flag == L"--editor-room-flow" && Value == L"1") {
+                Options.mEditorRoomFlow = true;
+            } else if (Flag != EndpointFlag || !ParseNetworkEndpoint(Core::FilePath::ToUtf8(Value), Options.mHost, Options.mPort)) {
                 return false;
             }
         }
@@ -89,6 +93,9 @@ namespace Game {
                 return false;
             }
             Options.mProjectFile = std::filesystem::path{Executable.data()}.parent_path() / "Game.mproject";
+        }
+        if (Options.mEditorRoomFlow && (!Options.mEditorSession.IsValid() || Options.mHost.empty())) {
+            return false;
         }
         if (DedicatedServer && Options.mEditorSession.IsValid()) {
             Options.mHost = "127.0.0.1";

@@ -3,7 +3,7 @@ local section=assert(source:match('%-%- BEGIN JUMP MOTION(.-)%-%- END JUMP MOTIO
 local function controller()
     local state={mGrounded=true,mWasGrounded=true,mVerticalSpeed=0,mSpeed=0,mGunOut=false}
     local settings={JumpAnticipation=0.1,JumpSpeed=5,JumpRisePoseTime=0.17,JumpLandingTime=0.24,JumpMinLandingAirTime=0.09}
-    local env=setmetatable({State=state,Settings=settings},{__index=_G})
+    local env=setmetatable({State=state,Settings=settings,Actor={GetActorLocation=function() return {} end},Cue=function() end},{__index=_G})
     local f=assert(loadstring(section..'\nreturn UpdateJumpIntent, UpdateJumpMotion'));setfenv(f,env)
     local intent,motion=f()
     return state,intent,motion

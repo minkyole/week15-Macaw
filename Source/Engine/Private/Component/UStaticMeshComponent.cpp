@@ -19,7 +19,9 @@ namespace Engine {
     /**
      * @brief UStaticMeshComponent의 초기 상태와 전달받은 의존성을 구성합니다.
      */
-    Engine::UStaticMeshComponent::UStaticMeshComponent() = default;
+    Engine::UStaticMeshComponent::UStaticMeshComponent() {
+        Engine::USceneComponent::SetMobility(Engine::EComponentMobility::Static);
+    }
 
     /**
      * @brief 객체의 수명을 끝내고 소유한 리소스를 정리합니다.
@@ -51,6 +53,7 @@ namespace Engine {
         if (mPrimitive != Type) {
             mPrimitive = Type;
             mPrimitiveBodySetup.reset();
+            Engine::UWorld::MarkRaycastStructureChanged();
 
             MarkRenderStateDirty();
             RecreatePhysicsState();
@@ -148,6 +151,7 @@ namespace Engine {
 
         if (mStaticMesh != Mesh) {
             mStaticMesh = Mesh;
+            Engine::UWorld::MarkRaycastStructureChanged();
 
             MarkRenderStateDirty();
             RecreatePhysicsState();

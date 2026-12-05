@@ -55,6 +55,12 @@ local t,tm,tc=actor('target',1,0)
 local n,nm,nc=actor('npc',100,100)
 local H,T,N=G.Register(h,'Player'),G.Register(t,'NPC'),G.Register(n,'NPC')
 env.Tick(0)
+local beforeIntro=env.Shared.Round.IntroLeft
+H.Cooldowns.IntroProbe=2
+env.Tick(0.5)
+assert(env.Shared.Round.IntroLeft==beforeIntro-0.5 and H.Cooldowns.IntroProbe==2,'intro pauses gameplay timers')
+H.Cooldowns.IntroProbe=nil
+env.Shared.Round.IntroLeft=0 -- Combat tests begin after the separately tested intro.
 T.Role='Hunter';T.Ammo=10
 assert(C.TargetArmTime==10 and C.RagdollTime==5)
 h.location=Vector.new(-10,0,0.95)
@@ -97,6 +103,6 @@ assert(G.RequestShoot(H,Vector.new(0,0,1),Vector.new(1,0,0))==T and T.Ragdoll an
 env.World.Raycast=cast;H.Role='Hider'
 G.StartRound('Hider');T.Role='Hunter';T.Ammo=10
 assert(G.RequestTarget(H)==T)
-t.valid=false;env.Tick(0.01)
+t.valid=false;env.Shared.Round.IntroLeft=0;env.Tick(0.01)
 assert(not T.Targeted and destroyed==2,'destroyed targets release their decal')
 print('PASS targeting direction/range/occlusion; 10-second activation; NPC attack; five-second ragdoll/recovery; repeated attacks; round/despawn cleanup; slap parity; shot ragdoll')

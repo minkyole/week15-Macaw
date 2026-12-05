@@ -3,6 +3,7 @@
 #include "Core/FilePath.h"
 #include "Engine/FProject.h"
 
+#include <Windows.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -27,6 +28,7 @@ namespace Game {
         constexpr std::size_t ControllerStateSize{16 + sizeof(Uint32)};
         constexpr std::size_t GameActionDirectionSize{3 * sizeof(float)};
         constexpr std::size_t MaxGameActionNameSize{24};
+        constexpr std::size_t RoomHeaderSize{sizeof(Uint32) + 3 * sizeof(Uint8)};
 
         void WriteInteger(Core::FString& Payload, Uint64 Value, std::size_t Size) {
             for (std::size_t Index{Size}; Index > 0; --Index) {
@@ -136,6 +138,52 @@ namespace Game {
             }
             return false;
         }
+    }
+
+    bool IsValidRoomName(std::string_view Name) {
+        if (Name.empty() || Name.size() > MaxRoomNameBytes || Name.front() == ' ' || Name.back() == ' ') {
+            return false;
+        }
+
+        if (std::ranges::any_of(Name, [](unsigned char Byte) {
+            return Byte < 0x20 || Byte == 0x7f;
+        })) {
+            return false;
+        }
+
+        return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, Name.data(), static_cast<int>(Name.size()), nullptr, 0) > 0;
+    }
+
+    Core::FString EncodeRoomList(std::span<const Game::FRoomInfo> Rooms) {
+        Core::FString Payload{};
+        for (const auto& Room : Rooms) {
+            WriteInteger(Payload, Room.mId, sizeof(Uint32));
+            WriteInteger(Payload, Room.mPlayerCount, sizeof(Uint8));
+            WriteInteger(Payload, Room.mInMatch, sizeof(Uint8));
+            WriteInteger(Payload, Room.mName.size(), sizeof(Uint8));
+            Payload.append(Room.mName);
+        }
+        return Payload;
+    }
+
+    bool DecodeRoomList(std::string_view Payload, Core::TArray<Game::FRoomInfo>& Rooms) {
+        Core::TArray<Game::FRoomInfo> Decoded{};
+        while (!Payload.empty()) {
+            if (Payload.size() < RoomHeaderSize || Decoded.size() >= MaxNetworkRooms) {
+                return false;
+            }
+            const auto Id{static_cast<Uint32>(ReadInteger(Payload, sizeof(Uint32)))};
+            const auto PlayerCount{static_cast<Uint8>(ReadInteger(Payload, sizeof(Uint8)))};
+            const auto InMatch{ReadInteger(Payload, sizeof(Uint8))};
+            const auto NameSize{static_cast<std::size_t>(ReadInteger(Payload, sizeof(Uint8)))};
+            if (Id == 0 || PlayerCount > MaxNetworkPlayers || InMatch > 1 || NameSize > Payload.size() || !IsValidRoomName(Payload.substr(0, NameSize))) {
+                return false;
+            }
+            Decoded.push_back({Id, Core::FString{Payload.substr(0, NameSize)}, PlayerCount, InMatch != 0});
+            Payload.remove_prefix(NameSize);
+        }
+        Rooms = std::move(Decoded);
+        return true;
     }
 
     Core::FString EncodeGameAction(std::string_view Action, const FVector& Direction) {

@@ -7,7 +7,7 @@
 -- 테스트 P 역할 바꾸고 라운드 다시 시작 · Backspace 시작 위치로
 
 local NetMode = World and World.GetNetMode and World.GetNetMode() or "Standalone"
-local NetworkView = {Visuals = {}, NoticeId = 0}
+local NetworkView = {Visuals = {}, NoticeId = 0, PendingShots = {}}
 
 local Settings = {
     -- 걷기·달리기 속도는 Mixamo 애니메이션의 원래 이동 속도입니다. 바꾸면 Animation/BS_Locomotion.masset 샘플도 같이 맞추세요.
@@ -53,6 +53,77 @@ local State = {}
 local Config
 local Game
 
+-- BEGIN GAMEPAD CONTROLS
+-- 패드 연결 여부를 안내 기준으로 사용합니다. 키보드·마우스 입력도 함께 사용할 수 있습니다.
+local Controls = {Pad = nil, Slot = nil, Triggers = {}, TriggerPressed = {}}
+local function UpdateControls()
+    local PreviousId = Controls.Pad and Controls.Pad.DeviceId
+    local Slot = Controls.Slot
+    if not Input.GetGamepadState then Controls.Pad, Controls.Slot = nil, nil return end
+    Slot = nil
+    for I = 0, 3 do if Input.IsGamepadConnected(I) then Slot = I break end end
+    Controls.Slot = Slot
+    Controls.Pad = Slot ~= nil and Input.GetGamepadState(Slot) or nil
+    Controls.PadChanged = PreviousId ~= nil and (Controls.Pad == nil or Controls.Pad.DeviceId ~= PreviousId)
+    for _, Name in ipairs({"LeftTrigger", "RightTrigger"}) do
+        local Down = Controls.Pad ~= nil and Controls.Pad[Name] >= 0.5
+        Controls.TriggerPressed[Name] = Down and not Controls.Triggers[Name] and Controls.Pad.DeviceId == PreviousId
+        Controls.Triggers[Name] = Down
+    end
+end
+local function PadButton(KeyCode)
+    if not GamepadButton then return nil end
+    local Map = {[Key.Space] = GamepadButton.South, [Key.E] = GamepadButton.East,
+        [Key.Q] = GamepadButton.West, [Key.T] = GamepadButton.North, [Key.R] = GamepadButton.LeftShoulder,
+        [Key.Shift] = GamepadButton.RightShoulder, [Key.Tab] = GamepadButton.Back, [Key.Alt] = GamepadButton.RightStick}
+    return Map[KeyCode]
+end
+local function ControlDown(KeyCode)
+    if Input.IsDown(KeyCode) then return true end
+    if not Controls.Pad then return false end
+    if KeyCode == Key.MouseRight then return Controls.Triggers.LeftTrigger end
+    if KeyCode == Key.MouseLeft then return Controls.Triggers.RightTrigger end
+    if KeyCode == Key.Tab and Input.IsGamepadButtonDown(GamepadButton.Touchpad, Controls.Slot) then return true end
+    local Button = PadButton(KeyCode)
+    return Button ~= nil and Input.IsGamepadButtonDown(Button, Controls.Slot) or false
+end
+local function ControlPressed(KeyCode)
+    if Input.WasPressed(KeyCode) then return true end
+    if not Controls.Pad then return false end
+    if KeyCode == Key.MouseRight then return Controls.TriggerPressed.LeftTrigger end
+    if KeyCode == Key.MouseLeft then return Controls.TriggerPressed.RightTrigger end
+    local Button = PadButton(KeyCode)
+    return Button ~= nil and Input.WasGamepadButtonPressed(Button, Controls.Slot) or false
+end
+local function ControlAxis(Positive, Negative)
+    local Value = (Input.IsDown(Positive) and 1 or 0) - (Input.IsDown(Negative) and 1 or 0)
+    if Controls.Pad then
+        Value = Value + (Positive == Key.W and Controls.Pad.LeftY or Positive == Key.D and Controls.Pad.LeftX or 0)
+    end
+    return math.max(-1, math.min(1, Value))
+end
+local function ControlHint(Keyboard, KeyCode)
+    local Pad = Controls.Pad
+    if not Pad then return Keyboard end
+    local PS, Nintendo = Pad.Type == "PlayStation", Pad.Type == "Nintendo"
+    local Labels = {[Key.Space] = PS and "X" or Nintendo and "B" or "A",
+        [Key.E] = PS and "O" or Nintendo and "A" or "B",
+        [Key.Q] = PS and "네모" or Nintendo and "Y" or "X", [Key.T] = PS and "세모" or Nintendo and "X" or "Y",
+        [Key.R] = PS and "L1" or Nintendo and "L" or "LB", [Key.Shift] = PS and "R1" or Nintendo and "R" or "RB",
+        [Key.MouseRight] = PS and "L2" or Nintendo and "ZL" or "LT",
+        [Key.MouseLeft] = PS and "R2" or Nintendo and "ZR" or "RT",
+        [Key.Alt] = PS and "R3" or "RS", [Key.Tab] = PS and "터치패드" or Nintendo and "-" or "VIEW"}
+    return Labels[KeyCode] or Keyboard
+end
+local function PadMenuSelection(Menu)
+    local Pad = Controls.Pad
+    if Pad and Pad.RightX * Pad.RightX + Pad.RightY * Pad.RightY > 0.04 then
+        Menu.X, Menu.Y = Pad.RightX * 150, -Pad.RightY * 150
+    end
+end
+-- END GAMEPAD CONTROLS
+
+
 local UnitX = Vector.new(1, 0, 0)
 local UnitY = Vector.new(0, 1, 0)
 local UnitZ = Vector.new(0, 0, 1)
@@ -67,7 +138,7 @@ local function WrapAngle(Angle)
 end
 
 local function Axis(Positive, Negative)
-    return (Input.IsDown(Positive) and 1 or 0) - (Input.IsDown(Negative) and 1 or 0)
+    return ControlAxis(Positive, Negative)
 end
 
 local function Dot(A, B)
@@ -244,9 +315,36 @@ local function PillText(Id, Value, P)
     end
 end
 
+-- 소리는 GameMode.lua의 Shared.Sound가 냅니다. Location이 없으면 귀 앞(2D)에서 납니다.
+local function Cue(Name, Location)
+    if Shared.Sound then Shared.Sound.Play(Name, Location) end
+end
+
+-- 안내 문구마다 어울리는 UI 소리입니다. 로컬 판정과 서버 안내(NoticeId)가 모두 Flash를 거칩니다.
+local FlashSounds = {
+    {"탄약이 없어요", "SFX_Combat_Revolver_Hammer"},
+    {"하이더를 잡았어요", "UI_Quest_Complete"},
+    {"일반 시민이었어요", "UI_Action_Disabled"},
+    {"용의자를 표시했어요", "UI_Quest_Update"},
+    {"타깃설정 완료", "UI_Item_Pickup"},
+    {"변장했어요", "UI_Item_Equip"},
+    {"헌터가 되었어요", "UI_Quest_Accept"},
+    {"하이더가 되었어요", "UI_Quest_Accept"},
+    {"뒤에 쓸 수 있어요", "UI_Action_Disabled"},
+    {"표시할 사람을 바라보세요", "UI_Action_Disabled"},
+    {"등 뒤에서 타깃설정하세요", "UI_Action_Disabled"},
+    {"따라 할 동작이 없어요", "UI_Action_Disabled"},
+}
+
 local function Flash(Message, Duration)
     State.mFlash = Message
     State.mFlashLeft = Duration or 1.5
+    for _, Pair in ipairs(FlashSounds) do
+        if Message and Message:find(Pair[1], 1, true) then
+            Cue(Pair[2])
+            break
+        end
+    end
 end
 
 ------------------------------------------------------------------ 애니메이션
@@ -291,6 +389,7 @@ local function UpdateJumpMotion(Step)
     if State.mGrounded then
         if State.mWasGrounded == false and (State.mAirTime or 0) >= Settings.JumpMinLandingAirTime then
             State.mLandLeft = Settings.JumpLandingTime
+            Cue("SFX_Player_Land_Light_Dirt", Actor:GetActorLocation())
         end
         State.mAirTime = 0
         State.mJumpStarted = false
@@ -522,7 +621,7 @@ local function MovePlayer(Step, CanMove)
         end
     end
 
-    local Running = not State.mGunOut and IsDownAny(Key.Shift, Key.LeftShift, Key.RightShift)
+    local Running = not State.mGunOut and (ControlDown(Key.Shift) or IsDownAny(Key.LeftShift, Key.RightShift))
     local Speed = State.mGunOut and Settings.AimSpeed or (Running and Settings.RunSpeed or Settings.WalkSpeed)
     local Desired = Direction * Speed
 
@@ -847,8 +946,9 @@ local function EmoteIndex(X, Y)
 end
 
 local function UpdateEmoteMenu(MouseX, MouseY)
-    if Input.WasPressed(Key.R) and State.mAnimMode ~= "Once" then
+    if ControlPressed(Key.R) and State.mAnimMode ~= "Once" then
         State.mEmoteMenu = {X = 0, Y = 0}
+        Cue("UI_Inventory_Open")
     end
     local Menu = State.mEmoteMenu
     if Menu == nil then
@@ -858,9 +958,11 @@ local function UpdateEmoteMenu(MouseX, MouseY)
     Menu.X = Clamp(Menu.X + MouseX, -150, 150)
     Menu.Y = Clamp(Menu.Y + MouseY, -150, 150)
 
-    if not Input.IsDown(Key.R) then
+    if not ControlDown(Key.R) then
+        PadMenuSelection(Menu)
         local Index = EmoteIndex(Menu.X, Menu.Y)
         State.mEmoteMenu = nil
+        Cue(Index and "UI_Select_Confirm" or "UI_Back_Cancel")
         if Index then
             StopAction()
             State.mAction = "Emote"
@@ -872,21 +974,21 @@ local function UpdateEmoteMenu(MouseX, MouseY)
 end
 
 local function HiderInput()
-    if Input.WasPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
+    if ControlPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
         local Target = Game.RequestTarget(State.mEntry)
         Flash(Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
     end
-    if not Shared.Western and Input.WasPressed(Key.E) then
+    if not Shared.Western and ControlPressed(Key.E) then
         FacilityToggle()
     end
 
-    if Input.WasPressed(Key.MouseLeft) and State.mAnimMode ~= "Once" then
+    if ControlPressed(Key.MouseLeft) and State.mAnimMode ~= "Once" then
         StopAction()
         Game.RequestSlap(State.mEntry)
         PlayAction(Config.Anim.Slap, false)
     end
 
-    if Input.WasPressed(Key.Q) then
+    if ControlPressed(Key.Q) then
         local Model = Game.RequestDisguise(State.mEntry)
         if Model then
             State.mMesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset",
@@ -897,7 +999,7 @@ local function HiderInput()
         end
     end
 
-    if Input.WasPressed(Key.T) and State.mAnimMode ~= "Once" then
+    if ControlPressed(Key.T) and State.mAnimMode ~= "Once" then
         local Points = Game.RequestTaunt(State.mEntry)
         if Points then
             StopAction()
@@ -912,9 +1014,16 @@ end
 ------------------------------------------------------------------ 헌터 입력
 
 local function HunterInput()
-    State.mGunOut = Input.IsDown(Key.MouseRight)
+    State.mGunOut = ControlDown(Key.MouseRight)
 
-    if State.mGunOut and Input.WasPressed(Key.MouseLeft) then
+    -- 로비: 조준하지 않고 좌클릭하면 발차기 연습을 합니다.
+    if Config.IsLobby and not State.mGunOut and ControlPressed(Key.MouseLeft) and State.mAnimMode ~= "Once" then
+        StopAction()
+        Game.RequestSlap(State.mEntry)
+        PlayAction(Config.Anim.Slap, false)
+    end
+
+    if State.mGunOut and ControlPressed(Key.MouseLeft) then
         if State.mEntry.Ammo <= 0 then
             Flash("탄약이 없어요")
         else
@@ -930,7 +1039,7 @@ local function HunterInput()
         end
     end
 
-    if not Config.IsLobby and Input.WasPressed(Key.T) then
+    if not Config.IsLobby and ControlPressed(Key.T) then
         local Origin, Direction = Aim()
         if Game.CooldownLeft(State.mEntry, "Mark") > 0 then
             Flash("표시는 " .. Seconds(Game.CooldownLeft(State.mEntry, "Mark")) .. " 뒤에 쓸 수 있어요")
@@ -1049,17 +1158,17 @@ local function DrawAbilities(Entry)
         Ability("Ab" .. Name, P)
     end
     if Entry.Role == "Hider" then
-        Slot("Top", {Icon = "IconTaunt", Key = "T", Left = Game.CooldownLeft(Entry, "Taunt")})
-        Slot("Left", {Icon = "IconEmote", Key = "R", Active = State.mEmoteMenu ~= nil})
-        Slot("Right", {Icon = "IconSlap", Key = "좌", Left = Game.CooldownLeft(Entry, "Slap")})
-        Slot("Bottom", {Icon = "IconDisguise", Key = "Q", Left = Game.CooldownLeft(Entry, "Disguise")})
-        Ability("AbTarget", {X = 330, Y = -172, Icon = "TargetTaunt", Key = "우"})
+        Slot("Top", {Icon = "IconTaunt", Key = ControlHint("T", Key.T), Left = Game.CooldownLeft(Entry, "Taunt")})
+        Slot("Left", {Icon = "IconEmote", Key = ControlHint("R", Key.R), Active = State.mEmoteMenu ~= nil})
+        Slot("Right", {Icon = "IconSlap", Key = ControlHint("좌", Key.MouseLeft), Left = Game.CooldownLeft(Entry, "Slap")})
+        Slot("Bottom", {Icon = "IconDisguise", Key = ControlHint("Q", Key.Q), Left = Game.CooldownLeft(Entry, "Disguise")})
+        Ability("AbTarget", {X = 330, Y = -172, Icon = "TargetTaunt", Key = ControlHint("우", Key.MouseRight)})
         Txt("TargetLabel", "타깃설정", {AnchorX = 0, AnchorY = 1, X = 330, Y = -110, Size = 16, Width = 150, Color = Cream, Z = 4})
     elseif Entry.Role == "Hunter" then
-        Slot("Top", {Icon = "IconMark", Key = "T", Left = Game.CooldownLeft(Entry, "Mark")})
+        Slot("Top", {Icon = "IconMark", Key = ControlHint("T", Key.T), Left = Game.CooldownLeft(Entry, "Mark")})
         Slot("Right", {Icon = "IconAmmo", Badge = tostring(Entry.Ammo),
                        Left = Entry.Ammo <= 0 and (Config.AmmoRecoverTime - Entry.AmmoRecover) or 0})
-        Slot("Bottom", {Icon = "IconLook", Key = "우", Active = State.mGunOut})
+        Slot("Bottom", {Icon = "IconLook", Key = ControlHint("우", Key.MouseRight), Active = State.mGunOut})
     end
 end
 
@@ -1073,12 +1182,12 @@ end
 local function DrawBottom(Entry)
     local Keys
     if Entry.Role == "Hunter" then
-        Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Tab 점수판"}
-        if NetMode ~= "Client" and not State.mGunOut then table.insert(Keys, 3, "Alt 둘러보기") end
+        Keys = State.mGunOut and {ControlHint("좌클릭", Key.MouseLeft) .. " 발사", "총을 꺼내면 정체가 드러나요"} or {ControlHint("우클릭", Key.MouseRight) .. " 조준", ControlHint("Shift", Key.Shift) .. " 달리기", ControlHint("Tab", Key.Tab) .. " 점수판"}
+        if NetMode ~= "Client" and not State.mGunOut then table.insert(Keys, 3, ControlHint("Alt", Key.Alt) .. " 둘러보기") end
     elseif Entry.Role == "Hider" then
-        Keys = State.mAction == "Facility" and {"E 동작 멈추기", "움직이면 동작이 끝나요"}
-            or {"우클릭 타깃설정", "Shift 달리기", "Space 점프", "Tab 점수판"}
-        if NetMode ~= "Client" and State.mAction ~= "Facility" then table.insert(Keys, 4, "Alt 둘러보기") end
+        Keys = State.mAction == "Facility" and {ControlHint("E", Key.E) .. " 동작 멈추기", "움직이면 동작이 끝나요"}
+            or {ControlHint("우클릭", Key.MouseRight) .. " 타깃설정", ControlHint("Shift", Key.Shift) .. " 달리기", ControlHint("Space", Key.Space) .. " 점프", ControlHint("Tab", Key.Tab) .. " 점수판"}
+        if NetMode ~= "Client" and State.mAction ~= "Facility" then table.insert(Keys, 4, ControlHint("Alt", Key.Alt) .. " 둘러보기") end
     end
     if Keys then
         PillText("Keys", Keys, {AnchorY = 1, Y = -40, Size = 19, H = 46, Color = Cream})
@@ -1099,7 +1208,7 @@ local function DrawFacilityPrompt(Entry)
     local Width = TextWidth(Label, Size) + 90
     PillText("UsePrompt", Label, {AnchorY = 0.5, X = 22, Y = Y, Size = Size, H = 52, Color = Cream, Z = 6})
     Img("UsePromptKey", "KeyBadge", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Height = 46, Z = 9})
-    Txt("UsePromptKeyText", "E", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Size = 22, Color = Gold, Z = 10})
+    Txt("UsePromptKeyText", ControlHint("E", Key.E), {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Size = 22, Color = Gold, Z = 10})
 end
 
 local function DrawWarnings(Entry, Step)
@@ -1149,6 +1258,7 @@ local function DrawEmoteMenu()
     if Menu == nil then
         return
     end
+    PadMenuSelection(Menu)
     local Selected = EmoteIndex(Menu.X, Menu.Y)
     local Count = #Config.Emotes
     Img("Wheel", "Wheel", {Width = 400, Height = 400, Z = 30})
@@ -1161,11 +1271,12 @@ local function DrawEmoteMenu()
         Txt("Emote" .. Index, EmoteLabels[Emote.Name] or Emote.Name, {X = math.sin(Angle) * 136, Y = -math.cos(Angle) * 136,
             Width = 120, Size = 20, Color = Index == Selected and Cream or Dim, Z = 32})
     end
+    Txt("EmoteHelp", ControlHint("R", Key.R) .. (Controls.Pad and " 유지 · 오른쪽 스틱으로 선택 · 놓으면 실행" or " 유지 · 마우스로 선택 · 놓으면 실행"), {Y = 260, Width = 900, Size = 19, Color = Cream, Z = 32})
     Txt("EmoteCenter", Selected and (EmoteLabels[Config.Emotes[Selected].Name] or "") or "동작", {Width = 140, Size = 20, Color = Gold, Z = 32})
 end
 
 local function DrawScoreboard()
-    if not Input.IsDown(Key.Tab) then
+    if not ControlDown(Key.Tab) then
         return
     end
     local Rows = NetMode == "Client" and NetworkView.Board or Game.Scoreboard()
@@ -1193,16 +1304,485 @@ local function DrawScoreboard()
     end
 end
 
+------------------------------------------------------------------ 시네마틱(대사는 GameMode.lua의 Shared.Cinematics)
+-- 각자 화면에서만 재생합니다. 재생 중에는 조작을 막고, 레터박스와 자막을 그리고, 카메라를 직접 움직입니다.
+-- 싱글은 "Follow Camera"를 그대로 쓰고, 멀티 클라이언트는 맵의 "Follow Camera"로 잠시 바꿨다가 내 캐릭터 카메라로 돌려놓습니다.
+
+-- BEGIN STORY CINEMATIC
+-- Local presentation actors never enter Shared.Game or replace the real player's transform.
+local Cine = nil
+local TitleTime = 2
+local Stage = {}
+
+function Stage.Pose(Location, Yaw, Scale)
+    local P = Transform.new()
+    P.Location = Location
+    P.Rotation = Quat.new(UnitZ, Yaw or 0)
+    P.Scale = Scale or Vector.new(1, 1, 1)
+    return P
+end
+
+local function CinematicCamera()
+    if NetMode ~= "Client" then return State.mCamera end
+    if not NetworkView.CineCamera or not NetworkView.CineCamera:IsValid() then
+        NetworkView.CineCamera = World.FindActor("Follow Camera")
+    end
+    return NetworkView.CineCamera
+end
+
+local function CinematicFocus()
+    local Pawn = NetMode == "Client" and NetworkView.OwnPawn or Actor
+    if Pawn and Pawn:IsValid() then
+        local F = Pawn:GetActorTransform().Rotation:RotateVector(UnitX)
+        return Pawn:GetActorLocation(), math.atan2(F.y, F.x)
+    end
+end
+
+local function Smooth(T)
+    T = Clamp(T, 0, 1)
+    return T * T * (3 - 2 * T)
+end
+
+local function LookRotation(From, Target)
+    local D = Target - From
+    return (Quat.new(UnitZ, math.atan2(D.y, D.x)) * Quat.new(UnitY,
+        -math.atan2(D.z, math.max(0.001, math.sqrt(D.x * D.x + D.y * D.y))))):Normalized()
+end
+
+-- One timeline resolver drives subtitles, camera cuts, acting and late-join synchronization.
+function Stage.Sample(Scene, Clock)
+    local At = Clock - TitleTime
+    local Place = Scene.Stage
+    if At < 0 then return nil, 0, 0, Place end
+    for I, Line in ipairs(Scene.Lines) do
+        Place = Line.Stage or Place
+        local Duration = Line.Time or Shared.Cinematics.LineTime
+        if At < Duration then return Line, I, At / Duration, Place end
+        At = At - Duration
+    end
+    return nil, #Scene.Lines + 1, 1, Place
+end
+
+function Stage.Track(A)
+    if A then table.insert(Cine.Objects, A) end
+    return A
+end
+
+function Stage.Prop(Name, Path, Center, Size)
+    if not World.SpawnStaticMesh then return end
+    local A = Stage.Track(World.SpawnStaticMesh("Cine_" .. Name, Path, Stage.Pose(Center), false))
+    if A then
+        table.insert(Cine.Props, {Actor=A, Center=Center, Size=Size})
+        local M=A:GetComponentByClass("UStaticMeshComponent")
+        if M and M.SetMaterial and (Name:find("Monitor") or Name:find("Keyboard")) then M:SetMaterial("Materials/Blue.masset") end
+    end
+    return A
+end
+
+function Stage.FitProps()
+    -- Assets load asynchronously. Fit their actual bounds only after they are available.
+    for _, P in ipairs(Cine.Props) do
+        if not P.Fitted and P.Actor:IsValid() then
+            local M = P.Actor:GetComponentByClass("UStaticMeshComponent")
+            local Min, Max
+            if M then Min, Max = M:GetWorldBounds() end
+            if Min and Max and Max.x-Min.x > 0.001 and Max.y-Min.y > 0.001 and Max.z-Min.z > 0.001 then
+                local S = Vector.new(P.Size.x/(Max.x-Min.x), P.Size.y/(Max.y-Min.y), P.Size.z/(Max.z-Min.z))
+                local C = (Min + Max) * 0.5 - P.Actor:GetActorLocation()
+                local Offset = Vector.new(C.x*S.x, C.y*S.y, C.z*S.z)
+                P.Actor:SetActorTransform(Stage.Pose(P.Center - Offset, 0, S))
+                P.Fitted = true
+            end
+        end
+    end
+end
+
+function Stage.Play(Person, Animation, Loop)
+    if Person and Person.Mesh and Person.Animation ~= Animation then
+        Person.Mesh:PlayAnimation("Animations/Mixamo/" .. Animation .. ".masset", Loop ~= false, 1)
+        Person.Animation = Animation
+    end
+end
+
+-- Original supplied images are drawn at their native aspect ratios.
+function Stage.Brand(ID, Y, Z, Small)
+    local W=Small and 230 or 300
+    local LabW=Small and 350 or 440
+    Img(ID.."Jungle", "Cinematics/JungleWordmark", {X=Small and -205 or -255,Y=Y,Width=W,Height=W*94/280,Z=Z})
+    Img(ID.."Lab", "Cinematics/GameTechLab", {X=Small and 145 or 220,Y=Y,Width=LabW,Height=LabW*114/562,Z=Z})
+end
+
+function Stage.Build()
+    if World.PreloadAnimation then
+        for _, Name in ipairs({"Standing Idle","Typing","Sitting Talking","Talking","Running","Clapping",
+            "Sitting Dazed","Standing Aim Idle 01","Cheering","Sitting Disbelief","Pointing Gesture"}) do
+            World.PreloadAnimation("Animations/Mixamo/"..Name..".masset")
+        end
+    end
+    Cine.Objects, Cine.Props, Cine.Cast = {}, {}, {}
+    local Focus = CinematicFocus() or Vector.new(0, 0, 0)
+    Cine.WestOrigin = Focus + Vector.new(0, 45, 80)
+    Cine.Origin = Focus + Vector.new(0, 0, 80)
+    Cine.Locations = {A=Vector.new(0,-2.6,0), B=Vector.new(0,0,0), C=Vector.new(3,-2.6,0), D=Vector.new(3,0,0),
+        CoachA=Vector.new(-2,1.7,0), CoachB=Vector.new(-2,3.1,0)}
+    local Cube = "Meshes/WesternDesertTown/UnrealPrimitives/Cube.masset"
+    local Western="Meshes/WesternDesertTown/"
+    local Ground=Stage.Prop("WestGround", Cube, Cine.WestOrigin+Vector.new(0,0,-0.2),Vector.new(45,38,0.35))
+    if Ground then
+        local M=Ground:GetComponentByClass("UStaticMeshComponent")
+        if M and M.SetMaterial then M:SetMaterial(Western.."Material/MI_Sand.masset") end
+    end
+    for I=-1,1 do
+        local X=I*8
+        Stage.Prop("WestFacade"..I,Western.."Mesh/BuildingModules/SM_Wall01.masset",Cine.WestOrigin+Vector.new(X,6,2),Vector.new(6,0.3,4))
+        Stage.Prop("WestRoof"..I,Western.."Mesh/BuildingModules/SM_Roof_Flat01.masset",Cine.WestOrigin+Vector.new(X,6,4.2),Vector.new(6.6,3,0.3))
+        Stage.Prop("WestBarrel"..I,Western.."Mesh/Barrels/SM_Barrel1.masset",Cine.WestOrigin+Vector.new(X+2,4,0.5),Vector.new(0.7,0.7,1))
+        Stage.Prop("WestCactus"..I,Western.."Mesh/EnvironmentAssets/SM_Cactus01.masset",Cine.WestOrigin+Vector.new(X-3,3,1),Vector.new(1,0.8,2))
+    end
+    Stage.Prop("Floor", Cube, Cine.Origin+Vector.new(1,0,-0.17), Vector.new(15,13,0.3))
+    Stage.Prop("BackWall", Cube, Cine.Origin+Vector.new(-4,0,1.6), Vector.new(0.2,13,3.5))
+    Stage.Prop("SideWall", Cube, Cine.Origin+Vector.new(1,5,1.6), Vector.new(10,0.2,3.5))
+    if World.SpawnDecal then
+        Stage.Track(World.SpawnDecal("Cine_JungleWall", "UI/Cinematics/JungleWordmark.png",
+            Stage.Pose(Cine.Origin+Vector.new(-3.75,-0.8,2.45),math.pi),Vector.new(0.35,1.6,1.6*94/280)))
+        Stage.Track(World.SpawnDecal("Cine_TechLabWall", "UI/Cinematics/GameTechLab.png",
+            Stage.Pose(Cine.Origin+Vector.new(1,4.75,2.45),-math.pi/2,Vector.new(1,-1,1)),Vector.new(0.35,1.9,1.9*114/562)))
+    end
+    for I, ID in ipairs({"A","B","C","D"}) do
+        local P = Cine.Origin+Cine.Locations[ID]
+        Stage.Prop("Desk"..ID, "Meshes/WesternDesertTown/Mesh/Furniture/SM_Table01.masset", P+Vector.new(0.85,0,0.72), Vector.new(1.2,2.1,0.8))
+        Stage.Prop("Chair"..ID, "Meshes/WesternDesertTown/Mesh/Furniture/SM_Chair01.masset", P+Vector.new(0,0,0.4), Vector.new(0.5,0.5,0.8))
+        Stage.Prop("Monitor"..ID, Cube, P+Vector.new(1,0,1.35), Vector.new(0.08,0.8,0.5))
+        local Keyboard=Stage.Prop("Keyboard"..ID, Cube, P+Vector.new(0.5,0,1.15), Vector.new(0.24,0.65,0.04))
+        if ID=="D" then Cine.CelebrationKeyboard=Keyboard end
+    end
+    if World.SpawnSkeletalMesh then
+        for I, ID in ipairs({"A","B","C","D","CoachA","CoachB"}) do
+            local Model = ({"Ch38_nonPBR","Ch02_nonPBR","Ch08_nonPBR","Ch17_nonPBR","Ch31_nonPBR","Ch38_nonPBR"})[I]
+            local A = Stage.Track(World.SpawnSkeletalMesh("Cine_"..ID, "Characters/"..Model.."/"..Model..".masset",
+                "Characters/"..Model.."/"..Model.."_Skeleton.masset", Stage.Pose(Cine.Origin+Cine.Locations[ID], -math.pi/2)))
+            if A then Cine.Cast[ID] = {Actor=A, Mesh=A:GetComponentByClass("USkeletalMeshComponent"), Model=Model, ID=ID} end
+        end
+    end
+    -- Existing stylized ray gun; no weapon logic or collision belongs to this prop.
+    Cine.GuardGun = Stage.Prop("GuardGun", Settings.Gun.Mesh, Cine.Origin+Vector.new(-2,1.7,1), Vector.new(0.55,0.16,0.23))
+end
+
+function Stage.Enter(Line, Index, Place)
+    if Cine.LastCut == Index then return end
+    Cine.LastCut = Index
+    local Action = Line and Line.Action
+    for ID, P in pairs(Cine.Cast) do
+        local Coach = ID:find("Coach") ~= nil
+        Stage.Play(P, Coach and "Standing Idle" or (Place=="West" and "Standing Idle" or Place=="Studio" and "Talking" or "Typing"))
+        if Place=="Lab" and Line and Line.Speaker==ID then Stage.Play(P, Coach and "Pointing Gesture" or "Sitting Talking") end
+        if Action=="Inspect" and not Coach then Stage.Play(P, "Standing Idle") end
+        if Action=="Escape" and not Coach then Stage.Play(P, "Running") end
+        if Action=="Blend" and not Coach then Stage.Play(P, ({A="Standing Idle",B="Talking",C="Clapping",D="Standing Idle"})[ID]) end
+        if Action=="Exhausted" and not Coach then Stage.Play(P, "Sitting Dazed") end
+        if Cine.Scene==Shared.Cinematics.HunterWin and Index>=3 and Coach then Stage.Play(P, "Standing Aim Idle 01") end
+        if (Action=="Celebrate" or Place=="Studio" and Index==0) and not Coach then Stage.Play(P, "Cheering") end
+        if (Action=="Dream" or Action=="Wake") and not Coach then Stage.Play(P, "Sitting Dazed") end
+        if Action=="Disbelief" and not Coach then Stage.Play(P, "Sitting Disbelief") end
+    end
+    if Action=="Alert" or Action=="CoachArrival" then Cue("UI_Quest_Update") end
+    if Action=="Portal" then Cue("UI_Quest_Accept") end
+    if Action=="Celebrate" then
+        Cue("UI_Quest_Complete")
+        for I=-1,1 do
+            local P=Stage.Track(World.SpawnParticleSystem("Cine_Confetti"..I, "Particles/CinematicConfetti.masset",
+                Stage.Pose(Cine.Origin+Vector.new(1,I*2,1)), true))
+            if P then Cine.Effects = Cine.Effects or {}; table.insert(Cine.Effects,P) end
+        end
+    end
+    Cine.ShowGuard = Cine.Scene==Shared.Cinematics.HunterWin and Index>=3
+    if Cine.LastPlace and Cine.LastPlace~=Place then
+        for _, A in ipairs(Cine.Effects or {}) do if A:IsValid() then
+            local M=A:GetComponentByClass("UParticleSystemComponent")
+            if M and M.DeactivateSystem then M:DeactivateSystem() end
+        end end
+    end
+    Cine.LastPlace=Place
+end
+
+function Stage.Act(Line, Index, T, Place, Step)
+    Stage.Enter(Line, Index, Place)
+    Stage.FitProps()
+    local Base = Place=="West" and Cine.WestOrigin or Cine.Origin
+    for ID, P in pairs(Cine.Cast) do
+        local Offset=Cine.Locations[ID]
+        local Coach=ID:find("Coach")~=nil
+        local Height=Place=="Lab" and not Coach and 0.45 or 0
+        local At = Base+Offset+Vector.new(0,0,Height)
+        if Place=="West" and Line and Line.Action=="Escape" and not Coach then At=At+Vector.new(T*2.2,0,0) end
+        if Place=="Lab" and Cine.Scene==Shared.Cinematics.Intro and Index>=15 and not Coach then At=At+Vector.new(0,0,-1000) end
+        if Coach and ((Cine.Scene==Shared.Cinematics.Intro and Index<15) or (Cine.Scene==Shared.Cinematics.HiderWin and Place=="Studio")) then At=At+Vector.new(0,0,-1000) end
+        P.Actor:SetActorTransform(Stage.Pose(At,-math.pi/2))
+        if NetMode=="Client" and P.Mesh then P.Mesh:TickClientAnimation(Step) end
+    end
+    if Cine.CelebrationKeyboard then
+        local Keyboard=Cine.CelebrationKeyboard
+        if not Cine.KeyboardRest then
+            for _, P in ipairs(Cine.Props) do
+                if P.Actor==Keyboard and P.Fitted then Cine.KeyboardRest=Keyboard:GetActorTransform() end
+            end
+        end
+        if Line and Line.Action=="Celebrate" then
+            local D=Cine.Cast.D
+            local Hand=D and Game.Bone and Game.Bone(D,"RightHand")
+            if Hand then
+                local P=Keyboard:GetActorTransform()
+                P.Location=Hand.Location
+                P.Rotation=Hand.Rotation
+                Keyboard:SetActorTransform(P)
+            end
+        elseif Cine.KeyboardRest then
+            Keyboard:SetActorTransform(Cine.KeyboardRest)
+        end
+    end
+    if Cine.GuardGun then
+        local P=Cine.GuardGun:GetActorTransform()
+        P.Location=Cine.ShowGuard and Base+Vector.new(-1.6,1.5,1.2) or Cine.Origin+Vector.new(0,0,-1000)
+        P.Rotation=Quat.new(UnitZ,0)
+        local Coach=Cine.Cast.CoachA
+        if Cine.ShowGuard and Coach then
+            local Hand=Game.Bone and Game.Bone(Coach,"RightHand")
+            if Hand then P=GunTransform(Hand, Quat.new(UnitZ,0)) end
+        end
+        Cine.GuardGun:SetActorTransform(P)
+    end
+end
+
+function Stage.Reset()
+    if Cine.CameraComponent and Cine.DOF then Cine.CameraComponent:SetDepthOfFieldSettings(Cine.DOF) end
+    for _, A in ipairs(Cine.Objects or {}) do if A:IsValid() then World.DestroyActor(A) end end
+end
+
+local function StopCinematic()
+    if not Cine then return end
+    Stage.Reset()
+    Cine=nil
+    if NetMode=="Client" then
+        if World.SetPlayerInputMode then World.SetPlayerInputMode("GameOnly") end
+        if NetworkView.OwnPawn and NetworkView.OwnPawn:IsValid() then World.SetActiveCamera(NetworkView.OwnPawn) end
+        NetworkView.CameraAim=nil
+    elseif State.mCamera then
+        World.SetActiveCamera(State.mCamera)
+    end
+end
+
+local function StartCinematic(Scene, Role)
+    if not Scene then return end
+    StopCinematic()
+    Cine={Scene=Scene,Clock=0,Length=Shared.Cinematics.Length(Scene),Role=Role}
+    State.mGunOut,State.mEmoteMenu=false,nil
+    local Camera=CinematicCamera()
+    Cine.NoCamera=not Camera or not World.SetActiveCamera(Camera)
+    if Camera then
+        Cine.CameraComponent=Camera:GetComponentByClass("UCameraComponent")
+        if Cine.CameraComponent then Cine.DOF=Cine.CameraComponent:GetDepthOfFieldSettings() end
+    end
+    Stage.Build()
+    if NetMode=="Client" and World.SetPlayerInputMode then World.SetPlayerInputMode("UIOnly") end
+end
+
+local function UpdateCinematicTriggers(Entry)
+    local R=Shared.Round
+    local Previous=State.mCineRoundState
+    State.mCineRoundState=R.State
+    if not Shared.Cinematics or Config.IsLobby or Config.WesternPractice then StopCinematic();return end
+    if R.State=="Playing" and (R.IntroLeft or 0)>0.3 and not State.mIntroDone then
+        State.mIntroDone=true
+        StartCinematic(Shared.Cinematics.Intro,Entry and (Entry.PendingRole or Entry.Role))
+        Cine.Clock=math.max(0,Cine.Length-R.IntroLeft)
+    elseif Previous~="Ended" and R.State=="Ended" and R.Final then
+        StartCinematic(R.Winner=="Hider" and Shared.Cinematics.HiderWin or Shared.Cinematics.HunterWin)
+        Cine.Clock=Clamp(Cine.Length+6-(R.RestartLeft or Cine.Length+6),0,Cine.Length)
+    elseif Cine and R.State~="Playing" and R.State~="Ended" then StopCinematic() end
+end
+
+local function UpdateCinematicCamera()
+    local Camera=CinematicCamera()
+    if Cine.NoCamera or not Camera then return end
+    local Line,Index,T,Place=Stage.Sample(Cine.Scene,Cine.Clock)
+    Cine.Line,Cine.LineIndex,Cine.LineT,Cine.Place=Line,Index,T,Place
+    Stage.Act(Line,Index,T,Place,Cine.Step or 0)
+    local Base=Place=="West" and Cine.WestOrigin or Cine.Origin
+    local Person=Line and Cine.Cast[Line.Speaker or ""]
+    local Target=Person and Person.Actor:GetActorLocation()+Vector.new(0,0,1.35) or Base+Vector.new(1,-1.2,1)
+    local Shot=Line and Line.Shot or "Wide"
+    local S=Smooth(T)
+    local From=Base+Vector.new(8-S,-8,3.4)
+    if Shot=="Close" or Shot=="Desk" then
+        From=Target+Vector.new(Shot=="Close" and 1.6 or 2.8,-1.5+S*0.3,0.15)
+    elseif Shot=="Coach" or Shot=="CoachReveal" then
+        From=Target+Vector.new(2,-1.2,Shot=="CoachReveal" and -0.5+S*0.65 or 0.05)
+    elseif Shot=="Screen" then From=Base+Vector.new(4,-5,2.4);Target=Base+Vector.new(0.8,-1.3,1.4)
+    elseif Shot=="Boots" then Target=Base+Cine.Locations.CoachA+Vector.new(0,0,0.2+S*1.2);From=Target+Vector.new(1.7,-1.4,-0.1)
+    elseif Shot=="Arrival" then From=Base+Vector.new(10-S*2,-9,5-S*2)
+    elseif Shot=="DreamBlur" then From=Target+Vector.new(1.5,-0.8,0.1)
+    elseif Shot=="Wake" then
+        Target=Base+Cine.Locations.CoachA+Vector.new(0,0,1.4)
+        From=Base+Vector.new(2.5,-4.2,1.8)
+    elseif Shot=="Handoff" or not Line and Cine.Scene.Goals then
+        local Focus,Yaw=CinematicFocus()
+        if Focus then
+            Target=Focus+UnitZ*0.5
+            local Goal=Target+Vector.new(-math.cos(Yaw)*Settings.CameraDistance,-math.sin(Yaw)*Settings.CameraDistance,0)
+            local Establish=Target+Vector.new(-15,-10,9)
+            From=Establish+(Goal-Establish)*(Line and S or 1)
+        end
+    end
+    Camera:SetActorTransform(Stage.Pose(From))
+    local P=Camera:GetActorTransform();P.Rotation=LookRotation(From,Target);Camera:SetActorTransform(P)
+    local C=Cine.CameraComponent
+    if C and Cine.DOF then
+        local D=C:GetDepthOfFieldSettings()
+        D.Enabled=true;D.NearBlur=true;D.FarBlur=true;D.MaxBlurRadius=18
+        D.FStop=Shot=="DreamBlur" and (4-S*3.3) or Shot=="Wake" and (0.7+S*3.3) or Shot=="Close" and 2.8 or 8
+        D.FocalDistance=Shot=="DreamBlur" and (0.25+(1-S)*1.6) or Shot=="Wake" and (0.25+S*(Target-From):Length()) or (Target-From):Length()
+        C:SetDepthOfFieldSettings(D)
+    end
+end
+
+local function UpdateCinematic(Step)
+    if not Cine then return false end
+    Cine.Step=Step
+    Cine.Clock=Cine.Clock+Step
+    if NetMode~="Client" and Shared.Round and Cine.Scene==Shared.Cinematics.Intro and Shared.Round.IntroLeft~=nil then
+        Cine.Clock=math.max(0,Cine.Length-Shared.Round.IntroLeft)
+    end
+    if NetMode=="Client" then
+        local R=Shared.Round
+        if Cine.Scene==Shared.Cinematics.Intro then Cine.Clock=math.max(0,Cine.Length-(R.IntroLeft or 0))
+        else Cine.Clock=Clamp(Cine.Length+6-(R.RestartLeft or 0),0,Cine.Length) end
+    elseif ControlPressed(Key.Enter) or ControlPressed(Key.Escape) or ControlPressed(Key.Space) then
+        if Cine.Scene==Shared.Cinematics.Intro then
+            Shared.Round.TimeLeft=math.max(0,Shared.Round.TimeLeft-(Shared.Round.IntroLeft or 0))
+            Shared.Round.IntroLeft=0
+        else
+            Shared.Round.RestartLeft=math.min(Shared.Round.RestartLeft or 6,6)
+        end
+        Cine.Clock=Cine.Length
+    end
+    if Cine.Clock>=Cine.Length then StopCinematic();return false end
+    UpdateCinematicCamera()
+    return true
+end
+
+local function DrawCinematic()
+    local Scene= Cine.Scene
+    local Line,Index,T,Place=Stage.Sample(Scene,Cine.Clock)
+    local Bar=150
+    local JungleGreen={0.025,0.79,0.49,1}
+    Img("CineTop",nil,{AnchorY=0,Y=0,AlignY=0,Width=4000,Height=100,Z=60,Color={0,0,0,1}})
+    Img("CineBottom",nil,{AnchorY=1,Y=0,AlignY=1,Width=4000,Height=Bar,Z=60,Color={0,0,0,1}})
+    Img("CineBrandCorner", "Cinematics/JungleSymbol", {AnchorX=0,AlignX=0,X=38,AnchorY=0,Y=48,Width=54,Height=54*865/884,Z=62})
+    Img("CineBrandRule",nil,{AnchorY=0,Y=99,Width=4000,Height=3,Z=61,Color=JungleGreen})
+    Txt("CineLocation",Place=="West" and "미국 서부 마을 / 레퍼런스 체크 중" or Place=="Studio" and "GTA 개발 회사 / 꿈의 첫 출근" or Scene==Shared.Cinematics.HunterWin and "토요일 / 테크랩 교육실" or "크래프톤 정글 테크랩 4기 / 교육실",
+        {AnchorY=0,Y=48,Width=1500,Size=24,Color=Gold,Z=62})
+    if Cine.Clock<TitleTime then
+        Img("CineDim",nil,{Stretch=true,Z=59,Color={0.01,0.025,0.025,0.88}})
+        local Reveal=Smooth(Cine.Clock/TitleTime)
+        Stage.Brand("CineOpening",-210+(1-Reveal)*18,62,false)
+        Img("CineOpeningRule",nil,{Y=-95,Width=780*Reveal,Height=3,Z=62,Color=JungleGreen})
+        Txt("CineTitle",Shared.Cinematics.Title,{Y=-10,Width=1400,Size=60,Color=Cream,Z=62})
+        Txt("CineChapter",Scene.Chapter,{Y=75,Width=1400,Size=32,Color=JungleGreen,Z=62})
+        Txt("CineOpeningSchool","크래프톤 정글 테크랩 4기",{Y=155,Width=1400,Size=25,Color=Cream,Z=62})
+    elseif Line then
+        Txt("CineWho",Line.Who or "",{AnchorY=1,Y=-112,Width=1200,Size=24,Color=Gold,Z=62})
+        -- Split long dialogue into readable lines inside the subtitle safe area.
+        local Text=Line.Text
+        if #Text>110 then
+            local Cut=Text:find(" ",math.floor(#Text*0.47))
+            if Cut then Text=Text:sub(1,Cut-1).."\n"..Text:sub(Cut+1) end
+        end
+        Txt("CineLine",Text,{AnchorY=1,Y=-63,Width=1500,Height=90,Size=30,Color=Line.Who and Cream or Dim,Z=62})
+        if Line.Card then
+            local Identity=Line.Card=="Identity"
+            Img("CineDisplayFrame",nil,{Width=1208,Height=Identity and 748 or 408,Y=-30,Z=62,Color=JungleGreen})
+            Img("CineDisplay",nil,{Width=1200,Height=Identity and 740 or 400,Y=-30,Z=63,Color={0.015,0.025,0.035,0.97}})
+            if Line.Card=="Identity" then
+                Img("CineIdentitySymbol","Cinematics/JungleSymbol",{X=-365,Y=-290,Width=96,Height=96*865/884,Z=64})
+                Img("CineIdentityLab","Cinematics/GameTechLab",{X=60,Y=-290,Width=510,Height=510*114/562,Z=64})
+                Txt("CineSchool","크래프톤 정글 테크랩 4기",{Y=-185,Width=1100,Size=36,Color=Cream,Z=64})
+                Txt("CineMadeBy","제작",{Y=-132,Width=1000,Size=24,Color=JungleGreen,Z=64})
+                for I,ID in ipairs({"A","B","C","D"}) do
+                    local Name=T>(I*0.13) and Shared.Cinematics.Names[ID] or "교육생 "..ID
+                    Txt("CineMember"..I,Name.."  - 접속 중",{Y=-65+(I-1)*62,Width=1000,Size=32,Color=Cream,Z=64})
+                end
+                Txt("CineTracked","위치 추적 완료 / 미국 서부 마을",{Y=235,Width=1100,Size=25,Color=JungleGreen,Z=64})
+            else
+                Img("CineTerminalSymbol","Cinematics/JungleSymbol",{X=-510,Y=-170,Width=40,Height=40*865/884,Z=64})
+                Txt("CineTerminalLabel",Line.Card=="Note" and "TECH LAB / REFERENCE CHECK" or "JUNGLE / GAME TECH LAB",
+                    {X=-150,Y=-170,Width=650,Size=19,Color=JungleGreen,Z=64})
+                local Card=Line.Card=="Countdown" and ("GTA6\n출시까지 00:0"..math.max(1,3-math.floor(T*3)))
+                    or Line.Card=="Launch" and "GTA6\n지금 플레이 가능" or Line.Card=="Note" and "레퍼런스 체크하고 오겠습니다.\n— 교육생 일동 —"
+                    or Line.Card=="Weekend" and "토요일 14:00\n강제 테크랩 복귀" or "GTA 개발 회사\n입사를 축하합니다!"
+                Txt("CineCard",Card,{Y=-30,Width=1150,Height=280,Size=46,Color=Gold,Z=64})
+            end
+        end
+        if Line.Action=="Portal" or Line.Shot=="DreamBlur" then
+            Img("CineFlash",nil,{Stretch=true,Z=65,Color=Line.Action=="Portal" and {0.025,0.79,0.49,T*T*0.85} or {0.75,0.85,1,T*T*0.55}})
+            if Line.Action=="Portal" then
+                Img("CinePortalSymbol","Cinematics/JungleSymbol",{Width=160+T*100,Height=(160+T*100)*865/884,Y=-20,Z=66,Color={1,1,1,T*T}})
+            end
+        end
+    elseif Scene.Goals then
+        Txt("CineGoal",Scene.Goals[Cine.Role or ""] or Scene.Goals.Hider,{Width=1550,Size=42,Color=Gold,Shadow=true,Z=62})
+    elseif Scene.Banner then
+        Img("CineDim",nil,{Stretch=true,Z=59,Color={0.01,0.025,0.025,0.88}})
+        Stage.Brand("CineEnding",-230,62,true)
+        Img("CineEndingRule",nil,{Y=-155,Width=760,Height=3,Z=62,Color=JungleGreen})
+        Txt("CineBanner",Scene.Banner,{Y=-80,Width=1400,Size=48,Color=Cream,Z=62})
+        for I,Credit in ipairs(Shared.Cinematics.Credits) do
+            Txt("CineCredit"..I,Credit,{Y=30+(I-1)*52,Width=1450,Size=I==1 and 32 or 28,Color=I==2 and JungleGreen or Cream,Z=62})
+        end
+        Txt("CineThanks","플레이해 주셔서 감사합니다!",{Y=245,Width=1400,Size=23,Color=JungleGreen,Z=62})
+    end
+    Txt("CineSkip",NetMode=="Client" and "모두 함께 감상 중" or (Controls.Pad and ControlHint("",Key.Space) or "Enter / Space").." / Esc 건너뛰기",
+        {AnchorX=1,AnchorY=0,X=-220,Y=48,Width=420,Size=18,Color=Dim,Z=62})
+end
+-- END STORY CINEMATIC
+
+
+-- 상태가 바뀌는 순간의 소리입니다(총 꺼내기·넣기, 라운드 결과, 거리 힌트). 로컬과 네트워크 모두 HUD 갱신 때 확인합니다.
+local function UpdateSoundCues(Entry, Round)
+    local Cues = State.mCues or {}
+    State.mCues = Cues
+    local GunOut = State.mGunOut and true or false
+    if Cues.GunOut ~= nil and GunOut ~= Cues.GunOut then
+        local Here = Actor:IsValid() and Actor:GetActorLocation() or nil
+        if NetMode == "Client" then Here = nil end
+        Cue(GunOut and "SFX_Combat_Revolver_Draw" or "SFX_Combat_Revolver_Holster", Here)
+    end
+    Cues.GunOut = GunOut
+    if Cues.Round ~= nil and Round.State ~= Cues.Round and Round.State == "Ended" then
+        Cue("UI_Quest_Complete")
+    end
+    Cues.Round = Round.State
+    local Hint = Entry and Entry.Hint and Entry.Hint.Text or nil
+    if Hint and Hint ~= Cues.Hint then Cue("UI_Quest_Update") end
+    Cues.Hint = Hint
+end
+
 local function UpdateHUD(Step)
     local Entry = State.mEntry
     local Round = Shared.Round
+    UpdateSoundCues(Entry, Round)
     local _, ScreenHeight = UI.GetScreenSize()
     if ScreenHeight > 0 then
         Scale = ScreenHeight / 1080
     end
 
+    if Cine then
+        DrawCinematic()
+        EndHUD()
+        return
+    end
+
     if Config.IsLobby then
-        if State.mGunOut and not Shared.Lobby.InputBlocked then
+        if State.mGunOut and not (Shared.Lobby and Shared.Lobby.InputBlocked) then
             Img("Crosshair", "Crosshair", {Width = 48, Height = 48, Z = 5})
         end
         EndHUD()
@@ -1248,6 +1828,8 @@ local function ReadNetworkSnapshot(Snapshot)
                 Message = Fields[6], Final = tonumber(Fields[7]) == 1, RestartLeft = tonumber(Fields[8])}
             NetworkView.Hiders, NetworkView.Hunters = tonumber(Fields[9]), tonumber(Fields[10])
             Config.Rounds = tonumber(Fields[11])
+            Config.IsLobby = Fields[2] == "Lobby"
+            Shared.Round.IntroLeft = tonumber(Fields[12]) or 0
         elseif Fields[1] == "S" then
             State.mEntry = {Role = Fields[3], PendingRole = OptionalText(Fields[4]), Score = tonumber(Fields[5]), Ammo = tonumber(Fields[6]),
                 DownLeft = tonumber(Fields[7]), AmmoRecover = tonumber(Fields[8]), IdleTime = tonumber(Fields[9]), Action = OptionalText(Fields[10]),
@@ -1255,21 +1837,56 @@ local function ReadNetworkSnapshot(Snapshot)
                 Hint = OptionalText(Fields[15]) and {Text = Fields[15]}, Exposed = tonumber(Fields[16]), Targeted = tonumber(Fields[17]) == 1,
                 TargetArmLeft = tonumber(Fields[18]), TotalScore = tonumber(Fields[19])}
             NetworkView.Facility = OptionalText(Fields[20])
+            NetworkView.PlayerId = tonumber(Fields[2])
+            -- 역할이 바뀌면 싱글플레이(OnRoleChanged)와 같은 안내를 띄웁니다.
+            local Role = Fields[3]
+            if NetworkView.Role ~= nil and Role ~= NetworkView.Role and (Role == "Hunter" or Role == "Hider") and not Config.IsLobby then
+                Flash(Role == "Hunter" and "헌터가 되었어요. 하이더를 찾아 잡으세요" or "하이더가 되었어요. 군중 속에 섞이세요", 3)
+            end
+            NetworkView.Role = Role
             local NoticeId = tonumber(Fields[21])
             if NoticeId ~= NetworkView.NoticeId and OptionalText(Fields[22]) then Flash(Fields[22]) end
             NetworkView.NoticeId = NoticeId
+        elseif Fields[1] == "L" then
+            NetworkView.Match = {Host = tonumber(Fields[2]), Indexes = {tonumber(Fields[3]), tonumber(Fields[4]), tonumber(Fields[5]), tonumber(Fields[6])}}
+        elseif Fields[1] == "E" then
+            -- 서버 스크립트가 다시 시작되면 이벤트 Id도 처음부터 다시 셉니다.
+            if NetworkView.Epoch ~= Fields[2] then
+                if NetworkView.Epoch ~= nil then NetworkView.SoundId, NetworkView.ShotId = 0, 0 end
+                NetworkView.Epoch = Fields[2]
+            end
+        elseif Fields[1] == "A" then
+            local Id = tonumber(Fields[2])
+            if Id and Id > (NetworkView.SoundId or 0) then
+                if not FirstSnapshot and Shared.Sound then
+                    Shared.Sound.Play(Fields[3], Vector.new(tonumber(Fields[4]), tonumber(Fields[5]), tonumber(Fields[6])))
+                end
+                NetworkView.SoundId = Id
+            end
+        elseif Fields[1] == "F" then
+            local Id = tonumber(Fields[2])
+            if Id and Id > (NetworkView.ShotId or 0) then
+                if not FirstSnapshot then
+                    table.insert(NetworkView.PendingShots, {PlayerId = tonumber(Fields[3]),
+                        From = Vector.new(tonumber(Fields[4]), tonumber(Fields[5]), tonumber(Fields[6])),
+                        To = Vector.new(tonumber(Fields[7]), tonumber(Fields[8]), tonumber(Fields[9])), Hit = tonumber(Fields[10]) == 1})
+                end
+                NetworkView.ShotId = Id
+            end
         elseif Fields[1] == "B" then
             table.insert(NetworkView.Board, {Name = Fields[2], Role = Fields[3], Score = tonumber(Fields[4]), Down = tonumber(Fields[5]) == 1})
         elseif Fields[1] == "P" then
             table.insert(NetworkView.Actors, {Key = "P" .. Fields[2], PlayerId = tonumber(Fields[2]), Model = OptionalText(Fields[3]),
                 Animation = OptionalText(Fields[4]), Loop = tonumber(Fields[5]) == 1, Rate = 1, Targeted = tonumber(Fields[6]) == 1,
-                Marker = Fields[7], AnimationId = Fields[8], Down = tonumber(Fields[9]) == 1, Aiming = tonumber(Fields[10]) == 1})
+                Marker = Fields[7], AnimationId = Fields[8], Down = tonumber(Fields[9]) == 1, Aiming = tonumber(Fields[10]) == 1,
+                Shaking = tonumber(Fields[11]) == 1, Knock = Vector.new(tonumber(Fields[12]) or 0, tonumber(Fields[13]) or 0, 0)})
         elseif Fields[1] == "N" then
             ActiveNpcs[Fields[2]] = true
             table.insert(NetworkView.Actors, {Key = "N" .. Fields[2], Name = Fields[2],
                 Location = Vector.new(tonumber(Fields[3]), tonumber(Fields[4]), tonumber(Fields[5])), Yaw = tonumber(Fields[6]),
                 Animation = OptionalText(Fields[7]), Loop = tonumber(Fields[8]) == 1, Rate = tonumber(Fields[9]),
-                Targeted = tonumber(Fields[10]) == 1, Marker = Fields[11], AnimationId = Fields[12], Down = tonumber(Fields[13]) == 1})
+                Targeted = tonumber(Fields[10]) == 1, Marker = Fields[11], AnimationId = Fields[12], Down = tonumber(Fields[13]) == 1,
+                Knock = Vector.new(tonumber(Fields[14]) or 0, tonumber(Fields[15]) or 0, 0)})
         end
     end
     if FirstSnapshot then
@@ -1291,6 +1908,10 @@ local function ApplyNetworkAnimation(Visual, Data)
         Visual.HandBone = nil
     end
     local Animation, Loop, Rate = Data.Animation, Data.Loop, Data.Rate
+    -- 클라이언트에서는 래그돌이 시뮬레이션되지 않으므로 쓰러진 동안 넘어지는 동작을 한 번 틀고 마지막 자세로 둡니다.
+    if Data.Down and Config.Anim.KnockedDown then
+        Animation, Loop, Rate = Config.Anim.KnockedDown, false, 1
+    end
     if Data.PlayerId and Animation and not Loop and Visual.AnimationId == Data.AnimationId and Visual.Animation == Animation then
         if Mesh:IsAnimationPlaying() then Visual.ActionStarted = true
         elseif Visual.ActionStarted then Visual.FinishedAction = Data.AnimationId end
@@ -1332,6 +1953,63 @@ local function UpdateNetworkNpcTransform(Visual, Data, Step, SnapshotChanged)
     Visual.Actor:SetActorTransform(Pose)
 end
 
+-- 서버에서 쓰러진 캐릭터를 이 화면에서도 래그돌로 쓰러뜨리고, 쓰러뜨린 쪽 반대로 밉니다.
+local function UpdateNetworkRagdoll(Visual, Data)
+    if Data.Down == (Visual.Ragdoll or false) or not Visual.Mesh then return end
+    if Config.Anim.KnockedDown then
+        -- 클라이언트 월드는 물리를 돌리지 않아 래그돌이 서 있는 채로 굳습니다. 넘어지는 동작(ApplyNetworkAnimation)으로 대신합니다.
+        Visual.Ragdoll = Data.Down
+        if not Data.Down then Visual.Animation = nil end
+        return
+    end
+    if Data.Down then
+        Visual.Ragdoll = Visual.Mesh:SetRagdoll(true)
+        if Visual.Ragdoll then
+            local Probe = {Mesh = Visual.Mesh, Model = Visual.Model}
+            if Game.Bone and Game.Bone(Probe, "Hips") and (Data.Knock.x ~= 0 or Data.Knock.y ~= 0) then
+                Visual.Mesh:AddImpulseToBody(Probe.Bones.Hips, Data.Knock * 2.5 + Vector.new(0, 0, 1.2), true)
+            end
+        end
+        Visual.Ragdoll = true
+    else
+        Visual.Mesh:SetRagdoll(false)
+        Visual.Ragdoll = false
+        Visual.Animation = nil -- 일어날 때 서버가 정한 애니메이션을 다시 틀게 합니다.
+    end
+end
+
+-- 오래 가만히 있어 노출된 하이더는 몸을 떱니다. 엔진이 위치를 다시 덮어쓰면 그 값을 새 기준으로 삼습니다.
+local function UpdateNetworkShake(Visual, Data)
+    local Pose = Visual.Actor:GetActorTransform()
+    local Forward = Pose.Rotation:RotateVector(UnitX)
+    local Current = math.atan2(Forward.y, Forward.x)
+    if Visual.ShakeBase == nil or math.abs(WrapAngle(Current - (Visual.ShakeBase + (Visual.ShakeOffset or 0)))) > 0.001 then
+        Visual.ShakeBase = Current
+        Visual.ShakeOffset = 0
+    end
+    local Offset = (Data.Shaking and not Data.Down) and math.sin((State.mClock or 0) * 55) * 0.07 or 0
+    if Offset ~= 0 or (Visual.ShakeOffset or 0) ~= 0 then
+        Pose.Rotation = Quat.new(UnitZ, Visual.ShakeBase + Offset)
+        Visual.Actor:SetActorTransform(Pose)
+        Visual.ShakeOffset = Offset
+    end
+end
+
+-- 플레이어가 떨어지다 멈추면 착지 소리를 냅니다(클라이언트 이동은 엔진 캐릭터가 하므로 높이 변화로 판단합니다).
+local function UpdateNetworkLanding(Visual, Step)
+    local Z = Visual.Actor:GetActorLocation().z
+    if Visual.LastZ and Step > 0 then
+        local Speed = (Z - Visual.LastZ) / Step
+        if Speed < -2.5 then
+            Visual.Falling = true
+        elseif Visual.Falling and Speed > -0.3 then
+            Visual.Falling = false
+            Cue("SFX_Player_Land_Light_Dirt", Visual.Actor:GetActorLocation())
+        end
+    end
+    Visual.LastZ = Z
+end
+
 local function UpdateNetworkMarkers(Visual, Data)
     if Visual.MarkerText ~= Data.Marker then
         if OptionalText(Data.Marker) and not Visual.Marker then
@@ -1348,17 +2026,15 @@ local function UpdateNetworkMarkers(Visual, Data)
     end
 
     if Data.Targeted then
-        local Pose = Visual.Actor:GetActorTransform()
-        Pose.Location = Pose.Location + Pose.Rotation:RotateVector(Vector.new(-0.17, 0, 0.4))
-        Pose.Scale = Vector.new(1, 1, 1)
-        if Visual.Decal then
+        local Pose = Game.TargetPose(Visual)
+        if Visual.Decal and Visual.Decal:IsValid() then
             Visual.Decal:SetActorTransform(Pose)
         else
-            Visual.Decal = World.SpawnDecal("NetworkTarget_" .. Data.Key, Config.TargetTexture, Pose, Vector.new(0.11, 0.25, 0.25))
+            Visual.Decal = World.SpawnDecal("NetworkTarget_" .. Data.Key, Config.TargetTexture, Pose, Config.TargetExtent)
         end
-    elseif Visual.Decal then
-        World.DestroyActor(Visual.Decal)
-        Visual.Decal = nil
+    else
+        if Visual.Decal and Visual.Decal:IsValid() then World.DestroyActor(Visual.Decal) end
+        Visual.Decal, Visual.TargetRotationOffset = nil, nil
     end
 end
 
@@ -1406,6 +2082,11 @@ local function UpdateNetworkActors(Step, Replicas, SnapshotChanged)
                 if Data.Location then Visual.Mesh:TickClientAnimation(Step) end
                 if Data.PlayerId then UpdateNetworkGun(Visual, Data) end
             end
+            UpdateNetworkRagdoll(Visual, Data)
+            if Data.PlayerId then
+                UpdateNetworkShake(Visual, Data)
+                if not Data.Down then UpdateNetworkLanding(Visual, Step) end
+            end
             UpdateNetworkMarkers(Visual, Data)
         end
     end
@@ -1420,8 +2101,10 @@ local function UpdateNetworkActors(Step, Replicas, SnapshotChanged)
 end
 
 local function NetworkInput(Entry)
-    local Playing = Shared.Round.State == "Playing" and not Game.IsDown(Entry)
-    State.mGunOut = Playing and Entry.Role == "Hunter" and Input.IsDown(Key.MouseRight)
+    -- 로비 설정창이 열려 있으면 조준·사격을 받지 않습니다.
+    local Blocked = Config.IsLobby and Shared.Lobby and Shared.Lobby.InputBlocked
+    local Playing = (Shared.Round.State == "Playing" or Config.IsLobby) and not Game.IsDown(Entry) and not Blocked
+    State.mGunOut = Playing and Entry.Role == "Hunter" and ControlDown(Key.MouseRight)
     local Requests = Shared.NetworkActions
     if State.mGunOut ~= NetworkView.GunOut then
         if State.mGunOut or NetworkView.GunOut then
@@ -1429,32 +2112,39 @@ local function NetworkInput(Entry)
         end
         NetworkView.GunOut = State.mGunOut
     end
-    if Shared.Round.State ~= "Playing" or Game.IsDown(Entry) then
+    if ControlPressed(Key.Backspace) and not Game.IsDown(Entry) then table.insert(Requests, "Reset") end
+    if not Playing then
         State.mEmoteMenu = nil
         return
     end
 
     if Entry.Role == "Hunter" then
-        if State.mGunOut and Input.WasPressed(Key.MouseLeft) then table.insert(Requests, "Shoot") end
-        if Input.WasPressed(Key.T) then table.insert(Requests, "Mark") end
+        if State.mGunOut and ControlPressed(Key.MouseLeft) then table.insert(Requests, "Shoot") end
+        if Config.IsLobby and not State.mGunOut and ControlPressed(Key.MouseLeft) then table.insert(Requests, "Slap") end
+        if not Config.IsLobby and ControlPressed(Key.T) then table.insert(Requests, "Mark") end
     elseif Entry.Role == "Hider" then
-        if Input.WasPressed(Key.R) then State.mEmoteMenu = {X = 0, Y = 0} end
+        if ControlPressed(Key.R) then
+            State.mEmoteMenu = {X = 0, Y = 0}
+            Cue("UI_Inventory_Open")
+        end
         local Menu = State.mEmoteMenu
         if Menu then
             local MouseX, MouseY = Input.GetMouseDelta()
             Menu.X, Menu.Y = Clamp(Menu.X + MouseX, -150, 150), Clamp(Menu.Y + MouseY, -150, 150)
-            if not Input.IsDown(Key.R) then
-                local Index = EmoteIndex(Menu.X, Menu.Y)
+            if not ControlDown(Key.R) then
+                PadMenuSelection(Menu)
+        local Index = EmoteIndex(Menu.X, Menu.Y)
                 if Index then table.insert(Requests, "Emote" .. Index) end
+                Cue(Index and "UI_Select_Confirm" or "UI_Back_Cancel")
                 State.mEmoteMenu = nil
             end
             return
         end
-        if Input.WasPressed(Key.MouseRight) then table.insert(Requests, "Target") end
-        if Input.WasPressed(Key.MouseLeft) then table.insert(Requests, "Slap") end
-        if Input.WasPressed(Key.Q) then table.insert(Requests, "Disguise") end
-        if Input.WasPressed(Key.T) then table.insert(Requests, "Taunt") end
-        if Input.WasPressed(Key.E) then table.insert(Requests, "Facility") end
+        if ControlPressed(Key.MouseRight) then table.insert(Requests, "Target") end
+        if ControlPressed(Key.MouseLeft) then table.insert(Requests, "Slap") end
+        if ControlPressed(Key.Q) then table.insert(Requests, "Disguise") end
+        if ControlPressed(Key.T) then table.insert(Requests, "Taunt") end
+        if ControlPressed(Key.E) then table.insert(Requests, "Facility") end
     end
 end
 
@@ -1465,8 +2155,57 @@ function NetworkView.Tick(DeltaTime, Snapshot, Replicas)
     State.mClock = (State.mClock or 0) + Step
     local Entry = assert(State.mEntry, "Missing owning player state")
     State.mAction = Entry.Action and Config.Facilities[Entry.Action] and "Facility" or Entry.Action
+    -- 엔진 카메라 붐은 캐릭터를 이동 방향으로만 돌립니다. 조준 중에는 내 캐릭터가 조준 방향을 보게 해서 총구가 앞을 향하게 합니다.
+    local OwnPawn = NetworkView.PlayerId and Replicas[NetworkView.PlayerId]
+    NetworkView.OwnPawn = OwnPawn
+    UpdateCinematicTriggers(Entry)
+    if Cine then State.mGunOut = false end
+    -- 조준하면 혼자 플레이처럼 어깨 너머 시점으로 바꿉니다. 서버(GameMode의 AimCamera)도 같은 값으로 총알 시작점을 잡습니다.
+    local Aim = State.mGunOut and Config.AimCamera
+    if World.SetPlayerCameraArm and NetworkView.CameraAim ~= (Aim and true or false) then
+        if World.SetPlayerCameraArm(Aim and Aim.Distance or Settings.CameraDistance, Aim and Aim.Side or 0) then
+            NetworkView.CameraAim = Aim and true or false
+        end
+    end
+    local Control = State.mGunOut and World.GetControlRotation and World.GetControlRotation()
+    if Control and OwnPawn and OwnPawn:IsValid() then
+        local Forward = Control:RotateVector(UnitX)
+        if Forward.x * Forward.x + Forward.y * Forward.y > 0.0001 then
+            local Pose = OwnPawn:GetActorTransform()
+            Pose.Rotation = Quat.new(UnitZ, math.atan2(Forward.y, Forward.x))
+            OwnPawn:SetActorTransform(Pose)
+        end
+    end
     UpdateNetworkActors(DeltaTime, Replicas, SnapshotChanged)
-    NetworkInput(Entry)
+    -- 서버가 판정한 사격을 이펙트로 그립니다. 쏜 사람의 총이 보이면 총구에서 시작합니다.
+    for _, Shot in ipairs(NetworkView.PendingShots) do
+        local Visual = NetworkView.Visuals["P" .. tostring(Shot.PlayerId)]
+        local Path = Shot.To - Shot.From
+        local Length = Path:Length()
+        if Length > 0.05 then
+            local Direction = Path * (1 / Length)
+            local From = Visual and Visual.Gun and Visual.Gun:IsValid() and Visual.Gun:GetActorLocation() or Shot.From
+            FireShotFx(From + Direction * 0.2, Shot.To, Shot.Hit)
+        end
+    end
+    NetworkView.PendingShots = {}
+    UpdateShotFx(Step)
+    if Shared.Sound then
+        local Walkers = {}
+        for Key, Visual in pairs(NetworkView.Visuals) do
+            if Visual.Actor:IsValid() then Walkers[Key] = Visual.Actor end
+        end
+        local Own = NetworkView.PlayerId and Replicas[NetworkView.PlayerId]
+        Shared.Sound.TickFootsteps(DeltaTime, Walkers, Own and Own:IsValid() and Own:GetActorLocation() or nil)
+        Shared.Sound.TickAmbience(DeltaTime)
+    end
+    -- 로비 맵이면 Lobby.lua의 설정대·출발대 상호작용과 설정창을 돌립니다(입력 처리보다 먼저).
+    if Config.IsLobby and Shared.LobbyClient then
+        local Match = NetworkView.Match
+        Shared.LobbyClient.Tick(DeltaTime, {Location = OwnPawn and OwnPawn:IsValid() and OwnPawn:GetActorLocation() or nil,
+            IsHost = Match ~= nil and Match.Host == NetworkView.PlayerId, Indexes = Match and Match.Indexes})
+    end
+    if not UpdateCinematic(Step) then NetworkInput(Entry) end
     UpdateHUD(Step)
 end
 
@@ -1478,6 +2217,7 @@ function BeginPlay()
     end
     if NetMode == "Client" then
         Config, Game = Shared.Config, Shared.Game
+        if Shared.Sound then Shared.Sound.StartAmbience() end
         local PlacedPlayer = World.FindActor("Player")
         if PlacedPlayer then World.DestroyActor(PlacedPlayer) end
         return
@@ -1497,6 +2237,7 @@ function BeginPlay()
     State.mShakeLeft = 0
     State.mGunOut = false
 
+    if Shared.Sound then Shared.Sound.StartAmbience() end
     State.mEntry = Game.Register(Actor, "Player")
     if NetMode == "ListenServer" then State.mEntry.PlayerId = 1 end
     State.mEntry.Model = Settings.StartModel
@@ -1511,6 +2252,8 @@ function BeginPlay()
 end
 
 function Tick(DeltaTime, Snapshot, Replicas)
+    UpdateControls()
+    if Controls.PadChanged then State.mEmoteMenu = nil end
     if NetMode == "Client" then
         NetworkView.Tick(DeltaTime, Snapshot, Replicas)
         return
@@ -1527,6 +2270,19 @@ function Tick(DeltaTime, Snapshot, Replicas)
     local MouseX, MouseY = Input.GetMouseDelta()
     local Down = Game.IsDown(Entry)
     local Playing = Shared.Round.State == "Playing" or Config.IsLobby
+
+    -- 시네마틱 중에는 조작을 받지 않고 카메라를 시네마틱이 움직입니다.
+    UpdateCinematicTriggers(Entry)
+    if UpdateCinematic(Step) then
+        State.mGunOut = false
+        State.mVelocity = Vector.new(0, 0, 0)
+        State.mSpeed = 0
+        if not Entry.Ragdoll then UpdateAnimation() end
+        UpdateGun()
+        UpdateShotFx(Step)
+        UpdateHUD(Step)
+        return
+    end
 
     -- The lobby controller runs before the player, so opening/closing a menu consumes that frame's input.
     if Config.IsLobby and Shared.Lobby.InputBlocked then
@@ -1549,12 +2305,12 @@ function Tick(DeltaTime, Snapshot, Replicas)
     end
 
     if not MenuOpen then
-        State.mYaw = WrapAngle(State.mYaw + MouseX * Settings.LookSensitivity)
-        State.mPitch = Clamp(State.mPitch - MouseY * Settings.LookSensitivity, -1.15, 0.9)
+        State.mYaw = WrapAngle(State.mYaw + MouseX * Settings.LookSensitivity + (Controls.Pad and Controls.Pad.RightX or 0) * 2.8 * Step)
+        State.mPitch = Clamp(State.mPitch - MouseY * Settings.LookSensitivity + (Controls.Pad and Controls.Pad.RightY or 0) * 2.2 * Step, -1.15, 0.9)
     end
 
     -- Alt: 몸 방향과 이동 기준은 그대로 두고 카메라만 돌립니다. 떼면 카메라가 이동 방향으로 돌아옵니다.
-    local FreeLook = IsDownAny(Key.Alt, Key.LeftAlt, Key.RightAlt) and not State.mGunOut
+    local FreeLook = (ControlDown(Key.Alt) or IsDownAny(Key.LeftAlt, Key.RightAlt)) and not State.mGunOut
     if not FreeLook then
         local Offset = WrapAngle(State.mYaw - State.mMoveYaw)
         if math.abs(Offset) > 0.01 and State.mWasFreeLook then
@@ -1567,10 +2323,10 @@ function Tick(DeltaTime, Snapshot, Replicas)
         State.mWasFreeLook = true
     end
 
-    if not Down and Input.WasPressed(Key.Backspace) then
+    if not Down and ControlPressed(Key.Backspace) then
         ResetPlayer()
     end
-    if NetMode == "Standalone" and not Config.IsLobby and Input.WasPressed(Key.P) then
+    if NetMode == "Standalone" and not Config.IsLobby and ControlPressed(Key.P) then
         Game.StartRound(Entry.Role == "Hunter" and "Hider" or "Hunter")
     end
 
@@ -1610,7 +2366,7 @@ function Tick(DeltaTime, Snapshot, Replicas)
     end
 
     local CanMove = not Down and State.mAction == nil and State.mAnimMode ~= "Once" and not MenuOpen
-    UpdateJumpIntent(Step, CanMove, Input.WasPressed(Key.Space))
+    UpdateJumpIntent(Step, CanMove, ControlPressed(Key.Space))
 
     if not Entry.Ragdoll then
         MovePlayer(Step, CanMove)

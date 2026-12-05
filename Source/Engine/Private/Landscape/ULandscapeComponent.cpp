@@ -24,6 +24,7 @@
 namespace Engine {
 
     ULandscapeComponent::ULandscapeComponent() {
+        Engine::USceneComponent::SetMobility(Engine::EComponentMobility::Static);
         SetCollisionPreset(PhysicsRuntime::ECollisionPreset::NoCollision);
     }
 
@@ -174,6 +175,7 @@ namespace Engine {
 
         mQuadHoleMasks = std::move(QuadHoleMasks);
         mGrid = std::move(Grid);
+        Engine::UWorld::MarkRaycastStructureChanged();
         MarkRenderStateDirty();
 
         if (auto* Collision{GetCollisionComponent()}; Collision != nullptr) {

@@ -17,6 +17,7 @@
 namespace Engine {
 
     UPatrolStateTreeComponent::UPatrolStateTreeComponent() {
+        GetPrimaryComponentTick().SetCanEverTick(true);
         GetPrimaryComponentTick().SetTickEnabled(false);
     }
 

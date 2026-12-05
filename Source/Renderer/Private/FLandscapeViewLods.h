@@ -21,9 +21,19 @@ namespace Renderer {
         bool operator==(const FLandscapeTileLod&) const = default;
     };
 
+    /**
+     * @brief 그림자 캐스터 지형 컴포넌트가 마지막으로 그림자 깊이를 바꾼 LOD와 그때의 리비전입니다.
+     */
+    struct FLandscapeShadowState {
+        FLandscapeTileLod mLod{};
+        Core::FRevision mRevision{};
+    };
+
     struct FLandscapeViewLods {
         Core::TMap<Core::FGuid, FLandscapeTileLod, Core::FGuidHash> mByComponent{};
-        Core::FRevision mShadowRevision{};
+
+        // 컴포넌트마다 LOD가 바뀔 때만 올라가는 그림자 리비전입니다. 지역광 타일은 자기 절두체에 든 지형의 리비전만 봅니다.
+        const Core::TMap<Core::FGuid, FLandscapeShadowState, Core::FGuidHash>* mShadowStates{};
 
         const FLandscapeTileLod* Find(const Core::FGuid& ComponentId) const {
             const auto Entry{mByComponent.find(ComponentId)};

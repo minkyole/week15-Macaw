@@ -33,7 +33,8 @@ namespace Engine {
         /**
          * @brief 원뿔 범위 안을 비추는 스포트라이트입니다.
          */
-        Spot
+        Spot,
+        Rect
     };
 
 }

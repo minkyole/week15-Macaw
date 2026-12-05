@@ -3,6 +3,7 @@
     "Name": "CrowdGame",
     "StartupScene": "Maps/Village120.masset",
     "MultiplayerStartupScene": "Maps/Village120.masset",
+    "MultiplayerLobbyScene": "Maps/Lobby.masset",
     "DefaultPlayerCharacter": {
         "SkeletalMesh": "Characters/Ch38_nonPBR/Ch38_nonPBR.masset",
         "Skeleton": "Characters/Ch38_nonPBR/Ch38_nonPBR_Skeleton.masset",

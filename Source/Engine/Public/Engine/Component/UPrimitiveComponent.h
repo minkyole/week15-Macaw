@@ -106,6 +106,7 @@ namespace Engine {
          * @return 조건을 만족하거나 작업이 성공하면 true, 그렇지 않으면 false입니다.
          */
         bool SetTransform(const FTransform& Transform) override;
+        bool SetMobility(Engine::EComponentMobility Mobility) override;
 
         void SetRenderTransformOffset(const FTransform& Offset);
 
@@ -473,6 +474,7 @@ namespace Engine {
 
         friend class UMovementComponent;
         friend class UVehicleMovementComponent;
+        friend class UWorld;
 
         bool MoveComponentSwept(const FVector& Delta, const FQuat& NewRotation, EInitialPenetrationMode PenetrationMode, Engine::FHitResult& OutHit);
         void ResolveRenderTransform(FMatrix& World, FBox& Bounds) const;
@@ -526,6 +528,11 @@ namespace Engine {
          * @brief 월드 갱신 큐에 이미 등록되었는지 여부입니다.
          */
         bool mQueued{};
+
+        /**
+         * @brief 월드 광선 검사 캐시에서 이 컴포넌트의 위치이며, 캐시 항목의 컴포넌트가 자신일 때만 유효합니다.
+         */
+        Index_t mRaycastSlot{};
 
         /**
          * @brief 렌더 장면에 프록시가 생성되었는지 여부입니다.

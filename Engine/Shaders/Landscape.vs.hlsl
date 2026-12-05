@@ -1,5 +1,6 @@
 #include "LandscapeVertex.hlsli"
 #include "LandscapeWeightmap.hlsli"
+#define MACAW_LANDSCAPE_LIGHTMAP_UV 1
 #include "MeshVertex.hlsli"
 
 struct FLandscapeSurfaceVertex {

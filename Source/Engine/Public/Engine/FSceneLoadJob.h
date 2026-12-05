@@ -87,6 +87,8 @@ namespace Engine {
 		std::unique_ptr<Serialization::FJsonArchive> mArchive{};
 		std::unique_ptr<Engine::FWorldContext> mLoadedContext{};
 		Engine::FWorldIncrementalLoadState mLoadState{};
+        Core::TArray<Uint8> mNavigation{};
+        Core::TArray<Uint8> mLightmap{};
 
 		std::jthread mParseThread{};
 		std::atomic<bool> mParseFinished{};

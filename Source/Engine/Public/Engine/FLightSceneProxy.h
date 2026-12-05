@@ -14,6 +14,7 @@
 #include "Core/Math/FVector.h"
 #include "Core/Math/FVector4.h"
 #include "Engine/ELightType.h"
+#include "Engine/EComponentMobility.h"
 #include "Engine/EShadowBiasPreset.h"
 
 namespace Asset {
@@ -46,6 +47,7 @@ namespace Engine {
          * @brief 환경광·방향광·점광원·스포트라이트 중 광원의 종류입니다.
          */
         Engine::ELightType mType{Engine::ELightType::Ambient};
+        Engine::EComponentMobility mMobility{Engine::EComponentMobility::Movable};
 
         /**
          * @brief 광원의 월드 공간 위치입니다.
@@ -86,6 +88,13 @@ namespace Engine {
          * @brief 스포트라이트 외부 원뿔의 반각(도)입니다.
          */
         Core::FAngle mOuterConeAngle{mDefaultOuterConeAngle};
+
+        FVector mRectRight{0.0f, 1.0f, 0.0f};
+        Core::FLength mSourceWidth{};
+        Core::FLength mSourceHeight{};
+        Core::FAngle mBarnDoorAngle{};
+        Core::FLength mBarnDoorLength{};
+        float mSpecularScale{1.0f};
 
         /**
          * @brief 광원의 표시 여부입니다.

@@ -113,8 +113,8 @@ namespace Renderer {
          */
         Engine::EShadowBiasPreset mSlopeBiasPreset{Engine::DefaultShadowBiasPreset};
 
-        // 광원과 지형 위치가 같아도 LOD 메시가 바뀌면 그림자 깊이를 다시 그립니다.
-        Core::FRevision mLandscapeLodRevision{};
+        // 광원과 지형 위치가 같아도 LOD 메시가 바뀌면 그림자 깊이를 다시 그립니다. 이 타일 절두체에 든 지형 컴포넌트의 그림자 리비전만 섞은 값입니다.
+        Uint64 mLandscapeLods{};
     };
 
     /**

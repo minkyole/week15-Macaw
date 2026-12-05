@@ -6,6 +6,7 @@
 
 #include "Engine/SceneSerializer.h"
 #include "Engine/FWorldSerializer.h"
+#include "Engine/FStaticLightmap.h"
 #include "Engine/FWorldContext.h"
 #include "Asset/FAssetFile.h"
 #include "Core/GuidHash.h"
@@ -23,6 +24,7 @@ namespace Engine {
     namespace {
         constexpr Core::TStaticArray<Uint8, 8> ScenePayloadMagic{'M', 'A', 'C', 'A', 'W', 'S', 'C', 'N'};
         constexpr Uint32 ScenePayloadVersion{1};
+        constexpr Uint32 SceneLightmapPayloadVersion{2};
         constexpr std::size_t ScenePayloadHeaderSize{ScenePayloadMagic.size() + sizeof(Uint32) * 2};
 
         void SaveNavigation(const Engine::ULevel& Level, Serialization::FMemoryArchive& Archive) {
@@ -87,13 +89,18 @@ namespace Engine {
             return false;
         }
 
-        if (Navigation.empty()) {
+        Core::TArray<Uint8> Lightmap{};
+        if (const auto& StaticLightmap{Context->GetWorld()->GetStaticLightmap()}; StaticLightmap != nullptr && !StaticLightmap->Write(Lightmap, Error)) {
+            return false;
+        }
+
+        if (Navigation.empty() && Lightmap.empty()) {
             return Asset::FAssetFile::Save(Path, Asset::EAssetType::Scene, JsonBytes, Error);
         }
 
         Core::TArray<Uint8> Payload{};
 
-        return BuildPayload(JsonBytes, Navigation, Payload, Error) && Asset::FAssetFile::Save(Path, Asset::EAssetType::Scene, Payload, Error);
+        return BuildPayload(JsonBytes, Navigation, Payload, Error, Lightmap) && Asset::FAssetFile::Save(Path, Asset::EAssetType::Scene, Payload, Error);
     }
 
     /**
@@ -110,7 +117,8 @@ namespace Engine {
 
         std::span<const Uint8> Json{};
         std::span<const Uint8> Navigation{};
-        if (!SplitPayload(Payload, Json, Navigation, Error)) {
+        std::span<const Uint8> Lightmap{};
+        if (!SplitPayload(Payload, Json, Navigation, Error, &Lightmap)) {
             return nullptr;
         }
 
@@ -125,23 +133,43 @@ namespace Engine {
         Serialize(Archive, Context.get());
 
         Error = Archive.GetError();
-        if (Archive.HasError()) {
+        if (Archive.HasError() || !LoadBakedData(*Context, Navigation, Lightmap, Error)) {
             return nullptr;
-        }
-
-        if (!Navigation.empty()) {
-            Serialization::FMemoryArchive NavigationArchive{Navigation};
-            LoadNavigation(*Context->GetWorld()->GetPersistentLevel(), NavigationArchive);
-            if (NavigationArchive.HasError()) {
-                Error = NavigationArchive.GetError();
-                return nullptr;
-            }
         }
 
         return Context;
     }
 
-    bool Engine::FSceneSerializer::SplitPayload(std::span<const Uint8> Payload, std::span<const Uint8>& Json, std::span<const Uint8>& Navigation, Core::FString& Error) {
+    bool Engine::FSceneSerializer::LoadBakedData(Engine::FWorldContext& Context, std::span<const Uint8> Navigation, std::span<const Uint8> Lightmap, Core::FString& Error) {
+        auto* World{Context.GetWorld()};
+
+        if (!Navigation.empty()) {
+            Serialization::FMemoryArchive NavigationArchive{Navigation};
+            LoadNavigation(*World->GetPersistentLevel(), NavigationArchive);
+            if (NavigationArchive.HasError()) {
+                Error = NavigationArchive.GetError();
+                return false;
+            }
+        }
+
+        std::shared_ptr<const Engine::FStaticLightmap> Data{};
+        if (!Engine::FStaticLightmap::Read(Lightmap, Data, Error)) {
+            return false;
+        }
+        World->SetStaticLightmap(std::move(Data));
+        return true;
+    }
+
+    bool Engine::FSceneSerializer::SaveStaticLightmap(const std::filesystem::path& Path, const Engine::FStaticLightmap& Lightmap, Core::FString& Error) {
+        Core::TArray<Uint8> Existing{};
+        std::span<const Uint8> Json{};
+        std::span<const Uint8> Navigation{};
+        Core::TArray<Uint8> Section{};
+        Core::TArray<Uint8> Payload{};
+        return Asset::FAssetFile::Load(Path, Asset::EAssetType::Scene, Existing, Error) && SplitPayload(Existing, Json, Navigation, Error) && Lightmap.Write(Section, Error) && BuildPayload(Json, Navigation, Payload, Error, Section) && Asset::FAssetFile::Save(Path, Asset::EAssetType::Scene, Payload, Error);
+    }
+
+    bool Engine::FSceneSerializer::SplitPayload(std::span<const Uint8> Payload, std::span<const Uint8>& Json, std::span<const Uint8>& Navigation, Core::FString& Error, std::span<const Uint8>* Lightmap) {
         if (Payload.empty()) {
             Error = "Empty scene payload";
             return false;
@@ -149,6 +177,9 @@ namespace Engine {
 
         Json = Payload;
         Navigation = {};
+        if (Lightmap != nullptr) {
+            *Lightmap = {};
+        }
         if (Payload.size() < ScenePayloadMagic.size() || !std::ranges::equal(Payload.first(ScenePayloadMagic.size()), ScenePayloadMagic)) {
             return true;
         }
@@ -157,42 +188,58 @@ namespace Engine {
         Archive.ReadBytes(ScenePayloadMagic.size());
         Uint32 Version{};
         Uint32 JsonSize{};
+        Uint32 NavigationSize{};
         Archive.Serialize("ScenePayloadVersion", Version);
         Archive.Serialize("JsonSize", JsonSize);
 
-        if (Archive.HasError() || Version != ScenePayloadVersion || JsonSize == 0 || JsonSize >= Archive.GetRemainingBytes()) {
+        if (Version == SceneLightmapPayloadVersion) {
+            Archive.Serialize("NavigationSize", NavigationSize);
+        } else if (Version == ScenePayloadVersion && JsonSize < Archive.GetRemainingBytes()) {
+            NavigationSize = static_cast<Uint32>(Archive.GetRemainingBytes() - JsonSize);
+        }
+
+        const auto Remaining{Archive.GetRemainingBytes()};
+        if (Archive.HasError() || (Version != ScenePayloadVersion && Version != SceneLightmapPayloadVersion) || JsonSize == 0 || JsonSize >= Remaining || NavigationSize > Remaining - JsonSize || (Version == SceneLightmapPayloadVersion && NavigationSize == Remaining - JsonSize)) {
             Error = "Invalid scene payload header, version or section size";
             return false;
         }
 
         Json = Archive.ReadBytes(JsonSize);
-        Navigation = Archive.ReadBytes(Archive.GetRemainingBytes());
+        Navigation = Archive.ReadBytes(NavigationSize);
+        if (Lightmap != nullptr) {
+            *Lightmap = Archive.ReadBytes(Archive.GetRemainingBytes());
+        }
 
         return true;
     }
 
-    bool Engine::FSceneSerializer::BuildPayload(std::span<const Uint8> Json, std::span<const Uint8> Navigation, Core::TArray<Uint8>& Payload, Core::FString& Error) {
+    bool Engine::FSceneSerializer::BuildPayload(std::span<const Uint8> Json, std::span<const Uint8> Navigation, Core::TArray<Uint8>& Payload, Core::FString& Error, std::span<const Uint8> Lightmap) {
         const auto MaximumSize{Asset::FAssetFile::GetMaximumPayloadSize()};
-        const std::size_t HeaderSize{Navigation.empty() ? 0 : ScenePayloadHeaderSize};
-        if (Json.empty() || Json.size() > MaximumSize - HeaderSize || Navigation.size() > MaximumSize - HeaderSize - Json.size()) {
+        const std::size_t HeaderSize{!Lightmap.empty() ? ScenePayloadHeaderSize + sizeof(Uint32) : Navigation.empty() ? 0 : ScenePayloadHeaderSize};
+        if (Json.empty() || Json.size() > MaximumSize - HeaderSize || Navigation.size() > MaximumSize - HeaderSize - Json.size() || Lightmap.size() > MaximumSize - HeaderSize - Json.size() - Navigation.size()) {
             Error = "Scene payload exceeds the asset size limit or has no JSON";
             return false;
         }
 
         Core::TArray<Uint8> Candidate{};
-        Candidate.reserve(HeaderSize + Json.size() + Navigation.size());
+        Candidate.reserve(HeaderSize + Json.size() + Navigation.size() + Lightmap.size());
         Serialization::FMemoryArchive Archive{Candidate};
 
-        if (!Navigation.empty()) {
-            Uint32 Version{ScenePayloadVersion};
+        if (HeaderSize != 0) {
+            Uint32 Version{Lightmap.empty() ? ScenePayloadVersion : SceneLightmapPayloadVersion};
             Uint32 JsonSize{static_cast<Uint32>(Json.size())};
             Archive.WriteBytes(ScenePayloadMagic);
             Archive.Serialize("ScenePayloadVersion", Version);
             Archive.Serialize("JsonSize", JsonSize);
+            if (!Lightmap.empty()) {
+                Uint32 NavigationSize{static_cast<Uint32>(Navigation.size())};
+                Archive.Serialize("NavigationSize", NavigationSize);
+            }
         }
 
         Archive.WriteBytes(Json);
         Archive.WriteBytes(Navigation);
+        Archive.WriteBytes(Lightmap);
         Payload = std::move(Candidate);
 
         return true;

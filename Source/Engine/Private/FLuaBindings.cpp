@@ -1,4 +1,5 @@
 #include "FLuaRuntime.h"
+#include "Input/FGamepadLuaBindings.h"
 
 #include "Core/Literals/UnitLiterals.h"
 #include "Core/Base/ErrorHandler.h"
@@ -15,8 +16,10 @@
 #include "Engine/AHUD.h"
 #include "Engine/APlayerController.h"
 #include "Engine/APlayerStart.h"
+#include "Engine/Audio/FAudioSystem.h"
 #include "Engine/AStaticMeshActor.h"
 #include "Engine/ACameraActor.h"
+#include "Engine/ASkeletalMeshActor.h"
 #include "Engine/ADecalActor.h"
 #include "Engine/AParticleSystemActor.h"
 #include "Engine/Component/UParticleSystemComponent.h"
@@ -73,23 +76,25 @@
 #include <string>
 #include <tuple>
 
-// 배경 음악은 Windows에 기본으로 있는 MCI로 재생합니다(mp3, wav 지원). windows.h 매크로가 다른 코드와 부딪히지 않도록 함수 하나만 선언합니다.
-struct HWND__;
-extern "C" __declspec(dllimport) unsigned long __stdcall mciSendStringW(const wchar_t* Command, wchar_t* ReturnString, unsigned int ReturnLength, HWND__* Callback);
-#pragma comment(lib, "winmm.lib")
-
 using namespace Engine;
 using namespace Core::Literals;
 
 namespace {
 
-    bool SendMusicCommand(const std::wstring& Command) {
-        return mciSendStringW(Command.c_str(), nullptr, 0, nullptr) == 0;
-    }
-
-    void SetMusicVolume(float Volume) {
-        // MCI 음량은 0~1000입니다.
-        SendMusicCommand(L"setaudio macaw_bgm volume to " + std::to_wstring(static_cast<int>(std::clamp(Volume, 0.0f, 1.0f) * 1000.0f)));
+    /**
+     * @brief Lua 소리 옵션 표({Volume, Pitch, Loop, MinDistance, MaxDistance, Rolloff})를 재생 설정으로 읽습니다.
+     */
+    Engine::FSoundParams ReadSoundParams(const sol::optional<sol::table>& Options) {
+        Engine::FSoundParams Params{};
+        if (Options) {
+            Params.Volume = Options->get_or("Volume", Params.Volume);
+            Params.Pitch = Options->get_or("Pitch", Params.Pitch);
+            Params.Loop = Options->get_or("Loop", Params.Loop);
+            Params.MinDistance = Options->get_or("MinDistance", Params.MinDistance);
+            Params.MaxDistance = Options->get_or("MaxDistance", Params.MaxDistance);
+            Params.Rolloff = Options->get_or("Rolloff", Params.Rolloff);
+        }
+        return Params;
     }
 
     Engine::UActorComponent* FindComponent(const Engine::AActor& Actor, const CoreUObject::UClass* Class) {
@@ -195,7 +200,7 @@ namespace {
 }
 
 void Engine::StopLuaMusic() {
-    SendMusicCommand(L"close macaw_bgm");
+    Engine::FAudioSystem::Get().StopMusic();
 }
 
 AActor& FLuaRuntime::FActorRef::Resolve() const {
@@ -532,6 +537,10 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
 
         return Mesh != nullptr && !MeshPath.empty() && !SkeletonPath.empty() && Mesh->SetSkeletonPath(SkeletonPath) && Mesh->SetMeshPath(MeshPath);
+    };
+    Component["SetMaterial"] = [](const FLuaComponentRef& Ref, const Core::FString& Path) {
+        auto* Mesh{CoreUObject::Cast<Engine::UMeshComponent>(Ref.Get())};
+        return Mesh != nullptr && Mesh->SetMaterialPath(Path);
     };
     Component["SetSkeletalCollisionEnabled"] = [](const FLuaComponentRef& Ref, bool Enabled) {
         auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
@@ -1109,6 +1118,31 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
         return FActorRef{Handle};
     };
+    // Resolve short cinematic clips before the first cut to avoid a reference-pose flash.
+    World["PreloadAnimation"] = [this](const Core::FString& Path) {
+        auto* Assets{mWorld.GetAssets()};
+        if (Assets == nullptr || Path.empty()) { return false; }
+        Core::FString Error{};
+        return Assets->LoadAnimSequence(Core::FilePath::FromUtf8(Path), Error) != nullptr;
+    };
+    // Presentation-only actor: no controller, gameplay registration, collision or root motion.
+    World["SpawnSkeletalMesh"] = [this](const Core::FString& Name, const Core::FString& MeshPath, const Core::FString& SkeletonPath, const FTransform& Transform) -> sol::optional<FActorRef> {
+        if (MeshPath.empty() || SkeletonPath.empty() || mWorld.GetAssets() == nullptr || mWorld.GetNetMode() == Engine::ENetMode::DedicatedServer) {
+            return sol::nullopt;
+        }
+        auto* Actor{CoreUObject::Cast<Engine::ASkeletalMeshActor>(mWorld.SpawnActor(Engine::ASkeletalMeshActor::StaticClass()))};
+        if (Actor == nullptr) { return sol::nullopt; }
+        const auto Handle{CoreUObject::MakeObjectRef<Engine::AActor>(Actor)};
+        auto* Mesh{Actor->GetSkeletalMeshComponent()};
+        if (Mesh == nullptr) { mWorld.DestroyActor(Handle); return sol::nullopt; }
+        Mesh->SetCollisionEnabled(false);
+        Mesh->SetApplyRootMotionToActor(false);
+        if (!Actor->SetName(Name) || !Actor->SetActorTransform(Transform) || !Mesh->SetSkeletonPath(SkeletonPath) || !Mesh->SetMeshPath(MeshPath)) {
+            mWorld.DestroyActor(Handle);
+            return sol::nullopt;
+        }
+        return FActorRef{Handle};
+    };
     // A decal owns its component and can be moved with the ordinary actor transform API.
     World["SpawnDecal"] = [this](const Core::FString& Name, const Core::FString& TexturePath, const FTransform& Transform, const FVector& Extent) -> sol::optional<FActorRef> {
         if (TexturePath.empty() || !Extent.IsFinite() || Extent.x <= 0 || Extent.y <= 0 || Extent.z <= 0 || mWorld.GetAssets() == nullptr) {
@@ -1140,9 +1174,16 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
             return sol::nullopt;
         }
         Particles->SetAutoActivate(AutoActivate.value_or(true));
-        if (!Particles->SetTemplatePath(TemplatePath) || Particles->GetTemplate() == nullptr) {
+        // 템플릿은 지연·비동기로 로드되므로 지금 없다고 실패시키지 않습니다. 경로가 틀렸을 때만 실패합니다.
+        Core::FString PathError{};
+        if (mWorld.GetAssets()->ResolvePath(Core::FilePath::FromUtf8(TemplatePath), PathError).empty() || !Particles->SetTemplatePath(TemplatePath)) {
             mWorld.DestroyActor(Handle);
             return sol::nullopt;
+        }
+        if (!Particles->IsAutoActivate()) {
+            // 꺼진 채로 만들어도 템플릿 로드를 지금 시작해 두어, 나중에 ActivateSystem을 부르면 바로 보이게 합니다.
+            Particles->InitializeSystem();
+            Particles->DeactivateSystem();
         }
         return FActorRef{Handle};
     };
@@ -1253,6 +1294,36 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
 
 		return sol::nullopt;
 	};
+	// 로컬 플레이어의 조준(컨트롤) 회전입니다. 네트워크 클라이언트처럼 엔진 카메라 붐을 쓸 때 조준 방향을 알 수 있습니다.
+	// 예: local Forward = World.GetControlRotation():RotateVector(Vector.new(1, 0, 0))
+	World["GetControlRotation"] = [this]() -> sol::optional<FQuat> {
+		if (const Engine::APlayerController* Controller{mWorld.GetFirstPlayerController()}) {
+			return FQuat{Controller->GetControlRotation()};
+		}
+
+		return sol::nullopt;
+	};
+	// 로컬 플레이어 캐릭터의 카메라 붐 길이(m)와 옆 이동(m, 오른쪽이 +)을 바꿉니다. 네트워크 클라이언트의 조준 시점 전환에 씁니다.
+	// 예: World.SetPlayerCameraArm(2.0, 0.55)  -- 어깨 너머 조준, World.SetPlayerCameraArm(4.0, 0) -- 기본
+	World["SetPlayerCameraArm"] = [this](float Length, float Side) {
+		const Engine::APlayerController* Controller{mWorld.GetFirstPlayerController()};
+		auto* Character{Controller != nullptr ? CoreUObject::Cast<Engine::ACharacter>(Controller->GetPawn()) : nullptr};
+		Engine::USpringArmComponent* Boom{Character != nullptr ? Character->GetCameraBoom() : nullptr};
+		if (Boom == nullptr || !std::isfinite(Side)) {
+			return false;
+		}
+
+		return Boom->SetTargetArmLength(Length) && Boom->SetSocketOffset(FVector{0.0f, Side, 0.0f});
+	};
+	// 로컬 플레이어 입력을 UI 전용으로 바꿉니다("UIOnly"면 이동·시점이 멈춤, "GameOnly"면 되돌림). 설정창을 띄울 때 씁니다.
+	World["SetPlayerInputMode"] = [this](const Core::FString& Mode) {
+		Engine::APlayerController* Controller{mWorld.GetFirstPlayerController()};
+		if (Controller == nullptr) {
+			return false;
+		}
+
+		return Controller->SetInputMode(Mode == "UIOnly" ? Engine::EPlayerInputMode::UIOnly : Engine::EPlayerInputMode::GameOnly);
+	};
 	World["GetHUD"] = [this]() -> sol::optional<FActorRef> {
 		if (Engine::AHUD* Hud{mWorld.GetHUD()}) {
 			return FActorRef{CoreUObject::MakeObjectRef(Hud)};
@@ -1292,6 +1363,7 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         {"Alt", Core::EKey::Alt}, {"LeftAlt", Core::EKey::LeftAlt}, {"RightAlt", Core::EKey::RightAlt}, {"MouseMiddle", Core::EKey::MouseMiddle}});
 
     // 모든 스크립트가 함께 보는 테이블입니다. 스크립트마다 전역 환경이 따로라서, 캐릭터 목록이나 라운드 상태처럼 나눠 쓸 값은 여기에 둡니다.
+    Engine::RegisterGamepadButtons(Lua);
     Lua["Shared"] = Lua.create_table();
 
     // HUD 텍스트입니다. 같은 Id로 다시 부르면 내용과 옵션만 바꿉니다.
@@ -1420,37 +1492,62 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         return true;
     };
 
-    // 배경 음악 하나를 틀고 끕니다. 경로는 스크립트처럼 Content 기준입니다. 예: Audio.PlayMusic("Audio/BGM.mp3", 0.8, true, 5) — 5초 지점부터
+    // 소리를 재생합니다. 경로는 스크립트처럼 Content 기준이며 wav, mp3, flac을 읽습니다.
+    // 배경 음악은 한 곡만 스트리밍하고, 효과음은 여러 개를 동시에 재생합니다. 3D 효과음은 월드 카메라 위치에서 들립니다.
     auto Audio{Lua.create_named_table("Audio")};
-    Audio["PlayMusic"] = [this](const Core::FString& Path, sol::optional<float> Volume, sol::optional<bool> Loop, sol::optional<float> StartSeconds) {
+    const auto ResolveSound{[this](const Core::FString& Path) -> std::filesystem::path {
         Core::FString Error{};
         const auto* Assets{mWorld.GetAssets()};
         const auto Resolved{Assets != nullptr ? Assets->ResolvePath(Core::FilePath::FromUtf8(Path), Error) : std::filesystem::path{}};
         std::error_code Missing{};
-
         if (Resolved.empty() || !std::filesystem::is_regular_file(Resolved, Missing)) {
-            throw sol::error{"Cannot find music file: " + Path};
+            throw sol::error{"Cannot find sound file: " + Path};
         }
+        return Resolved;
+    }};
+    // 전용 서버에는 듣는 사람이 없으므로 효과음을 내지 않습니다.
+    const auto Silent{[this] { return mWorld.GetNetMode() == Engine::ENetMode::DedicatedServer; }};
+    const auto ToHandle{[](Uint64 Handle) -> sol::optional<Uint64> {
+        return Handle != 0 ? sol::optional<Uint64>{Handle} : sol::nullopt;
+    }};
 
-        StopLuaMusic();
-
-        if (!SendMusicCommand(L"open \"" + Resolved.wstring() + L"\" type mpegvideo alias macaw_bgm")) {
-            return false;
-        }
-
-        SetMusicVolume(Volume.value_or(1.0f));
-
-        // 시작 위치(초)부터 재생합니다. 반복하면 곡 처음부터 다시 돕니다.
-        SendMusicCommand(L"set macaw_bgm time format milliseconds");
-        const auto From{std::to_wstring(static_cast<long long>(std::max(StartSeconds.value_or(0.0f), 0.0f) * 1000.0f))};
-
-        return SendMusicCommand(L"play macaw_bgm from " + From + (Loop.value_or(true) ? L" repeat" : L""));
+    // 예: Audio.PlayMusic("Audio/BGM.mp3", 0.8, true, 5) — 5초 지점부터
+    Audio["PlayMusic"] = [ResolveSound](const Core::FString& Path, sol::optional<float> Volume, sol::optional<bool> Loop, sol::optional<float> StartSeconds) {
+        return Engine::FAudioSystem::Get().PlayMusic(ResolveSound(Path), Volume.value_or(1.0f), Loop.value_or(true), StartSeconds.value_or(0.0f));
     };
     Audio["SetMusicVolume"] = [](float Volume) {
-        SetMusicVolume(Volume);
+        Engine::FAudioSystem::Get().SetMusicVolume(Volume);
     };
     Audio["StopMusic"] = [] {
         StopLuaMusic();
+    };
+
+    // 예: Audio.PlaySound("Audio/Click.wav", {Volume = 0.5})
+    Audio["PlaySound"] = [this, ResolveSound, Silent, ToHandle](const Core::FString& Path, sol::optional<sol::table> Options) -> sol::optional<Uint64> {
+        if (Silent()) { return sol::nullopt; }
+        return ToHandle(Engine::FAudioSystem::Get().Play2D(ResolveSound(Path), &mWorld, ReadSoundParams(Options)));
+    };
+    // 예: Audio.PlaySoundAtLocation("Audio/Slap.wav", Actor:GetActorLocation(), {MinDistance = 2, MaxDistance = 30})
+    Audio["PlaySoundAtLocation"] = [this, ResolveSound, Silent, ToHandle](const Core::FString& Path, const FVector& Location, sol::optional<sol::table> Options) -> sol::optional<Uint64> {
+        if (Silent()) { return sol::nullopt; }
+        return ToHandle(Engine::FAudioSystem::Get().PlayAtLocation(ResolveSound(Path), &mWorld, Location, ReadSoundParams(Options)));
+    };
+    // 예: Audio.PlaySoundAttached("Audio/Footstep.wav", Actor, {Loop = true})
+    Audio["PlaySoundAttached"] = [this, ResolveSound, Silent, ToHandle](const Core::FString& Path, const FActorRef& Ref, sol::optional<sol::table> Options) -> sol::optional<Uint64> {
+        if (Silent()) { return sol::nullopt; }
+        return ToHandle(Engine::FAudioSystem::Get().PlayAttached(ResolveSound(Path), &mWorld, Ref.Resolve(), ReadSoundParams(Options)));
+    };
+    Audio["StopSound"] = [](Uint64 Handle) {
+        return Engine::FAudioSystem::Get().Stop(Handle);
+    };
+    Audio["IsSoundPlaying"] = [](Uint64 Handle) {
+        return Engine::FAudioSystem::Get().IsPlaying(Handle);
+    };
+    Audio["SetSoundVolume"] = [](Uint64 Handle, float Volume) {
+        return Engine::FAudioSystem::Get().SetVolume(Handle, Volume);
+    };
+    Audio["SetSoundLocation"] = [](Uint64 Handle, const FVector& Location) {
+        return Engine::FAudioSystem::Get().SetLocation(Handle, Location);
     };
 
     auto Input{Lua.create_named_table("Input")};
@@ -1468,6 +1565,7 @@ void FLuaRuntime::BindInput(sol::table& Input, CoreUObject::TObjectRef<Engine::A
         const FVector2 Delta{CanReadInput(Owner) ? mFrameInput.GetMouseDelta(Core::EInputRoute::Game) : FVector2{}};
         return std::tuple{Delta.x, Delta.y};
     };
+    Engine::BindGamepadInput(Input, mFrameInput, [this, Owner] { return CanReadInput(Owner); });
 }
 
 bool FLuaRuntime::CanReadInput(CoreUObject::TObjectRef<Engine::AActor> Owner) const {
