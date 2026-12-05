@@ -40,6 +40,12 @@ local Gold = {0.86, 0.71, 0.40, 1}
 local Cream = {0.97, 0.92, 0.82, 1}
 local Dim = {0.72, 0.66, 0.56, 1}
 
+-- 멀티 클라이언트에서는 엔진이 모든 맵에서 이 스크립트를 읽고, PlayerController.lua가 Shared.LobbyClient.Tick을 부릅니다.
+-- 값은 서버(GameMode.lua의 Config.MatchOptions)가 정하고, 여기서는 그리기와 변경 요청("Set<Key>Up/Down")만 합니다.
+local IsClient = World.GetNetMode and World.GetNetMode() == "Client"
+local Client = nil          -- 클라이언트 프레임 정보 {Location, IsHost, Indexes}
+local SyncHold = 0          -- 값을 바꾼 직후에는 서버 값이 돌아올 때까지 화면 값을 덮어쓰지 않습니다.
+
 local Selected = 1          -- 키보드로 고른 항목(#Options + 1은 시작 버튼)
 local Cursor = {X = 0, Y = 380}  -- 처음에는 버튼이 없는 아래쪽에서 시작합니다.
 local Starting = nil        -- 시작을 누른 뒤 넘어가기까지 남은 시간
@@ -111,6 +117,7 @@ local function LoadChoices()
 end
 
 local function SaveChoices()
+    if IsClient then return end
     for _, Option in ipairs(Options) do
         World.SetSessionValue(SessionKey(Option), Option.Values[Option.Index].Value)
     end
@@ -118,6 +125,10 @@ end
 
 local function Change(Option, Step)
     Option.Index = (Option.Index - 1 + Step) % #Option.Values + 1
+    if IsClient then
+        table.insert(Shared.NetworkActions, "Set" .. Option.Key .. (Step > 0 and "Up" or "Down"))
+        SyncHold = 0.6
+    end
 end
 
 local function Start()
@@ -267,7 +278,7 @@ local function Draw(HoverTarget, HoverStep)
     Txt("StartText", "저장하고 닫기", {X = StartButton.X, Y = StartButton.Y, Width = StartButton.W, Size = 32, Z = 4,
         Color = StartHot and Gold or Cream})
 
-    Txt("Help", LobbyPad and ("방향키 / 왼쪽 스틱 항목·값 변경   " .. LobbyConfirmLabel() .. " / " .. LobbyInteractLabel() .. " 저장 후 닫기") or "W/S 항목 선택   A/D 값 변경   Enter / E / Esc 저장 후 닫기",
+    Txt("Help", IsClient and not LobbyPad and "W/S 항목 선택   A/D 값 변경   E 저장 후 닫기" or LobbyPad and ("방향키 / 왼쪽 스틱 항목·값 변경   " .. LobbyConfirmLabel() .. " / " .. LobbyInteractLabel() .. " 저장 후 닫기") or "W/S 항목 선택   A/D 값 변경   Enter / E / Esc 저장 후 닫기",
         {AnchorY = 1, Y = -46, Width = 1400, Size = 20, Color = Dim, Z = 2})
 
     if not LobbyPad or PointerVisible then
@@ -281,12 +292,18 @@ end
 local function CloseSettings()
     SaveChoices()
     SettingsOpen = false
+    if IsClient and World.SetPlayerInputMode then World.SetPlayerInputMode("GameOnly") end
 end
 
 local function NearestStation()
-    local Player = Shared.Game.LocalPlayer()
-    if not Player then return nil end
-    local Here = Player.Actor:GetActorLocation()
+    local Here
+    if IsClient then
+        Here = Client and Client.Location
+    else
+        local Player = Shared.Game.LocalPlayer()
+        Here = Player and Player.Actor:GetActorLocation()
+    end
+    if not Here then return nil end
     local Best, BestDistance = nil, InteractionRange
     for _, Station in ipairs(Stations) do
         if Station.Actor and Station.Actor:IsValid() then
@@ -301,7 +318,19 @@ local function NearestStation()
 end
 
 function BeginPlay()
-    LoadChoices()
+    if IsClient then
+        if not World.FindActor("Lobby_Settings") then return end  -- 로비 맵이 아니면 아무것도 하지 않습니다.
+        -- 멀티에서는 역할과 봇 하이더를 고르지 않습니다(서버가 역할을 나눔). 앞의 네 항목은 서버 설정과 순서가 같습니다.
+        Options = {Options[1], Options[2], Options[3], Options[4]}
+        for _, Option in ipairs(Options) do Option.Index = Option.Default end
+        Shared.Lobby = {InputBlocked = false}
+        Shared.LobbyClient = {Tick = function(DeltaTime, Info)
+            Client = Info
+            Tick(DeltaTime)
+        end}
+    else
+        LoadChoices()
+    end
     Stations = {
         {Actor = assert(World.FindActor("Lobby_Settings")), Kind = "Settings", Label = "E  게임 설정 열기"},
         {Actor = assert(World.FindActor("Lobby_Start")), Kind = "Start", Label = "E  선택한 설정으로 게임 시작"},
@@ -309,6 +338,13 @@ function BeginPlay()
 end
 
 function Tick(DeltaTime)
+    if IsClient and not Client then return end
+    if IsClient then
+        SyncHold = math.max(0, SyncHold - DeltaTime)
+        if SyncHold <= 0 and Client.Indexes then
+            for Index, Option in ipairs(Options) do Option.Index = Client.Indexes[Index] or Option.Index end
+        end
+    end
     UpdateLobbyPad()
     local _, ScreenHeight = UI.GetScreenSize()
     if ScreenHeight and ScreenHeight > 0 then Scale = ScreenHeight / 1080 end
@@ -324,7 +360,9 @@ function Tick(DeltaTime)
             end
         end
     elseif SettingsOpen then
-        if Input.WasPressed(Key.Escape) or Input.WasPressed(Key.E) or Input.WasPressed(Key.Enter) or LobbyButton("East", true) or LobbyButton("South", true) or LobbyButton("Start", true) then
+        -- 클라이언트에서 Esc는 방 나가기, Enter는 게임 시작(엔진)이라 E로만 닫습니다.
+        local CloseKey = IsClient and Input.WasPressed(Key.E) or not IsClient and (Input.WasPressed(Key.Escape) or Input.WasPressed(Key.E) or Input.WasPressed(Key.Enter))
+        if CloseKey or LobbyButton("East", true) or LobbyButton("South", true) or LobbyButton("Start", true) then
             CloseSettings()
             Consumed = true
         else
@@ -362,8 +400,14 @@ function Tick(DeltaTime)
         if Station and (Input.WasPressed(Key.E) or LobbyButton("East", true)) then
             Consumed = true
             ErrorMessage = nil
-            if Station.Kind == "Settings" then
+            if IsClient and Station.Kind == "Start" then
+                -- 게임 시작은 엔진(서버)이 방장의 E 입력으로 처리합니다.
+                Consumed = false
+            elseif IsClient and Station.Kind == "Settings" and not Client.IsHost then
+                ErrorMessage = "방장만 게임 설정을 바꿀 수 있어요"
+            elseif Station.Kind == "Settings" then
                 SettingsOpen = true
+                if IsClient and World.SetPlayerInputMode then World.SetPlayerInputMode("UIOnly") end
                 NavDirection, NavLeft, NavReady, PointerVisible = "", 0, false, false
                 Cursor.X, Cursor.Y = 0, 380
             else
@@ -393,14 +437,20 @@ function Tick(DeltaTime)
         local Nintendo = LobbyPad and LobbyPad.Type == "Nintendo"
         local PadHelp = "왼쪽 스틱 이동 · 오른쪽 스틱 시점 · " .. (PS and "R1" or Nintendo and "R" or "RB") .. " 달리기 · " .. LobbyConfirmLabel() .. " 점프 · "
             .. (PS and "L2 조준 + R2 사격" or Nintendo and "ZL 조준 + ZR 사격" or "LT 조준 + RT 사격") .. " · " .. LobbyInteractLabel() .. " 상호작용"
-        Txt("LobbyHelp", LobbyPad and PadHelp or "WASD 걷기   Shift 달리기   Space 점프   우클릭 조준 + 좌클릭 사격 (무제한)   E 상호작용",
+        Txt("LobbyHelp", LobbyPad and PadHelp or "WASD 걷기   Shift 달리기   Space 점프   좌클릭 발차기   우클릭 조준 + 좌클릭 사격 (무제한)   E 상호작용",
             {AnchorY = 1, Y = -45, Width = 1700, Size = 22, Color = Cream, Z = 10})
         local Station = NearestStation()
         if Starting then
             Txt("LobbyPrompt", "선택한 맵으로 출발합니다...", {Y = 190, Width = 1200, Size = 32, Color = Gold, Z = 10})
         elseif Station then
             Panel("Interaction", 0, 190, 700, 80, 9)
-            Txt("LobbyPrompt", LobbyInteractLabel() .. Station.Label:sub(2), {Y = 190, Width = 680, Size = 30, Color = Gold, Z = 10})
+            local Label = LobbyInteractLabel() .. Station.Label:sub(2)
+            if IsClient and Station.Kind == "Start" then
+                Label = Client.IsHost and (LobbyInteractLabel() .. "  게임 시작 (두 명 이상)") or "방장이 게임을 시작할 때까지 기다려 주세요"
+            elseif IsClient and Station.Kind == "Settings" and not Client.IsHost then
+                Label = "게임 설정은 방장만 바꿀 수 있어요"
+            end
+            Txt("LobbyPrompt", Label, {Y = 190, Width = 680, Size = 30, Color = Gold, Z = 10})
         end
         if ErrorMessage then
             Txt("LobbyError", ErrorMessage, {Y = 280, Width = 1400, Size = 24, Color = {1, 0.4, 0.3, 1}, Z = 10})
