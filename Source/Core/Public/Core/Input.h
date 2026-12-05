@@ -8,6 +8,7 @@
 
 #include "Core/Math/FVector2.h"
 #include "Core/Types.h"
+#include "Core/Gamepad.h"
 
 #include <bitset>
 
@@ -342,6 +343,23 @@ namespace Core {
          */
         void BeginFrame();
 
+        /** @brief 독립적으로 연결할 수 있는 게임패드 슬롯 수입니다. 연결 중 슬롯은 유지됩니다. */
+        static constexpr Index_t MaxGamepads = 4;
+        /** @brief 플랫폼 백엔드에서 정규화된 물리 상태를 전달합니다. Lua에는 노출하지 않습니다. */
+        void SetGamepadState(Index_t Index, const Core::FGamepadState& State);
+        /** @brief 연결 정보와 경로별 입력을 반환합니다. 포커스·전환 차단 중 버튼과 축은 0입니다. */
+        Core::FGamepadState GetGamepadState(Index_t Index = 0, Core::EInputRoute Route = Core::EInputRoute::Application) const;
+        /** @brief 연결 여부와 연결된 패드 수는 포커스에 관계없이 조회합니다. */
+        bool IsGamepadConnected(Index_t Index = 0) const;
+        Index_t GetGamepadCount() const;
+        /** @brief 이번 프레임의 연결·해제 전이를 검사합니다. */
+        bool WasGamepadConnected(Index_t Index) const;
+        bool WasGamepadDisconnected(Index_t Index) const;
+        /** @brief 버튼 유지·누름·해제를 기존 키 입력과 동일한 경로 규칙으로 조회합니다. */
+        bool IsGamepadButtonDown(Index_t Index, Core::EGamepadButton Button, Core::EInputRoute Route = Core::EInputRoute::Application) const;
+        bool WasGamepadButtonPressed(Index_t Index, Core::EGamepadButton Button, Core::EInputRoute Route = Core::EInputRoute::Application) const;
+        bool WasGamepadButtonReleased(Index_t Index, Core::EGamepadButton Button, Core::EInputRoute Route = Core::EInputRoute::Application) const;
+
         /**
          * @brief 창의 포커스를 갱신하고 포커스를 잃으면 눌린 키와 게임 입력을 해제합니다.
          * @param[in] Focused 창의 입력 포커스 여부입니다.
@@ -455,6 +473,16 @@ namespace Core {
          * @return 현재 프레임에 요청 경로를 읽을 수 있으면 true입니다.
          */
         bool CanRead(Core::EInputRoute Route) const;
+        void BeginGamepadFrame();
+        void BlockGamepads(bool FocusChange);
+        struct FGamepadSlot {
+            Core::FGamepadState State{};
+            Uint32 Pressed{}, Released{}, GamePressed{}, GameReleased{};
+            Uint32 ApplicationBlocked{}, GameBlocked{};
+            bool ApplicationAxesBlocked{}, GameAxesBlocked{};
+            bool ConnectedThisFrame{}, DisconnectedThisFrame{};
+        };
+        Core::TStaticArray<FGamepadSlot, MaxGamepads> mGamepads{};
 
         /**
          * @brief 키 번호와 입력 경로를 검증한 뒤 지정한 키 비트 집합을 조회합니다.

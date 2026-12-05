@@ -18,6 +18,7 @@
 namespace Platform {
 
     class FMouseCapture;
+    class FSdlGamepadInput;
 
     /**
      * @brief Win32 창 생성, 메시지 펌프와 클라이언트 영역 상태를 관리합니다.
@@ -73,6 +74,9 @@ namespace Platform {
          * @return 조건을 만족하거나 작업이 성공하면 true, 그렇지 않으면 false입니다.
          */
         bool PumpMessages();
+
+        /** @brief 게임 입력이 활성화된 창에서 패드 진동을 요청합니다. 강도 [0,1], 시간 ms입니다. */
+        bool SetGamepadRumble(Index_t Index, float LowFrequency, float HighFrequency, Uint32 Milliseconds);
 
         /**
          * @brief 종속 객체를 역순으로 정리하고 여러 번 호출해도 안전한 종료 상태로 만듭니다.
@@ -342,6 +346,8 @@ namespace Platform {
          * @brief 창의 커서 제한·숨김·원시 입력을 관리하는 소유 객체입니다.
          */
         std::unique_ptr<Platform::FMouseCapture> mMouseCapture{};
+        /** @brief SDL 의존성은 플랫폼 구현 내부에 한정합니다. */
+        std::unique_ptr<Platform::FSdlGamepadInput> mGamepadInput{};
     };
 
 }
