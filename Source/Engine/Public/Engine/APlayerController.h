@@ -73,7 +73,7 @@ namespace Engine {
 	private:
 		friend class UWorld;
 		void ApplyPlayerViewDefaults(const Engine::APawn& Pawn);
-		void ProcessOwningClientInput(const Core::FInput& Input);
+		void ProcessOwningClientInput(const Core::FInput& Input, float DeltaTime);
 
 	private:
 		UPROPERTY(Edit, Serialize, Category = "Input", Getter = GetInputMode, Setter = SetInputMode)

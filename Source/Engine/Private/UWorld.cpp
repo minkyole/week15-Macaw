@@ -6,6 +6,7 @@
 
 #include "Core/Types.h"
 #include "Engine/UWorld.h"
+#include "Engine/Audio/FAudioSystem.h"
 #include "FLuaRuntime.h"
 #include "Asset/FAssetManager.h"
 #include "Core/FilePath.h"
@@ -1412,6 +1413,11 @@ namespace Engine {
 			mSubsystems.TickWorldSubsystems(DeltaTime.GetBase());
 		}
 
+		// 카메라가 이번 프레임 위치로 갱신된 뒤 리스너와 액터에 붙은 소리를 맞춥니다.
+		if (Ticked && mPlayState == Engine::EWorldPlayState::Playing) {
+			Engine::FAudioSystem::Get().Tick(*this);
+		}
+
 		return Ticked;
     }
 
@@ -1527,7 +1533,7 @@ namespace Engine {
             }
 
             FDispatchScope Scope{this};
-            Controller->ProcessOwningClientInput(Input);
+            Controller->ProcessOwningClientInput(Input, DeltaTime);
             return true;
         }
 

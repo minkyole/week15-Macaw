@@ -435,7 +435,7 @@ Key = {}
 
 Audio = {}
 
----배경 음악 하나를 튼다. 경로는 Content 기준(mp3, wav). 이미 틀어 둔 음악은 끄고 바꾼다.
+---배경 음악 하나를 튼다. 경로는 Content 기준(mp3, wav, flac). 이미 틀어 둔 음악은 끄고 바꾼다.
 ---@param Path string 예: "Audio/BGM.mp3"
 ---@param Volume? number 0부터 1까지, 기본 1
 ---@param Loop? boolean 기본 true
@@ -447,6 +447,53 @@ function Audio.PlayMusic(Path, Volume, Loop, StartSeconds) end
 function Audio.SetMusicVolume(Volume) end
 
 function Audio.StopMusic() end
+
+---효과음 재생 옵션. 거리 단위는 미터.
+---@class MacawSoundOptions
+---@field Volume? number 기본 1
+---@field Pitch? number 1이 원래 높이, 기본 1
+---@field Loop? boolean 기본 false
+---@field MinDistance? number 이 거리 안에서는 원래 음량, 기본 1
+---@field MaxDistance? number 이 거리부터 더 작아지지 않음, 기본 50
+---@field Rolloff? number 클수록 거리에 따라 빨리 작아짐, 기본 1
+
+---위치 없이 귀 앞에서 효과음을 낸다(UI 소리 등). 전용 서버에서는 nil.
+---@param Path string Content 기준 경로, 예: "Audio/Click.wav"
+---@param Options? MacawSoundOptions
+---@return integer? Handle
+function Audio.PlaySound(Path, Options) end
+
+---월드의 한 지점에서 3D 효과음을 낸다. 카메라에서 멀수록 작고 방향에 따라 좌우로 들린다.
+---@param Path string
+---@param Location MacawVector
+---@param Options? MacawSoundOptions
+---@return integer? Handle
+function Audio.PlaySoundAtLocation(Path, Location, Options) end
+
+---액터를 따라다니는 3D 효과음을 낸다. 액터가 사라지면 반복 소리는 멈춘다.
+---@param Path string
+---@param Actor MacawActor
+---@param Options? MacawSoundOptions
+---@return integer? Handle
+function Audio.PlaySoundAttached(Path, Actor, Options) end
+
+---@param Handle integer
+---@return boolean
+function Audio.StopSound(Handle) end
+
+---@param Handle integer
+---@return boolean
+function Audio.IsSoundPlaying(Handle) end
+
+---@param Handle integer
+---@param Volume number
+---@return boolean
+function Audio.SetSoundVolume(Handle, Volume) end
+
+---@param Handle integer
+---@param Location MacawVector
+---@return boolean
+function Audio.SetSoundLocation(Handle, Location) end
 
 Input = {}
 
@@ -461,3 +508,76 @@ function Input.WasPressed(KeyCode) end
 ---@return number X
 ---@return number Y
 function Input.GetMouseDelta() end
+
+---패드 버튼의 물리적 위치입니다. South는 Xbox A / PS Cross에 해당합니다.
+---@class MacawGamepadButtons
+---@field South integer
+---@field East integer
+---@field West integer
+---@field North integer
+---@field Back integer
+---@field Guide integer
+---@field Start integer
+---@field LeftStick integer
+---@field RightStick integer
+---@field LeftShoulder integer
+---@field RightShoulder integer
+---@field DpadUp integer
+---@field DpadDown integer
+---@field DpadLeft integer
+---@field DpadRight integer
+---@field Touchpad integer
+---@field Misc1 integer
+---@field LeftPaddle1 integer
+---@field RightPaddle1 integer
+---@field LeftPaddle2 integer
+---@field RightPaddle2 integer
+---@field Misc2 integer
+---@field Misc3 integer
+---@field Misc4 integer
+---@field Misc5 integer
+---@field Misc6 integer
+GamepadButton = {}
+
+---@class MacawGamepadState
+---@field Connected boolean
+---@field DeviceId integer 재연결 시 달라질 수 있는 기기 ID
+---@field Name string
+---@field Type 'Unknown'|'Xbox'|'PlayStation'|'Nintendo'
+---@field Vendor integer
+---@field Product integer
+---@field LeftX number -1부터 1, 데드존 적용
+---@field LeftY number 위쪽이 +1
+---@field RightX number
+---@field RightY number 위쪽이 +1
+---@field LeftTrigger number 0부터 1
+---@field RightTrigger number 0부터 1
+
+---연결 정보는 게임 입력 차단 중에도 조회합니다. 다른 플레이어 소유 스크립트는 읽을 수 없습니다.
+---@return integer
+function Input.GetGamepadCount() end
+---@param Index? integer 0부터 3, 기본 0
+---@return boolean
+function Input.IsGamepadConnected(Index) end
+---@param Index? integer
+---@return boolean
+function Input.WasGamepadConnected(Index) end
+---@param Index? integer
+---@return boolean
+function Input.WasGamepadDisconnected(Index) end
+---축과 버튼은 게임 입력 경로의 포커스·활성 상태를 따릅니다. 미연결 슬롯은 Connected=false인 빈 상태입니다.
+---@param Index? integer 0부터 3, 기본 0
+---@return MacawGamepadState
+function Input.GetGamepadState(Index) end
+---@param Button integer GamepadButton의 값
+---@param Index? integer
+---@return boolean
+function Input.IsGamepadButtonDown(Button, Index) end
+---@param Button integer
+---@param Index? integer
+---@return boolean
+function Input.WasGamepadButtonPressed(Button, Index) end
+---@param Button integer
+---@param Index? integer
+---@return boolean
+function Input.WasGamepadButtonReleased(Button, Index) end
