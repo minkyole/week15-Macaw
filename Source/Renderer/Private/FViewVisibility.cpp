@@ -9,7 +9,6 @@
 #include "Core/Math/FBox.h"
 #include "Core/Stats.h"
 #include "FScenePrimitive.h"
-#include "FHzbOcclusion.h"
 #include "FScene.h"
 #include "Engine/Particles/FParticleRenderData.h"
 
@@ -60,9 +59,8 @@ namespace Renderer {
         return true;
     }
 
-    void Renderer::FViewVisibility::Build(const Renderer::FScene& Scene, const FMatrix& ViewProjection, const Renderer::FHzbOcclusionView* Occlusion) {
+    void Renderer::FViewVisibility::Build(const Renderer::FScene& Scene, const FMatrix& ViewProjection) {
         static Core::FStat BuildTime{"render", "View visibility CPU", Core::EStatUnit::Milliseconds};
-        static Core::FStat OccludedPrimitives{"render", "HZB occluded primitives (sum of views)"};
         const Core::FScopedStatTimer BuildTimer{BuildTime};
 
         const auto& Primitives{Scene.GetPrimitives()};
@@ -73,8 +71,6 @@ namespace Renderer {
         mDrawnPrimitives.clear();
         mInFrustumPrimitives.clear();
         mValid = true;
-
-        Uint32 Occluded{};
 
         for (Index_t Index{}; Index < Primitives.size(); ++Index) {
             const Engine::FPrimitiveSceneProxy& Proxy{*Primitives[Index].mProxy};
@@ -96,16 +92,8 @@ namespace Renderer {
                 continue;
             }
 
-            if (Occlusion != nullptr && Occlusion->IsOccluded(Proxy.mBounds)) {
-                ++Occluded;
-
-                continue;
-            }
-
             mDrawnPrimitives.push_back(Index);
         }
-
-        OccludedPrimitives.Add(Occluded);
     }
 
     void Renderer::FViewVisibility::Reset() {

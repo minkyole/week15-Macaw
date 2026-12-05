@@ -77,14 +77,14 @@ namespace RenderCore {
     }
 
     /**
-     * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 빼는지 반환합니다.
+     * @brief HZB 가림 컬링을 사용하는지 반환합니다.
      */
     bool RenderCore::IRendererModule::IsHzbOcclusionEnabled() const {
         return false;
     }
 
     /**
-     * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 뺄지 정합니다.
+     * @brief HZB 가림 컬링을 설정합니다.
      */
     void RenderCore::IRendererModule::SetHzbOcclusionEnabled(bool) {
     }

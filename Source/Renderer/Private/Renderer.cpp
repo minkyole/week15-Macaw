@@ -532,24 +532,15 @@ namespace Renderer {
         mContext->HSSetShader(nullptr, nullptr, 0);
         mContext->DSSetShader(nullptr, nullptr, 0);
 
-        // 앞 프레임 불투명 깊이의 HZB로 불투명·반투명 패스에서 가려진 프리미티브를 뺍니다. 가림 컬링을 쓰지 않는 뷰는 기록을 끊습니다.
-        const bool HzbOcclusion{mHzbOcclusionCulling && mHzbOcclusion != nullptr && mHzbOcclusion->IsReady() && !PhysicsBodies && Family.mViewMode != Engine::EViewMode::Wireframe && Target->GetSceneDepth() != nullptr};
-        Renderer::FHzbHistory& HzbHistory{Target->GetHzbHistory()};
-        const Renderer::FHzbOcclusionView* Occlusion{};
+        const bool HzbOcclusion{mHzbOcclusionCulling && mHzbOcclusion != nullptr && mHzbOcclusion->IsReady() && !PhysicsBodies && Family.mViewMode != Engine::EViewMode::Wireframe && Family.mShowFlags.mPrimitives && Target->GetSceneDepth() != nullptr};
+        Renderer::FHzbPyramid& OcclusionPyramid{Target->GetHzbPyramid()};
+        OcclusionPyramid.Invalidate();
 
-        if (HzbOcclusion) {
-            static Core::FStat HzbFetchTime{"render", "HZB readback CPU", Core::EStatUnit::Milliseconds};
-            const Core::FScopedStatTimer HzbFetchTimer{HzbFetchTime};
-            Occlusion = HzbHistory.Fetch(mContext.Get(), Target->GetWidth(), Target->GetHeight());
-        } else {
-            HzbHistory.Reset();
-        }
-
-        // 카메라 절두체·가림 판정을 뷰마다 한 번 해 두고 그림자 수신자 수집과 불투명·반투명 패스가 같이 씁니다.
+        // 카메라 절두체 판정을 뷰마다 한 번 해 두고 그림자 수신자 수집과 불투명·반투명 패스가 같이 씁니다.
         mActiveVisibility = nullptr;
 
         if (!PhysicsBodies && mViewVisibility != nullptr) {
-            mViewVisibility->Build(*Scene, Family.mView.mViewProjection, Occlusion);
+            mViewVisibility->Build(*Scene, Family.mView.mViewProjection);
             mActiveVisibility = mViewVisibility.get();
         }
 
@@ -572,6 +563,7 @@ namespace Renderer {
         OpaqueParameters.mColorAttachments = {&SceneTarget.mColor, 1};
         OpaqueParameters.mViewProjection = Family.mView.mViewProjection;
         OpaqueParameters.mLandscapeLods = &LandscapeLods;
+        OpaqueParameters.mOcclusionTarget = HzbOcclusion ? Target : nullptr;
         Core::TStaticArray<ID3D11RenderTargetView*, Renderer::GBuffer::AttachmentCount> Attachments{};
 
         if (!mForwardShading) {
@@ -624,16 +616,8 @@ namespace Renderer {
                 mStats.mDrawCalls += DrawLandscapeDebugPass(SceneTarget, LandscapeCommands, ELandscapeDebugMode::WireframeOnTop);
             }
 
-            // 완성된 불투명 깊이로 HZB를 만들어 다음 프레임의 가림 판정에 씁니다. 언리얼도 베이스 패스 뒤 장면 깊이로 HZB를 만듭니다.
-            // 컴퓨트 셰이더가 깊이·스텐실을 읽으면 GPU가 압축을 풀어 스텐실로 픽셀을 걸러 내는 조명 패스가 느려지므로, 조명까지 끝난 뒤에 읽습니다.
-            if (HzbOcclusion) {
-                static Core::FStat GpuHzb{"gpu", "HZB build", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
-                static Core::FStat HzbBuildTime{"render", "HZB build CPU", Core::EStatUnit::Milliseconds};
-                const Core::FScopedStatTimer HzbBuildTimer{HzbBuildTime};
-                const Renderer::FGpuScope HzbScope{mGpuProfiler.get(), mContext.Get(), GpuHzb};
-
-                mContext->OMSetRenderTargets(0, nullptr, nullptr);
-                mHzbOcclusion->Build(mDevice.Get(), mContext.Get(), HzbHistory, Target->GetSceneDepth()->GetShaderResourceView(), Target->GetWidth(), Target->GetHeight(), Family.mView.mViewProjection);
+            if (HzbOcclusion && !Visualization && !OcclusionPyramid.IsBuilt()) {
+                BuildOcclusionPyramid(*Target, Family.mView.mViewProjection);
             }
         }
 
@@ -658,7 +642,7 @@ namespace Renderer {
 
         mLineViewBuffer.Update(mContext.Get(), LineView);
 
-        const Renderer::FTranslucencyMeshPass::FRenderParameters TranslucencyParameters{mSpriteRenderer.get(), mTextRenderer.get(), mParticleRenderer.get(), mOverlayBlend.Get(), mDepthReadOnly.Get(), mDepthDisabled.Get(), mRasterizer.Get(), mWireframeRasterizer.Get(), &LandscapeLods};
+        const Renderer::FTranslucencyMeshPass::FRenderParameters TranslucencyParameters{mSpriteRenderer.get(), mTextRenderer.get(), mParticleRenderer.get(), mOverlayBlend.Get(), mDepthReadOnly.Get(), mDepthDisabled.Get(), mRasterizer.Get(), mWireframeRasterizer.Get(), &LandscapeLods, OcclusionPyramid.IsBuilt() ? &OcclusionPyramid : nullptr};
 
         if (!Visualization) {
             const Renderer::FGpuScope TranslucencyScope{mGpuProfiler.get(), mContext.Get(), GpuTranslucency};
@@ -1095,21 +1079,21 @@ namespace Renderer {
     }
 
     /**
-     * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 빼는지 반환합니다.
+     * @brief 현재 프레임의 HZB 가림 컬링을 사용하는지 반환합니다.
      */
     bool Renderer::FRenderer::IsHzbOcclusionEnabled() const {
         return mHzbOcclusionCulling;
     }
 
     /**
-     * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 뺄지 정합니다.
+     * @brief 현재 프레임의 HZB 가림 컬링을 설정합니다.
      */
     void Renderer::FRenderer::SetHzbOcclusionEnabled(bool Enabled) {
         mHzbOcclusionCulling = Enabled;
     }
 
     /**
-     * @brief 지금 그리는 카메라 뷰의 절두체·가림 판정 결과를 반환합니다.
+     * @brief 지금 그리는 카메라 뷰의 절두체 판정 결과를 반환합니다.
      */
     const Renderer::FViewVisibility* Renderer::FRenderer::GetActiveVisibility() const {
         return mActiveVisibility;
@@ -1347,7 +1331,11 @@ namespace Renderer {
         }
 
         // HZB 셰이더가 없으면 가림 컬링 없이 절두체 컬링만 합니다.
-        if (!Compile("HzbBuild.hlsl", "ComputeMain", "cs_5_0", ComputeCode) || !mHzbOcclusion->CreateShaders(mDevice.Get(), ComputeCode->GetByteCode())) {
+        CoreUObject::TObjectRef<RenderCore::UShader> HzbBuildCode{};
+        CoreUObject::TObjectRef<RenderCore::UShader> HzbReduceCode{};
+        CoreUObject::TObjectRef<RenderCore::UShader> HzbCullCode{};
+
+        if (!Compile("HzbBuild.hlsl", "ComputeMain", "cs_5_0", HzbBuildCode) || !Compile("HzbBuild.hlsl", "ReduceMain", "cs_5_0", HzbReduceCode) || !Compile("HzbCull.hlsl", "ComputeMain", "cs_5_0", HzbCullCode) || !mHzbOcclusion->CreateShaders(mDevice.Get(), HzbBuildCode->GetByteCode(), HzbReduceCode->GetByteCode(), HzbCullCode->GetByteCode())) {
             Core::ErrorHandler::Report("Renderer", "HZB occlusion shader is unavailable; occlusion culling is disabled", Core::ErrorHandler::EErrorLevel::Warning);
         }
 
@@ -2472,19 +2460,31 @@ namespace Renderer {
             // 와이어프레임은 뒤에 가려진 선도 보여야 하므로 프리패스를 쓰지 않습니다.
             const bool Prepass{OpaquePass && mDepthPrepass && !Wireframe && Target.mDepth != nullptr};
 
-            if (Prepass) {
-                static Core::FStat GpuPrepass{"gpu", "Depth prepass", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
-                static Core::FStat PrepassDrawCalls{"render", "Depth prepass draw calls"};
-                const Renderer::FGpuScope PrepassScope{mGpuProfiler.get(), mContext.Get(), GpuPrepass};
+            const Renderer::FHzbPyramid* OcclusionPyramid{};
 
-                // 깊이만 기록하므로 컬러 타깃을 떼어 G-buffer 대역폭을 쓰지 않습니다.
-                mContext->OMSetRenderTargets(0, nullptr, Target.mDepth);
-                PrepassDrawCalls.Add(SubmitDepthPrepass(Rasterizer, Commands));
+            if (Prepass) {
+                Uint32 DepthDraws{};
+
+                {
+                    static Core::FStat GpuPrepass{"gpu", "Depth prepass", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+                    static Core::FStat PrepassDrawCalls{"render", "Depth prepass draw calls"};
+                    const Renderer::FGpuScope PrepassScope{mGpuProfiler.get(), mContext.Get(), GpuPrepass};
+
+                    // 깊이만 기록하므로 컬러 타깃을 떼어 G-buffer 대역폭을 쓰지 않습니다.
+                    mContext->OMSetRenderTargets(0, nullptr, Target.mDepth);
+                    DepthDraws = SubmitDepthPrepass(Rasterizer, Commands);
+                    PrepassDrawCalls.Add(DepthDraws);
+                }
+
+                if (auto* OcclusionTarget{Parameters.mOcclusionTarget}; DepthDraws != 0 && OcclusionTarget != nullptr && BuildOcclusionPyramid(*OcclusionTarget, Parameters.mViewProjection)) {
+                    OcclusionPyramid = &OcclusionTarget->GetHzbPyramid();
+                }
+
                 mContext->OMSetRenderTargets(static_cast<UINT>(Parameters.mColorAttachments.size()), Parameters.mColorAttachments.data(), Target.mDepth);
                 mContext->OMSetDepthStencilState(mDepthEnabled.Get(), 0);
             }
 
-            const Uint32 DrawCalls{SubmitMeshCommands(Rasterizer, Pass.GetType(), Commands, MarkDecalReceivers, nullptr, !Prepass)};
+            const Uint32 DrawCalls{SubmitMeshCommands(Rasterizer, Pass.GetType(), Commands, MarkDecalReceivers, nullptr, !Prepass, OcclusionPyramid)};
 
             if (auto* Output{Parameters.mLandscapeDebugCommands}; Output != nullptr) {
                 for (const auto& Command : Commands) {
@@ -2651,7 +2651,102 @@ namespace Renderer {
         return DrawCalls;
     }
 
-    Uint32 Renderer::FRenderer::SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush, bool UploadInstances) {
+    Index_t Renderer::FRenderer::GetMeshCommandBatchEnd(std::span<const Renderer::FMeshDrawCommand> Commands, Index_t First, bool TranslucencyPass, bool MarkDecalReceivers) const {
+        const Renderer::FMeshDrawCommand& Command{Commands[First]};
+        Index_t End{First + 1};
+
+        if (!Command.mPipeline->IsInstanced() || (TranslucencyPass && Command.mParticleInstance == nullptr)) {
+            return End;
+        }
+
+        const bool ReceivesDecals{Command.mParticleInstance == nullptr && Command.mPrimitive->mProxy->mReceivesDecals};
+
+        while (End < Commands.size()) {
+            const Renderer::FMeshDrawCommand& Next{Commands[End]};
+
+            if (Next.mPipeline != Command.mPipeline || Next.mMaterial != Command.mMaterial || Next.mMesh != Command.mMesh || Next.mFirstIndex != Command.mFirstIndex || Next.mIndexCount != Command.mIndexCount || (TranslucencyPass && Next.mParticleInstance == nullptr)) {
+                break;
+            }
+
+            const bool NextReceivesDecals{Next.mParticleInstance == nullptr && Next.mPrimitive->mProxy->mReceivesDecals};
+
+            if (MarkDecalReceivers && NextReceivesDecals != ReceivesDecals) {
+                break;
+            }
+
+            ++End;
+        }
+
+        return End;
+    }
+
+    bool Renderer::FRenderer::BuildOcclusionPyramid(Renderer::FDXRenderTarget& Target, const FMatrix& ViewProjection) {
+        static Core::FStat GpuHzb{"gpu", "HZB build", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat HzbBuildTime{"render", "HZB build CPU", Core::EStatUnit::Milliseconds};
+        const Core::FScopedStatTimer BuildTimer{HzbBuildTime};
+        const Renderer::FGpuScope BuildScope{mGpuProfiler.get(), mContext.Get(), GpuHzb};
+
+        return mHzbOcclusion->Build(mDevice.Get(), mContext.Get(), Target.GetHzbPyramid(), Target.GetSceneDepth()->GetShaderResourceView(), Target.GetWidth(), Target.GetHeight(), ViewProjection);
+    }
+
+    ID3D11Buffer* Renderer::FRenderer::CullMeshCommands(const Renderer::FHzbPyramid& Pyramid, std::span<const Renderer::FMeshDrawCommand> Commands, bool TranslucencyPass, bool MarkDecalReceivers) {
+        if (Commands.empty() || Commands.size() > (Uint64{1} << D3D11_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP)) {
+            return nullptr;
+        }
+
+        static Core::FStat GpuCull{"gpu", "HZB cull and compact", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
+        static Core::FStat CullTime{"render", "HZB submission CPU", Core::EStatUnit::Milliseconds};
+        static Core::FStat IndirectBatches{"render", "HZB indirect draw batches"};
+        const Core::FScopedStatTimer CullTimer{CullTime};
+        Core::TArray<Renderer::FHzbOcclusion::FDraw> Draws{};
+        Core::TArray<Renderer::FHzbOcclusion::FInstance> Instances{};
+        Draws.reserve(Commands.size());
+        Instances.reserve(Commands.size());
+        bool HasInstancing{};
+        bool HasCandidates{};
+
+        for (Index_t First{}; First < Commands.size();) {
+            const Renderer::FMeshDrawCommand& Draw{Commands[First]};
+            const Index_t End{GetMeshCommandBatchEnd(Commands, First, TranslucencyPass, MarkDecalReceivers)};
+            const bool Instanced{Draw.mPipeline->IsInstanced()};
+            Draws.push_back({static_cast<Uint32>(First), static_cast<Uint32>(End - First), static_cast<Uint32>(Draw.mFirstIndex), Draw.mIndexCount, Instanced ? 1u : 0u});
+            HasInstancing |= Instanced;
+
+            for (Index_t Index{First}; Index < End; ++Index) {
+                const Renderer::FMeshDrawCommand& Command{Commands[Index]};
+                const Engine::FParticleMeshInstance* Particle{Command.mParticleInstance};
+                const Engine::FPrimitiveSceneProxy& Proxy{*Command.mPrimitive->mProxy};
+                const Engine::EVertexFactoryType Factory{Proxy.GetVertexFactoryType()};
+                const bool Cullable{Particle != nullptr || Factory == Engine::EVertexFactoryType::Static || Factory == Engine::EVertexFactoryType::Landscape};
+                const FBox& Bounds{Particle != nullptr ? Particle->mBounds : Proxy.mBounds};
+                Renderer::FHzbOcclusion::FInstance& Instance{Instances.emplace_back()};
+                Instance.mMinimum = {Bounds.mMinimum, Cullable ? 1.0f : 0.0f};
+                Instance.mMaximum = {Bounds.mMaximum, 0.0f};
+                HasCandidates |= Cullable;
+
+                if (Instanced) {
+                    Instance.mData = Particle != nullptr ? Renderer::FMeshInstanceData{{Particle->mWorld, Particle->mWorldInverse}, Particle->mColor} : Renderer::FMeshInstanceData{Command.mPrimitive->mObjectConstants};
+                }
+            }
+
+            First = End;
+        }
+
+        if (!HasCandidates) {
+            return nullptr;
+        }
+
+        const Renderer::FGpuScope CullScope{mGpuProfiler.get(), mContext.Get(), GpuCull};
+        ID3D11Buffer* Arguments{mHzbOcclusion->Cull(mDevice.Get(), mContext.Get(), Pyramid, Draws, Instances, HasInstancing)};
+
+        if (Arguments != nullptr) {
+            IndirectBatches.Add(static_cast<double>(Draws.size()));
+        }
+
+        return Arguments;
+    }
+
+    Uint32 Renderer::FRenderer::SubmitMeshCommands(ID3D11RasterizerState* Rasterizer, Renderer::EMeshPass Pass, std::span<const Renderer::FMeshDrawCommand> Commands, bool MarkDecalReceivers, const Engine::FLandscapeBrushPreview* Brush, bool UploadInstances, const Renderer::FHzbPyramid* OcclusionPyramid) {
         // LandscapeSplat.hlsli의 가중치와 레이어 슬롯입니다.
         constexpr UINT WeightmapTextureSlot{32};
         constexpr UINT LandscapeLayerTextureSlot{33};
@@ -2665,12 +2760,10 @@ namespace Renderer {
         const bool LandscapeDebug{Pass == Renderer::EMeshPass::LandscapeDebug};
         using RenderCore::EShaderStage;
         const auto LodStages{LandscapeDebug ? EShaderStage::Vertex | EShaderStage::Pixel : EShaderStage::Vertex};
-        const auto ReceivesDecals{[](const Renderer::FMeshDrawCommand& Command) {
-            return Command.mParticleInstance == nullptr && Command.mPrimitive->mProxy->mReceivesDecals;
-        }};
+        ID3D11Buffer* Arguments{OcclusionPyramid != nullptr ? CullMeshCommands(*OcclusionPyramid, Commands, TranslucencyPass, MarkDecalReceivers) : nullptr};
 
         // 깊이 프리패스가 같은 목록으로 이미 올렸으면 다시 올리지 않습니다.
-        if (UploadInstances) {
+        if (Arguments == nullptr && UploadInstances) {
             UploadMeshInstances(Commands);
         }
 
@@ -2680,6 +2773,7 @@ namespace Renderer {
         Asset::UStaticMesh* LastMesh{};
         Uint32 LastStencil{};
         Uint32 DrawCalls{};
+        Uint32 ArgumentOffset{};
 
         for (Index_t First{}; First < Commands.size();) {
             const Renderer::FMeshDrawCommand& Command{Commands[First]};
@@ -2698,20 +2792,11 @@ namespace Renderer {
                 }
             }
 
-            const bool Receives{ReceivesDecals(Command)};
-            Index_t End{static_cast<Index_t>(First + 1)};
-
-            if (Command.mPipeline->IsInstanced() && (!TranslucencyPass || Command.mParticleInstance != nullptr)) {
-                while (End < Commands.size() && Commands[End].mPipeline == Command.mPipeline && Commands[End].mMaterial == Command.mMaterial && Commands[End].mMesh == Command.mMesh && Commands[End].mFirstIndex == Command.mFirstIndex && Commands[End].mIndexCount == Command.mIndexCount) {
-                    if ((TranslucencyPass && Commands[End].mParticleInstance == nullptr) || (MarkDecalReceivers && ReceivesDecals(Commands[End]) != Receives)) {
-                        break;
-                    }
-
-                    ++End;
-                }
-            }
-
+            const bool Receives{Command.mParticleInstance == nullptr && Command.mPrimitive->mProxy->mReceivesDecals};
+            const Index_t End{GetMeshCommandBatchEnd(Commands, First, TranslucencyPass, MarkDecalReceivers)};
             const Uint32 InstanceCount{static_cast<Uint32>(End - First)};
+            const Uint32 DrawOffset{ArgumentOffset};
+            ArgumentOffset += sizeof(D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS);
 
             if (OpaquePass && !mForwardShading) {
                 const Uint32 SurfaceStencil{Command.mPipeline->WritesGBuffer() ? Renderer::GBuffer::Surface : Renderer::GBuffer::Prelit};
@@ -2868,9 +2953,9 @@ namespace Renderer {
                 }
             }
 
-            if (Command.mPipeline->IsInstanced()) {
-                mContext->DrawIndexedInstanced(Command.mIndexCount, InstanceCount, FirstIndex, 0, static_cast<UINT>(First));
-            } else {
+            const bool Instanced{Command.mPipeline->IsInstanced()};
+
+            if (!Instanced) {
                 if (Brush != nullptr) {
                     const Core::TStaticArray<FVector4, 2> Constants{{
                         {BrushCenter.x, BrushCenter.y, Brush->mRadiusInQuads, Brush->mInnerRadiusInQuads},
@@ -2881,6 +2966,13 @@ namespace Renderer {
                 }
                 Command.mPrimitive->mObjectBuffer.Bind(mContext.Get(), RenderCore::EShaderStage::Vertex | RenderCore::EShaderStage::Pixel, 0);
 
+            }
+
+            if (Arguments != nullptr) {
+                mContext->DrawIndexedInstancedIndirect(Arguments, DrawOffset);
+            } else if (Instanced) {
+                mContext->DrawIndexedInstanced(Command.mIndexCount, InstanceCount, FirstIndex, 0, static_cast<UINT>(First));
+            } else {
                 mContext->DrawIndexed(Command.mIndexCount, FirstIndex, 0);
             }
 
