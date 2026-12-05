@@ -71,6 +71,7 @@ namespace Renderer {
         mViewProjection = ViewProjection;
         mInFrustum.assign(Primitives.size(), 0);
         mDrawnPrimitives.clear();
+        mInFrustumPrimitives.clear();
         mValid = true;
 
         Uint32 Occluded{};
@@ -79,6 +80,10 @@ namespace Renderer {
             const Engine::FPrimitiveSceneProxy& Proxy{*Primitives[Index].mProxy};
             const bool InFrustum{Frustum.Intersects(Proxy.mBounds)};
             mInFrustum[Index] = InFrustum;
+
+            if (InFrustum) {
+                mInFrustumPrimitives.push_back(Index);
+            }
 
             // 파티클은 인스턴스마다 경계가 따로 있어 패스가 직접 판정하고, 글자·스프라이트는 메시 패스가 그리지 않습니다.
             if (Proxy.mParticles != nullptr) {
@@ -117,6 +122,10 @@ namespace Renderer {
 
     std::span<const Index_t> Renderer::FViewVisibility::GetDrawnPrimitives() const {
         return mDrawnPrimitives;
+    }
+
+    std::span<const Index_t> Renderer::FViewVisibility::GetInFrustumPrimitives() const {
+        return mInFrustumPrimitives;
     }
 
 }

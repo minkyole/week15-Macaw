@@ -358,9 +358,9 @@ namespace Renderer {
     /**
      * @brief 광원의 그림자 맵이 현재 뷰의 화면에 영향을 줄 수 있는지 검사합니다.
      */
-    bool Renderer::FShadowResources::AffectsView(const Engine::FLightSceneProxy& Light, std::span<const FBox> Receivers, std::span<const FBox> Casters) {
+    bool Renderer::FShadowResources::AffectsView(const Engine::FLightSceneProxy& Light, std::span<const FBox> Receivers, std::span<const FBox> StaticCasters, std::span<const FBox> MovableCasters) {
         if (Light.mType == Engine::ELightType::Directional) {
-            return !Receivers.empty() && !Casters.empty();
+            return !Receivers.empty() && (!StaticCasters.empty() || !MovableCasters.empty());
         }
 
         const FVector& Center{Light.mPosition};
@@ -378,7 +378,7 @@ namespace Renderer {
             return Core::FArea::FromBase(X * X + Y * Y + Z * Z) <= Radius * Radius;
         }};
 
-        return std::any_of(Receivers.begin(), Receivers.end(), IsInRange) && std::any_of(Casters.begin(), Casters.end(), IsInRange);
+        return std::any_of(Receivers.begin(), Receivers.end(), IsInRange) && (std::any_of(StaticCasters.begin(), StaticCasters.end(), IsInRange) || std::any_of(MovableCasters.begin(), MovableCasters.end(), IsInRange));
     }
 
     /**
@@ -451,7 +451,7 @@ namespace Renderer {
         mDirectionalShadowCount = 0;
         mDirectionalShadowDirection = {};
 
-        Core::TArray<FBox> CasterBounds{};
+        Core::TArray<FBox> MovableCasterBounds{};
         Core::TArray<FBox> ReceiverBounds{};
 
         // 정적 캐스터가 적으면 다시 그리는 비용보다 블록 복사 비용이 커서 나누지 않습니다.
@@ -491,6 +491,11 @@ namespace Renderer {
             return *HasReceiverInView;
         }};
 
+        // 영향 판정의 캐스터는 깊이 패스와 달리 파티클도 포함합니다(FScene::IsShadowCaster와 같은 조건).
+        const auto IsBoundsCaster{[](const Engine::FPrimitiveSceneProxy& Proxy) {
+            return Proxy.mCastShadow && !Proxy.mSprite.has_value() && !Proxy.mText.has_value();
+        }};
+
         bool BoundsCollected{};
         const auto CollectBounds{[&] {
             if (BoundsCollected) {
@@ -499,15 +504,37 @@ namespace Renderer {
 
             BoundsCollected = true;
 
-            for (Index_t Index{}; Index < Primitives.size(); ++Index) {
-                const Engine::FPrimitiveSceneProxy& Proxy{*Primitives[Index].mProxy};
+            // 움직이지 않는 캐스터의 경계는 배치가 바뀔 때만 다시 모으고, 움직이는 캐스터만 매 프레임 그 목록에서 모읍니다.
+            if (const Core::FRevision Layout{Scene.GetStaticCasterLayoutRevision()}; !(mStaticCasterBoundsLayout == Layout)) {
+                mStaticCasterBounds.clear();
 
-                if (Proxy.mCastShadow && !Proxy.mSprite.has_value() && !Proxy.mText.has_value()) {
-                    CasterBounds.push_back(Proxy.mBounds);
+                for (const Renderer::FScenePrimitive& Primitive : Primitives) {
+                    if (IsBoundsCaster(*Primitive.mProxy) && !Renderer::FScene::IsMovableCaster(Primitive)) {
+                        mStaticCasterBounds.push_back(Primitive.mProxy->mBounds);
+                    }
                 }
 
-                if (IsReceiverInView(Index)) {
-                    ReceiverBounds.push_back(Proxy.mBounds);
+                mStaticCasterBoundsLayout = Layout;
+            }
+
+            for (const Index_t Index : Scene.GetMovableCasters()) {
+                if (IsBoundsCaster(*Primitives[Index].mProxy)) {
+                    MovableCasterBounds.push_back(Primitives[Index].mProxy->mBounds);
+                }
+            }
+
+            // 수신자는 절두체 안에 있어야 하므로, 가시성 판정이 있으면 장면 전체 대신 절두체 안 목록만 훑습니다.
+            if (Visibility != nullptr) {
+                for (const Index_t Index : Visibility->GetInFrustumPrimitives()) {
+                    if (IsReceiverInView(Index)) {
+                        ReceiverBounds.push_back(Primitives[Index].mProxy->mBounds);
+                    }
+                }
+            } else {
+                for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+                    if (IsReceiverInView(Index)) {
+                        ReceiverBounds.push_back(Primitives[Index].mProxy->mBounds);
+                    }
                 }
             }
         }};
@@ -543,7 +570,7 @@ namespace Renderer {
                     Affects = Scene.GetShadowCasterCount() > 0 && FindReceiverInView();
                 } else {
                     CollectBounds();
-                    Affects = AffectsView(Light, ReceiverBounds, CasterBounds);
+                    Affects = AffectsView(Light, ReceiverBounds, mStaticCasterBounds, MovableCasterBounds);
                 }
 
                 if (!Affects) {

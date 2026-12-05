@@ -78,12 +78,20 @@ namespace Renderer {
          */
         std::span<const Index_t> GetDrawnPrimitives() const;
 
+        /**
+         * @brief 절두체와 겹치는 프리미티브의 장면 배열 위치이며 오름차순입니다.
+         * @details 가림 여부와 상관없이 담으므로, 그림자 수신자처럼 절두체만 보는 판정이 장면 전체 대신 이 목록을 돕니다.
+         */
+        std::span<const Index_t> GetInFrustumPrimitives() const;
+
     private:
         FMatrix mViewProjection{}; ///< 판정에 쓴 뷰·투영입니다.
 
         Core::TArray<Uint8> mInFrustum{}; ///< 장면 배열 위치마다 절두체와 겹치면 1입니다.
 
         Core::TArray<Index_t> mDrawnPrimitives{}; ///< 그릴 후보의 장면 배열 위치입니다.
+
+        Core::TArray<Index_t> mInFrustumPrimitives{}; ///< 절두체와 겹치는 프리미티브의 장면 배열 위치입니다.
 
         bool mValid{}; ///< 결과를 쓸 수 있으면 true입니다.
     };
