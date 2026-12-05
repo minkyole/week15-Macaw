@@ -87,6 +87,13 @@ namespace Engine {
          */
         Core::FAngle mOuterConeAngle{mDefaultOuterConeAngle};
 
+        FVector mRectRight{0.0f, 1.0f, 0.0f};
+        Core::FLength mSourceWidth{};
+        Core::FLength mSourceHeight{};
+        Core::FAngle mBarnDoorAngle{};
+        Core::FLength mBarnDoorLength{};
+        float mSpecularScale{1.0f};
+
         /**
          * @brief 광원의 표시 여부입니다.
          */

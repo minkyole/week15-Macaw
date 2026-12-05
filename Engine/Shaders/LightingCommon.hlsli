@@ -79,6 +79,8 @@ float3 MappedNormal(float3 Normal, float4 Tangent, float3 Sampled) {
     return TangentSpaceToWorldNormal(Normal, Tangent, Map);
 }
 
+#include "RectLighting.hlsli"
+
 /**
  * @brief 단일 광원의 감쇠·원뿔·조명 모델에 따른 확산·정반사 성분을 계산합니다.
  * @param[in] Light 평가할 광원의 GPU 정보입니다.
@@ -95,6 +97,10 @@ FLighting EvaluateLight(FLight Light, float3 Position, float3 Normal, float3 Amb
         Result.mDiffuse = Radiance * AmbientTint;
         Result.mAmbient = Radiance;
         return Result;
+    }
+
+    if (Type == 4) {
+        return EvaluateRectLight(Light, Position, Normal, SpecularParameters, Radiance);
     }
 
     float3 L = {-Light.mDirectionAndType.xyz};

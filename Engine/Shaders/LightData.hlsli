@@ -7,6 +7,8 @@ struct FLight {
     float4 mColorAndIntensity;
     float4 mFalloffAndCones;
     float4 mShadowInfo;
+    float4 mRectRightAndHalfWidth;
+    float4 mRectHalfHeightBarnAndSpecular;
 };
 
 #endif

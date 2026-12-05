@@ -301,7 +301,7 @@ float ShadowVisibility(FLight Light, float3 Position, float3 Normal, float2 Pixe
 
     uint Face = {0};
 
-    if (Type == 2) {
+    if (Count == 6) {
         float3 Offset = {Position - Light.mPositionAndRadius.xyz};
         float3 Magnitude = {abs(Offset)};
 
