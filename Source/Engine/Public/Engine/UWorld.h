@@ -69,6 +69,7 @@ namespace Engine {
     class APlayerController;
     class AHUD;
 	class UWorldSettings;
+    struct FStaticLightmap;
     struct FWorldHit;
 
     enum class EPrimitiveType : Uint8;
@@ -332,6 +333,8 @@ namespace Engine {
          * @return 조회한 값의 비소유 주소이며, 해당 값이 없으면 nullptr입니다.
          */
         Engine::FSceneInterface* GetScene() const;
+        const std::shared_ptr<const Engine::FStaticLightmap>& GetStaticLightmap() const;
+        void SetStaticLightmap(std::shared_ptr<const Engine::FStaticLightmap> Lightmap);
 
         /**
          * @brief 월드의 에셋 로드에 사용할 관리자의 비소유 주소를 설정합니다.
@@ -693,6 +696,7 @@ namespace Engine {
 		// 콜백 전달 중 제거 요청된 스트리밍 레벨 지연 큐
 		Core::TArray<Engine::ULevel*> mPendingRemoveLevels{};
 		mutable std::unique_ptr<Engine::UWorldSettings> mWorldSettings{};
+        std::shared_ptr<const Engine::FStaticLightmap> mStaticLightmap{};
         Engine::FSubsystemCollection mSubsystems{}; ///< 월드의 생명 주기에 따라 생성하고 종료하는 서비스 컬렉션입니다.
 
         /** @brief 영속 레벨을 갱신할 때 사용할 일반 및 일시정지 프레임의 실행 큐를 관리합니다. */

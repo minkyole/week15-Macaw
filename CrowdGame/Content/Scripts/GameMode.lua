@@ -54,6 +54,7 @@ Shared.Config = {
     TargetRange = 1.6,
     TargetArmTime = 10,       -- 등에 표시한 뒤 NPC 공격이 활성화되기까지
     TargetTexture = "Textures/TargetTaunt.png",
+    TargetExtent = Vector.new(0.3, 0.25, 0.25),
     NpcAttackRange = 1.8,
     NpcAttackCooldown = 6,
     RagdollRecoverGrace = 2,  -- 기상 직후 연속 피격 방지
@@ -813,7 +814,7 @@ local function HasLineOfSight(A, B)
     return not Hit.IsHit or Hit.Actor == B.Actor or (Hit.Actor and Game.Find(Hit.Actor) == B) or Hit.Distance >= D - 0.1
 end
 
-local function TargetPose(Entry)
+function Game.TargetPose(Entry)
     local Pose = Transform.new()
     local ActorPose = Entry.Actor:GetActorTransform()
     local Spine = Bone(Entry, "Spine2") or Bone(Entry, "Spine1") or Bone(Entry, "Spine")
@@ -847,9 +848,11 @@ function Game.RequestTarget(Hider, Direction)
         end
     end
     if not Target then return nil end
-    local Decal = World.SpawnDecal("Target_" .. Target.Id, Config.TargetTexture, TargetPose(Target), Vector.new(0.3, 0.25, 0.25))
-    if not Decal and not NetworkAuthority then return nil end
-    Target.TargetDecal, Target.Targeted, Target.TargetArmLeft = Decal, true, Config.TargetArmTime
+    if NetMode ~= "DedicatedServer" then
+        Target.TargetDecal = World.SpawnDecal("Target_" .. Target.Id, Config.TargetTexture, Game.TargetPose(Target), Config.TargetExtent)
+        if not Target.TargetDecal and not NetworkAuthority then return nil end
+    end
+    Target.Targeted, Target.TargetArmLeft = true, Config.TargetArmTime
     return Target
 end
 
@@ -1085,7 +1088,7 @@ local function UpdateCharacter(Entry, DeltaTime)
     Entry.RecoverGrace = math.max(0, Entry.RecoverGrace - DeltaTime)
     if Entry.Targeted and Round.State == "Playing" then
         Entry.TargetArmLeft = math.max(0, Entry.TargetArmLeft - DeltaTime)
-        if Entry.TargetDecal and Entry.TargetDecal:IsValid() then Entry.TargetDecal:SetActorTransform(TargetPose(Entry)) end
+        if Entry.TargetDecal and Entry.TargetDecal:IsValid() then Entry.TargetDecal:SetActorTransform(Game.TargetPose(Entry)) end
     end
     Entry.Exposed = math.max(0, Entry.Exposed - DeltaTime)
     Entry.Marked = math.max(0, Entry.Marked - DeltaTime)

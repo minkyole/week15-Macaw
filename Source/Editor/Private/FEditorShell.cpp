@@ -234,6 +234,14 @@ void FLevelEditorToolkit::FEditorShell::DrawMenu() {
         }
 
         if (ImGui::BeginMenu("Build")) {
+            const bool CanBuild{mToolkit.mContext->CanEditWorld() && !mToolkit.mContext->IsSceneEditActive()};
+            if (ImGui::MenuItem("Bake Static Lighting", nullptr, false, CanBuild)) {
+                mToolkit.mContext->BuildStaticLighting();
+            }
+            if (ImGui::MenuItem("Clear Static Lightmap", nullptr, false, CanBuild)) {
+                mToolkit.mContext->ClearStaticLighting();
+            }
+
             if (ImGui::MenuItem("Build Navigation", nullptr, false, mToolkit.mContext->CanEditWorld() && !mToolkit.mContext->IsSceneEditActive())) {
                 mToolkit.mContext->BuildNavigation();
             }
@@ -892,7 +900,7 @@ void FLevelEditorToolkit::FEditorShell::DrawShadowAtlas() {
 
         ImGui::Text("%u x %u | D24S8 | %u maps", Atlas.mSize, Atlas.mSize, Stats.mShadowMaps);
         ImGui::Text("Resources: %.1f MiB | Allocated tiles: %.1f MiB", Stats.mShadowAtlasBytes / (1024.0 * 1024.0), Stats.mShadowAllocatedBytes / (1024.0 * 1024.0));
-        ImGui::Text("Directional: %u | Point: %u | Spot: %u", Stats.mDirectionalLights, Stats.mPointLights, Stats.mSpotLights);
+        ImGui::Text("Directional: %u | Point: %u | Spot: %u | Rect: %u", Stats.mDirectionalLights, Stats.mPointLights, Stats.mSpotLights, Stats.mRectLights);
         ImGui::Text("Reduced: %u | Unallocated lights: %u | Skipped lights: %u | Cached tiles: %u", Stats.mShadowReducedLights, Stats.mShadowDroppedLights, Stats.mShadowSkippedLights, Stats.mShadowCachedTiles);
         ImGui::SliderFloat("Zoom", &mShadowAtlasZoom, 1.0f, 8.0f, "%.1fx");
 

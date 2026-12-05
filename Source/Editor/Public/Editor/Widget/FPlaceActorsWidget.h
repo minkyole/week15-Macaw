@@ -47,6 +47,7 @@ namespace Editor {
          * @brief 스포트라이트 액터 아이콘입니다.
          */
         SpotLight,
+        RectLight,
 
         /**
          * @brief 높이 안개 액터 아이콘입니다.

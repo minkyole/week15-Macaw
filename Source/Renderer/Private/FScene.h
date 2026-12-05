@@ -33,6 +33,28 @@ namespace Renderer {
      */
     class FScene final : public Engine::FSceneInterface {
     public:
+        struct FPrimitiveVisibilityData {
+        public:
+            explicit FPrimitiveVisibilityData(const Engine::FPrimitiveSceneProxy& Proxy);
+
+        public:
+            const FBox& GetBounds() const;
+            void SetBounds(const FBox& Bounds);
+
+            bool IsMeshPassCandidate() const;
+            bool HasParticles() const;
+            bool CastsShadow() const;
+            bool ReceivesShadow() const;
+
+        private:
+            FBox mBounds{};
+            bool mMesh{};
+            bool mParticles{};
+            bool mCastShadow{};
+            bool mReceiveShadow{};
+        };
+
+    public:
 
         /**
          * @brief FScene의 초기 상태와 전달받은 의존성을 구성합니다.
@@ -53,6 +75,13 @@ namespace Renderer {
          * @param[in] Proxy 장면에 복사할 광원 상태입니다.
          */
         void AddLight(const Engine::FLightSceneProxy& Proxy) override;
+
+        void SetStaticLightmap(const std::shared_ptr<const Engine::FStaticLightmap>& Lightmap) override;
+        const Engine::FStaticLightmap* GetStaticLightmap() const;
+        ID3D11ShaderResourceView* GetStaticLightmapView() const;
+        ID3D11ShaderResourceView* GetStaticLocalShadowView() const;
+        Uint32 GetStaticLocalShadowIndex(const Engine::FLightSceneProxy& Light) const;
+        std::size_t GetLightmapResourceBytes() const;
 
         /**
          * @brief 지정한 GUID의 광원을 렌더 장면에서 제거합니다.
@@ -147,6 +176,8 @@ namespace Renderer {
          */
         const Core::TArray<Renderer::FScenePrimitive>& GetPrimitives() const;
 
+        std::span<const FPrimitiveVisibilityData> GetPrimitiveVisibilityData() const;
+
         /**
          * @brief 누적 변환 업로드 횟수를 반환하고 카운터를 초기화합니다.
          * @return 초기화하기 전까지 누적된 업로드 횟수입니다.
@@ -201,6 +232,7 @@ namespace Renderer {
          * @details 움직이는 캐스터만 그리는 그림자 패스가 장면 전체를 돌지 않게 하려고 씁니다. 추가·제거, 목록 소속이 바뀐 교체, 첫 이동 뒤 처음 부를 때 다시 모읍니다.
          */
         std::span<const Index_t> GetMovableCasters() const;
+        const Core::TArray<Index_t>& GetDynamicDirectionalCasters() const;
 
         /**
          * @brief GetMovableCasters 중 지형을 뺀 프리미티브의 장면 배열 위치를 오름차순으로 반환합니다.
@@ -248,6 +280,8 @@ namespace Renderer {
          * @param[in,out] Primitive 상수 버퍼를 갱신할 프리미티브입니다.
          */
         void Upload(Renderer::FScenePrimitive& Primitive);
+        void UpdateLightmapTransform(Renderer::FScenePrimitive& Primitive);
+        bool CreateStaticLocalShadowView(const Engine::FStaticLightmap& Lightmap);
 
         /**
          * @brief 객체별 본 행렬과 법선 변환을 구조화 버퍼에 반영합니다.
@@ -287,6 +321,10 @@ namespace Renderer {
          * @brief 등록된 광원 프록시 목록입니다.
          */
         Core::TArray<Engine::FLightSceneProxy> mLights{};
+        std::shared_ptr<const Engine::FStaticLightmap> mStaticLightmap{};
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> mStaticLightmapView{};
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> mStaticLocalShadowView{};
+        Core::TMap<Core::FGuid, Uint32, Core::FGuidHash> mStaticLocalShadowIndices{};
 
         /**
          * @brief 컴포넌트 GUID별로 추가·갱신되는 높이 안개 프록시 목록입니다.
@@ -325,6 +363,7 @@ namespace Renderer {
          * @brief 장면이 소유한 렌더 프리미티브입니다.
          */
         Core::TArray<Renderer::FScenePrimitive> mPrimitives{};
+        Core::TArray<FPrimitiveVisibilityData> mPrimitiveVisibilityData{};
 
         /**
          * @brief 프리미티브 GUID에서 밀집 배열 인덱스로의 조회 맵입니다.
@@ -335,6 +374,7 @@ namespace Renderer {
          * @brief IsMovableCaster가 true인 프리미티브의 장면 배열 위치이며, mPrimitiveListsDirty면 다음 조회 때 다시 모읍니다.
          */
         mutable Core::TArray<Index_t> mMovableCasters{};
+        mutable Core::TArray<Index_t> mDynamicDirectionalCasters{};
 
         /**
          * @brief mMovableCasters 중 지형이 아닌 프리미티브의 장면 배열 위치입니다.

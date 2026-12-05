@@ -2014,17 +2014,15 @@ local function UpdateNetworkMarkers(Visual, Data)
     end
 
     if Data.Targeted then
-        local Pose = Visual.Actor:GetActorTransform()
-        Pose.Location = Pose.Location + Pose.Rotation:RotateVector(Vector.new(-0.17, 0, 0.4))
-        Pose.Scale = Vector.new(1, 1, 1)
-        if Visual.Decal then
+        local Pose = Game.TargetPose(Visual)
+        if Visual.Decal and Visual.Decal:IsValid() then
             Visual.Decal:SetActorTransform(Pose)
         else
-            Visual.Decal = World.SpawnDecal("NetworkTarget_" .. Data.Key, Config.TargetTexture, Pose, Vector.new(0.11, 0.25, 0.25))
+            Visual.Decal = World.SpawnDecal("NetworkTarget_" .. Data.Key, Config.TargetTexture, Pose, Config.TargetExtent)
         end
-    elseif Visual.Decal then
-        World.DestroyActor(Visual.Decal)
-        Visual.Decal = nil
+    else
+        if Visual.Decal and Visual.Decal:IsValid() then World.DestroyActor(Visual.Decal) end
+        Visual.Decal, Visual.TargetRotationOffset = nil, nil
     end
 end
 

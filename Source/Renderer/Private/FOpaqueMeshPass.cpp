@@ -13,6 +13,8 @@
 #include "Asset/UStaticMesh.h"
 #include "Engine/FSceneViewFamily.h"
 
+#include <limits>
+
 namespace Renderer {
 
     /**
@@ -26,11 +28,12 @@ namespace Renderer {
      * @brief 머티리얼이 없거나 준비에 실패한 SubMesh가 쓸 기본 머티리얼과 파이프라인을 준비합니다.
      */
     bool Renderer::FOpaqueMeshPass::BeginCommands(const Engine::FSceneViewFamily& Family) {
+        mPreparedMaterialPixels.clear();
         mDefaultMaterial = mRenderer->GetDefaultMaterial();
 
         Renderer::FMaterialPipeline* Pipeline{mDefaultMaterial != nullptr ? mRenderer->GetMaterialPipeline(*mDefaultMaterial, Family.mViewMode, Engine::EVertexFactoryType::Static, Family.mShowFlags.mShadows) : nullptr};
 
-        return Pipeline != nullptr && mDefaultMaterial->CreateResources(mDevice, mContext);
+        return Pipeline != nullptr && PrepareMaterial(*mDefaultMaterial, 0.0f);
     }
 
     /**
@@ -61,7 +64,7 @@ namespace Renderer {
                 continue;
             }
 
-            if (!Material->CreateResources(mDevice, mContext, TexturePixels)) {
+            if (!PrepareMaterial(*Material, TexturePixels)) {
                 Material = mDefaultMaterial;
             }
 
@@ -81,6 +84,23 @@ namespace Renderer {
                 Commands.emplace_back(Pipeline, Material, &Mesh, &Primitive, Range[0], Range[1], ClothAssetIndex);
             }
         }
+    }
+
+    bool Renderer::FOpaqueMeshPass::PrepareMaterial(Asset::UMaterial& Material, float TexturePixels) {
+        const float Demand{TexturePixels > 0.0f ? TexturePixels : std::numeric_limits<float>::infinity()};
+        const auto [Position, Inserted]{mPreparedMaterialPixels.try_emplace(&Material, Demand)};
+
+        if (!Inserted && Position->second >= Demand) {
+            return true;
+        }
+
+        if (!Material.CreateResources(mDevice, mContext, TexturePixels)) {
+            mPreparedMaterialPixels.erase(Position);
+            return false;
+        }
+
+        Position->second = Demand;
+        return true;
     }
 
 }

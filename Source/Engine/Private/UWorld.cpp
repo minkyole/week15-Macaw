@@ -819,6 +819,7 @@ namespace Engine {
         }
 
         mScene = std::move(Scene);
+        mScene->SetStaticLightmap(mStaticLightmap);
 
 		for (Engine::ULevel* Level : GetActiveLevels()) {
 			if (Level == nullptr) {
@@ -864,6 +865,17 @@ namespace Engine {
      */
     Engine::FSceneInterface* Engine::UWorld::GetScene() const {
         return mScene.get();
+    }
+
+    const std::shared_ptr<const Engine::FStaticLightmap>& Engine::UWorld::GetStaticLightmap() const {
+        return mStaticLightmap;
+    }
+
+    void Engine::UWorld::SetStaticLightmap(std::shared_ptr<const Engine::FStaticLightmap> Lightmap) {
+        mStaticLightmap = std::move(Lightmap);
+        if (mScene != nullptr) {
+            mScene->SetStaticLightmap(mStaticLightmap);
+        }
     }
 
     /**
