@@ -102,11 +102,73 @@ local Definitions = {
     {"PassResume", "양보 후 통과", "Pass", 0.1, Idle},
 }
 
--- Durations follow the source clip frame count / frame rate, rounded up.
+-- One-shot durations follow the exact source frame count / frame rate.
 -- Transitions play once; only sustained idle poses loop.
+-- BEGIN TEST MOTION TIMING
+local ClipDurations = {
+    ["Inspecting"] = 3.1666666666666665,
+    ["Picking Up Object"] = 3.433333333333333,
+    ["Drinking Fountain"] = 10.233333333333333,
+    ["Sitting Idle"] = 10.266666666666667,
+    ["Kneeling Inspecting"] = 4.933333333333334,
+    ["Drinking"] = 8.866666666666667,
+    ["Stand To Sit"] = 2.2333333333333334,
+    ["Sit To Stand"] = 2.2666666666666666,
+    ["Sitting Drinking"] = 15.2,
+    ["Looking Through Files Low"] = 14.4,
+    ["Looking Around"] = 6.466666666666667,
+    ["Look Over Shoulder"] = 3.7666666666666666,
+    ["Arm Stretching"] = 8.866666666666667,
+    ["Wiping Sweat"] = 2.6333333333333333,
+    ["Arm Gesture"] = 3.4,
+    ["Head Nod Yes"] = 2.6,
+    ["Cards"] = 9.1,
+    ["Piano Playing"] = 22.833333333333332,
+    ["Holding Idle"] = 6,
+    ["Writing"] = 5,
+    ["Push Start"] = 4.733333333333333,
+    ["Pushing"] = 2.6666666666666665,
+    ["Push Stop"] = 2.6,
+    ["Male Standing Pose"] = 0.03333333333333333,
+    ["Standing Greeting"] = 5.1,
+    ["Typing"] = 16.466666666666665,
+    ["Button Pushing"] = 3.2333333333333334,
+    ["Check Shoe"] = 4.7,
+    ["Reaching Out"] = 4,
+    ["Sitting Talking"] = 44.06666666666667,
+    ["Holding Down"] = 1.9,
+    ["Working On Device"] = 6.433333333333334,
+    ["Pulling A Rope"] = 14.733333333333333,
+    ["Leaning"] = 3.3333333333333335,
+    ["Pulling Lever"] = 6.266666666666667,
+    ["Watering"] = 5.6,
+    ["Standing Torch Inspect Upward"] = 6.566666666666666,
+    ["Picking At Shirt"] = 1.7333333333333334,
+    ["Talking"] = 10.266666666666667,
+    ["Clapping"] = 1.1666666666666667,
+    ["Pointing Gesture"] = 1.8333333333333333,
+    ["Shaking Head No"] = 1.8,
+    ["Look Away Gesture"] = 2.3333333333333335,
+    ["Standing React Death Backward"] = 3.6333333333333333,
+}
+local SustainedClips = {
+    ["Sitting Idle"] = true,
+    ["Sitting Talking"] = true,
+    ["Cards"] = true,
+    ["Piano Playing"] = true,
+    ["Typing"] = true,
+    ["Holding Idle"] = true,
+    ["Male Standing Pose"] = true,
+    ["Looking Around"] = true,
+    ["Look Over Shoulder"] = true,
+    ["Talking"] = true,
+}
+-- END TEST MOTION TIMING
+
 local function Clip(Name, Duration, Loop)
     return {Animation = "Animations/Mixamo/" .. Name .. ".masset",
-        Duration = Duration, Loop = Loop == true}
+        Duration = (Loop or SustainedClips[Name]) and Duration or (ClipDurations[Name] or Duration),
+        Loop = Loop == true or SustainedClips[Name] == true}
 end
 local ActionProfiles = {
     WaterHelp = {Clip("Arm Gesture", 3.4), Clip("Inspecting", 3.17)},
@@ -115,7 +177,7 @@ local ActionProfiles = {
     Stack = {Clip("Picking Up Object", 3.44), Clip("Holding Idle", 6)},
     CratePass = {Clip("Arm Gesture", 3.4), Clip("Holding Idle", 6)},
     FixCrate = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
-    Chalk = {Clip("Inspecting", 3.17)},
+    Chalk = {Clip("Writing", 5)},
     WorkBoard = {Clip("Arm Gesture", 3.4), Clip("Looking Through Files Low", 14.4)},
     CartAlign = {Clip("Push Start", 4.74), Clip("Pushing", 2.67), Clip("Push Stop", 2.6)},
     Sweep = {Clip("Kneeling Inspecting", 4.94)},
@@ -137,20 +199,20 @@ local ActionProfiles = {
     RouteClip = {Clip("Arm Gesture", 3.4), Clip("Inspecting", 3.17)},
     Hat = {Clip("Standing Greeting", 5.1)},
     Boot = {Clip("Check Shoe", 4.7)},
-    Handkerchief = {Clip("Picking Up Object", 2.6), Clip("Arm Gesture", 2.6)},
-    Order = {Clip("Stand To Sit", 2.24), Clip("Sitting Talking", 44.07), Clip("Sit To Stand", 2.27)},
+    Handkerchief = {Clip("Picking Up Object", 2.6), Clip("Reaching Out", 4)},
+    Order = {Clip("Stand To Sit", 2.24), Clip("Sitting Talking", 4), Clip("Sit To Stand", 2.27)},
     Toast = {Clip("Arm Gesture", 2.6), Clip("Drinking", 2.6)},
     Cards = {Clip("Stand To Sit", 2.6), Clip("Cards", 5), Clip("Sit To Stand", 2.6)},
     Serve = {Clip("Holding Idle", 6), Clip("Holding Down", 1.9)},
     ClearCups = {Clip("Picking Up Object", 3.44), Clip("Holding Down", 1.9)},
-    Menu = {Clip("Inspecting", 2.6)},
+    Menu = {Clip("Writing", 5)},
     WipeTable = {Clip("Inspecting", 2.6)},
     Piano = {Clip("Stand To Sit", 2.6), Clip("Piano Playing", 6), Clip("Sit To Stand", 2.6)},
     Door = {Clip("Push Start", 4.74), Clip("Push Stop", 2.6)},
     Cloth = {Clip("Picking Up Object", 2.6), Clip("Inspecting", 2.6)},
     Stock = {Clip("Picking Up Object", 2.6), Clip("Inspecting", 2.6)},
     Scale = {Clip("Picking Up Object", 2.6), Clip("Inspecting", 2.6)},
-    Wrap = {Clip("Inspecting", 2.6), Clip("Arm Gesture", 2.6)},
+    Wrap = {Clip("Working On Device", 6.44)},
     Ledger = {Clip("Looking Through Files Low", 2.6)},
     Parcel = {Clip("Arm Gesture", 2.6), Clip("Picking Up Object", 2.6)},
     EmptyCrate = {Clip("Picking Up Object", 2.6)},
@@ -159,9 +221,9 @@ local ActionProfiles = {
     PostNotice = {Clip("Arm Gesture", 2.6), Clip("Inspecting", 2.6)},
     RepairNotice = {Clip("Inspecting", 2.6)},
     Map = {Clip("Looking Through Files Low", 2.6), Clip("Arm Gesture", 2.6)},
-    Letter = {Clip("Arm Gesture", 2.6)},
+    Letter = {Clip("Reaching Out", 4)},
     Mail = {Clip("Picking Up Object", 2.6), Clip("Inspecting", 2.6)},
-    Clock = {Clip("Inspecting", 2.6)},
+    Clock = {Clip("Working On Device", 6.44)},
     Overlook = {Clip("Leaning", 3.34)},
     Groom = {Clip("Inspecting", 3.17)},
     Hay = {Clip("Holding Down", 1.9)},
@@ -177,14 +239,14 @@ local ActionProfiles = {
         Clip("Sit To Stand", 2.27)},
     Supply = {Clip("Picking Up Object", 3.44), Clip("Holding Idle", 6)},
     ReturnCrate = {Clip("Wiping Sweat", 2.64)},
-    CrateInspect = {Clip("Looking Through Files Low", 14.4), Clip("Inspecting", 3.17)},
+    CrateInspect = {Clip("Inspecting", 3.17)},
     Cart = {Clip("Kneeling Inspecting", 4.94)},
     Drink = {Clip("Drinking", 8.87)},
     SaloonRest = {Clip("Stand To Sit", 2.24), Clip("Sitting Drinking", 15.2),
         Clip("Sit To Stand", 2.27)},
     Bottle = {Clip("Inspecting", 3.17)},
     Sack = {Clip("Picking Up Object", 3.44)},
-    Notice = {Clip("Looking Through Files Low", 3.5)},
+    Notice = {Clip("Male Standing Pose", 3.5, true)},
     Lantern = {Clip("Standing Torch Inspect Upward", 6.57)},
     Dust = {Clip("Picking At Shirt", 1.74)},
     TalkA = {Clip("Talking", 10.27)},
@@ -196,132 +258,140 @@ local NpcOnly = {TalkA = true, TalkB = true, PassA = true, PassB = true,
 -- BEGIN TEST ANIMATION COPIES
 local AnimationCopies = {
     ["Ch02_nonPBR"] = {
-        ["Animations/ActionAdventure/idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/ActionAdventure/idle.masset",
-        ["Animations/ActionAdventure/walking.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/ActionAdventure/walking.masset",
-        ["Animations/Mixamo/Inspecting.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Inspecting.masset",
-        ["Animations/Mixamo/Picking Up Object.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Picking Up Object.masset",
-        ["Animations/Mixamo/Drinking Fountain.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Drinking Fountain.masset",
-        ["Animations/Mixamo/Sitting Idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Sitting Idle.masset",
-        ["Animations/Mixamo/Kneeling Inspecting.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Kneeling Inspecting.masset",
-        ["Animations/Mixamo/Drinking.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Drinking.masset",
-        ["Animations/Farming/watering.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Farming/watering.masset",
-        ["Animations/Farming/holding walk.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Farming/holding walk.masset",
-        ["Animations/Farming/holding idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Farming/holding idle.masset",
-        ["Animations/Mixamo/Stand To Sit.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Stand To Sit.masset",
-        ["Animations/Mixamo/Sit To Stand.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Sit To Stand.masset",
-        ["Animations/Mixamo/Sitting Drinking.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Sitting Drinking.masset",
-        ["Animations/Mixamo/Looking Through Files Low.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Looking Through Files Low.masset",
-        ["Animations/Mixamo/Looking Around.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Looking Around.masset",
-        ["Animations/Mixamo/Look Over Shoulder.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Look Over Shoulder.masset",
-        ["Animations/Mixamo/Arm Stretching.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Arm Stretching.masset",
-        ["Animations/Mixamo/Wiping Sweat.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Wiping Sweat.masset",
-        ["Animations/Mixamo/Arm Gesture.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Arm Gesture.masset",
-        ["Animations/Mixamo/Head Nod Yes.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Head Nod Yes.masset",
-        ["Animations/Mixamo/Cards.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Cards.masset",
-        ["Animations/Mixamo/Piano Playing.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Piano Playing.masset",
-        ["Animations/Mixamo/Holding Idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Holding Idle.masset",
-        ["Animations/Mixamo/Push Start.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Push Start.masset",
-        ["Animations/Mixamo/Pushing.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Pushing.masset",
-        ["Animations/Mixamo/Push Stop.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Push Stop.masset",
-        ["Animations/Mixamo/Male Standing Pose.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Male Standing Pose.masset",
-        ["Animations/Mixamo/Standing Greeting.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Standing Greeting.masset",
-        ["Animations/Mixamo/Typing.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Typing.masset",
-        ["Animations/Mixamo/Button Pushing.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Button Pushing.masset",
-        ["Animations/Mixamo/Check Shoe.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Check Shoe.masset",
-        ["Animations/Mixamo/Sitting Talking.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Sitting Talking.masset",
-        ["Animations/Mixamo/Holding Down.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Holding Down.masset",
-        ["Animations/Mixamo/Pulling A Rope.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Pulling A Rope.masset",
-        ["Animations/Mixamo/Leaning.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Leaning.masset",
-        ["Animations/Mixamo/Pulling Lever.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Pulling Lever.masset",
-        ["Animations/Mixamo/Watering.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Watering.masset",
-        ["Animations/Mixamo/Standing Torch Inspect Upward.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Standing Torch Inspect Upward.masset",
-        ["Animations/Mixamo/Picking At Shirt.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Picking At Shirt.masset",
-        ["Animations/Mixamo/Talking.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Talking.masset",
-        ["Animations/Mixamo/Clapping.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Clapping.masset",
-        ["Animations/Mixamo/Pointing Gesture.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Pointing Gesture.masset",
-        ["Animations/Mixamo/Shaking Head No.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Shaking Head No.masset",
-        ["Animations/Mixamo/Look Away Gesture.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Mixamo/Look Away Gesture.masset",
-        ["Animations/ActionAdventure/hard landing.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/ActionAdventure/hard landing.masset",
-        ["Animations/ActionAdventure/cover to stand.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/ActionAdventure/cover to stand.masset",
-        ["Animations/Capoeira/martelo 2.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Capoeira/martelo 2.masset",
-        ["Animations/ActionAdventure/stand to cover.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/ActionAdventure/stand to cover.masset",
-        ["Animations/Taunt/OldJumpWalk.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Taunt/OldJumpWalk.masset",
-        ["Animations/Capoeira/ginga variation 2.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Capoeira/ginga variation 2.masset",
-        ["Animations/ActionAdventure/idle (2).masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/ActionAdventure/idle (2).masset",
-        ["Animations/ActionAdventure/idle (4).masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/ActionAdventure/idle (4).masset",
-        ["Animations/ActionAdventure/idle (5).masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/ActionAdventure/idle (5).masset",
-        ["Animations/ActionAdventure/idle (3).masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/ActionAdventure/idle (3).masset",
-        ["Animations/FemaleLocomotion/idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/FemaleLocomotion/idle.masset",
-        ["Animations/Farming/pull plant.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Farming/pull plant.masset",
-        ["Animations/Farming/dig and plant seeds.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Farming/dig and plant seeds.masset",
-        ["Animations/Farming/plant a plant.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Farming/plant a plant.masset",
-        ["Animations/Farming/pick fruit.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Farming/pick fruit.masset",
-        ["Animations/Farming/box idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Farming/box idle.masset",
-        ["Animations/Farming/kneeling idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch02_nonPBR/Farming/kneeling idle.masset",
+        ["Animations/ActionAdventure/idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/ActionAdventure/idle.masset",
+        ["Animations/ActionAdventure/walking.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/ActionAdventure/walking.masset",
+        ["Animations/Mixamo/Inspecting.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Inspecting.masset",
+        ["Animations/Mixamo/Picking Up Object.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Picking Up Object.masset",
+        ["Animations/Mixamo/Drinking Fountain.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Drinking Fountain.masset",
+        ["Animations/Mixamo/Sitting Idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Sitting Idle.masset",
+        ["Animations/Mixamo/Kneeling Inspecting.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Kneeling Inspecting.masset",
+        ["Animations/Mixamo/Drinking.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Drinking.masset",
+        ["Animations/Farming/watering.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Farming/watering.masset",
+        ["Animations/Farming/holding walk.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Farming/holding walk.masset",
+        ["Animations/Farming/holding idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Farming/holding idle.masset",
+        ["Animations/Mixamo/Stand To Sit.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Stand To Sit.masset",
+        ["Animations/Mixamo/Sit To Stand.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Sit To Stand.masset",
+        ["Animations/Mixamo/Sitting Drinking.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Sitting Drinking.masset",
+        ["Animations/Mixamo/Looking Through Files Low.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Looking Through Files Low.masset",
+        ["Animations/Mixamo/Looking Around.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Looking Around.masset",
+        ["Animations/Mixamo/Look Over Shoulder.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Look Over Shoulder.masset",
+        ["Animations/Mixamo/Arm Stretching.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Arm Stretching.masset",
+        ["Animations/Mixamo/Wiping Sweat.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Wiping Sweat.masset",
+        ["Animations/Mixamo/Arm Gesture.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Arm Gesture.masset",
+        ["Animations/Mixamo/Head Nod Yes.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Head Nod Yes.masset",
+        ["Animations/Mixamo/Cards.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Cards.masset",
+        ["Animations/Mixamo/Piano Playing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Piano Playing.masset",
+        ["Animations/Mixamo/Holding Idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Holding Idle.masset",
+        ["Animations/Mixamo/Writing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Writing.masset",
+        ["Animations/Mixamo/Push Start.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Push Start.masset",
+        ["Animations/Mixamo/Pushing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Pushing.masset",
+        ["Animations/Mixamo/Push Stop.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Push Stop.masset",
+        ["Animations/Mixamo/Male Standing Pose.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Male Standing Pose.masset",
+        ["Animations/Mixamo/Standing Greeting.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Standing Greeting.masset",
+        ["Animations/Mixamo/Typing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Typing.masset",
+        ["Animations/Mixamo/Button Pushing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Button Pushing.masset",
+        ["Animations/Mixamo/Check Shoe.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Check Shoe.masset",
+        ["Animations/Mixamo/Reaching Out.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Reaching Out.masset",
+        ["Animations/Mixamo/Sitting Talking.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Sitting Talking.masset",
+        ["Animations/Mixamo/Holding Down.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Holding Down.masset",
+        ["Animations/Mixamo/Working On Device.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Working On Device.masset",
+        ["Animations/Mixamo/Pulling A Rope.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Pulling A Rope.masset",
+        ["Animations/Mixamo/Leaning.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Leaning.masset",
+        ["Animations/Mixamo/Pulling Lever.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Pulling Lever.masset",
+        ["Animations/Mixamo/Watering.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Watering.masset",
+        ["Animations/Mixamo/Standing Torch Inspect Upward.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Standing Torch Inspect Upward.masset",
+        ["Animations/Mixamo/Picking At Shirt.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Picking At Shirt.masset",
+        ["Animations/Mixamo/Talking.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Talking.masset",
+        ["Animations/Mixamo/Clapping.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Clapping.masset",
+        ["Animations/Mixamo/Pointing Gesture.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Pointing Gesture.masset",
+        ["Animations/Mixamo/Shaking Head No.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Shaking Head No.masset",
+        ["Animations/Mixamo/Look Away Gesture.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Look Away Gesture.masset",
+        ["Animations/ActionAdventure/hard landing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/ActionAdventure/hard landing.masset",
+        ["Animations/Mixamo/Standing React Death Backward.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Standing React Death Backward.masset",
+        ["Animations/ActionAdventure/cover to stand.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/ActionAdventure/cover to stand.masset",
+        ["Animations/Capoeira/martelo 2.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Capoeira/martelo 2.masset",
+        ["Animations/ActionAdventure/stand to cover.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/ActionAdventure/stand to cover.masset",
+        ["Animations/Taunt/OldJumpWalk.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Taunt/OldJumpWalk.masset",
+        ["Animations/Capoeira/ginga variation 2.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Capoeira/ginga variation 2.masset",
+        ["Animations/ActionAdventure/idle (2).masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/ActionAdventure/idle (2).masset",
+        ["Animations/ActionAdventure/idle (4).masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/ActionAdventure/idle (4).masset",
+        ["Animations/ActionAdventure/idle (5).masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/ActionAdventure/idle (5).masset",
+        ["Animations/ActionAdventure/idle (3).masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/ActionAdventure/idle (3).masset",
+        ["Animations/FemaleLocomotion/idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/FemaleLocomotion/idle.masset",
+        ["Animations/Farming/pull plant.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Farming/pull plant.masset",
+        ["Animations/Farming/dig and plant seeds.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Farming/dig and plant seeds.masset",
+        ["Animations/Farming/plant a plant.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Farming/plant a plant.masset",
+        ["Animations/Farming/pick fruit.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Farming/pick fruit.masset",
+        ["Animations/Farming/box idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Farming/box idle.masset",
+        ["Animations/Farming/kneeling idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Farming/kneeling idle.masset",
     },
     ["Ch38_nonPBR"] = {
-        ["Animations/ActionAdventure/idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/ActionAdventure/idle.masset",
-        ["Animations/ActionAdventure/walking.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/ActionAdventure/walking.masset",
-        ["Animations/Mixamo/Inspecting.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Inspecting.masset",
-        ["Animations/Mixamo/Picking Up Object.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Picking Up Object.masset",
-        ["Animations/Mixamo/Drinking Fountain.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Drinking Fountain.masset",
-        ["Animations/Mixamo/Sitting Idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Sitting Idle.masset",
-        ["Animations/Mixamo/Kneeling Inspecting.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Kneeling Inspecting.masset",
-        ["Animations/Mixamo/Drinking.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Drinking.masset",
-        ["Animations/Farming/watering.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Farming/watering.masset",
-        ["Animations/Farming/holding walk.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Farming/holding walk.masset",
-        ["Animations/Farming/holding idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Farming/holding idle.masset",
-        ["Animations/Mixamo/Stand To Sit.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Stand To Sit.masset",
-        ["Animations/Mixamo/Sit To Stand.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Sit To Stand.masset",
-        ["Animations/Mixamo/Sitting Drinking.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Sitting Drinking.masset",
-        ["Animations/Mixamo/Looking Through Files Low.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Looking Through Files Low.masset",
-        ["Animations/Mixamo/Looking Around.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Looking Around.masset",
-        ["Animations/Mixamo/Look Over Shoulder.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Look Over Shoulder.masset",
-        ["Animations/Mixamo/Arm Stretching.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Arm Stretching.masset",
-        ["Animations/Mixamo/Wiping Sweat.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Wiping Sweat.masset",
-        ["Animations/Mixamo/Arm Gesture.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Arm Gesture.masset",
-        ["Animations/Mixamo/Head Nod Yes.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Head Nod Yes.masset",
-        ["Animations/Mixamo/Cards.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Cards.masset",
-        ["Animations/Mixamo/Piano Playing.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Piano Playing.masset",
-        ["Animations/Mixamo/Holding Idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Holding Idle.masset",
-        ["Animations/Mixamo/Push Start.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Push Start.masset",
-        ["Animations/Mixamo/Pushing.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Pushing.masset",
-        ["Animations/Mixamo/Push Stop.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Push Stop.masset",
-        ["Animations/Mixamo/Male Standing Pose.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Male Standing Pose.masset",
-        ["Animations/Mixamo/Standing Greeting.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Standing Greeting.masset",
-        ["Animations/Mixamo/Typing.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Typing.masset",
-        ["Animations/Mixamo/Button Pushing.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Button Pushing.masset",
-        ["Animations/Mixamo/Check Shoe.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Check Shoe.masset",
-        ["Animations/Mixamo/Sitting Talking.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Sitting Talking.masset",
-        ["Animations/Mixamo/Holding Down.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Holding Down.masset",
-        ["Animations/Mixamo/Pulling A Rope.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Pulling A Rope.masset",
-        ["Animations/Mixamo/Leaning.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Leaning.masset",
-        ["Animations/Mixamo/Pulling Lever.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Pulling Lever.masset",
-        ["Animations/Mixamo/Watering.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Watering.masset",
-        ["Animations/Mixamo/Standing Torch Inspect Upward.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Standing Torch Inspect Upward.masset",
-        ["Animations/Mixamo/Picking At Shirt.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Picking At Shirt.masset",
-        ["Animations/Mixamo/Talking.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Talking.masset",
-        ["Animations/Mixamo/Clapping.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Clapping.masset",
-        ["Animations/Mixamo/Pointing Gesture.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Pointing Gesture.masset",
-        ["Animations/Mixamo/Shaking Head No.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Shaking Head No.masset",
-        ["Animations/Mixamo/Look Away Gesture.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Mixamo/Look Away Gesture.masset",
-        ["Animations/ActionAdventure/hard landing.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/ActionAdventure/hard landing.masset",
-        ["Animations/ActionAdventure/cover to stand.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/ActionAdventure/cover to stand.masset",
-        ["Animations/Capoeira/martelo 2.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Capoeira/martelo 2.masset",
-        ["Animations/ActionAdventure/stand to cover.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/ActionAdventure/stand to cover.masset",
-        ["Animations/Taunt/OldJumpWalk.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Taunt/OldJumpWalk.masset",
-        ["Animations/Capoeira/ginga variation 2.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Capoeira/ginga variation 2.masset",
-        ["Animations/ActionAdventure/idle (2).masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/ActionAdventure/idle (2).masset",
-        ["Animations/ActionAdventure/idle (4).masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/ActionAdventure/idle (4).masset",
-        ["Animations/ActionAdventure/idle (5).masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/ActionAdventure/idle (5).masset",
-        ["Animations/ActionAdventure/idle (3).masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/ActionAdventure/idle (3).masset",
-        ["Animations/FemaleLocomotion/idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/FemaleLocomotion/idle.masset",
-        ["Animations/Farming/pull plant.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Farming/pull plant.masset",
-        ["Animations/Farming/dig and plant seeds.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Farming/dig and plant seeds.masset",
-        ["Animations/Farming/plant a plant.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Farming/plant a plant.masset",
-        ["Animations/Farming/pick fruit.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Farming/pick fruit.masset",
-        ["Animations/Farming/box idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Farming/box idle.masset",
-        ["Animations/Farming/kneeling idle.masset"] = "TestScenes/WesternInteractionTest/Animations/Ch38_nonPBR/Farming/kneeling idle.masset",
+        ["Animations/ActionAdventure/idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/ActionAdventure/idle.masset",
+        ["Animations/ActionAdventure/walking.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/ActionAdventure/walking.masset",
+        ["Animations/Mixamo/Inspecting.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Inspecting.masset",
+        ["Animations/Mixamo/Picking Up Object.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Picking Up Object.masset",
+        ["Animations/Mixamo/Drinking Fountain.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Drinking Fountain.masset",
+        ["Animations/Mixamo/Sitting Idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Sitting Idle.masset",
+        ["Animations/Mixamo/Kneeling Inspecting.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Kneeling Inspecting.masset",
+        ["Animations/Mixamo/Drinking.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Drinking.masset",
+        ["Animations/Farming/watering.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/watering.masset",
+        ["Animations/Farming/holding walk.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/holding walk.masset",
+        ["Animations/Farming/holding idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/holding idle.masset",
+        ["Animations/Mixamo/Stand To Sit.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Stand To Sit.masset",
+        ["Animations/Mixamo/Sit To Stand.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Sit To Stand.masset",
+        ["Animations/Mixamo/Sitting Drinking.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Sitting Drinking.masset",
+        ["Animations/Mixamo/Looking Through Files Low.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Looking Through Files Low.masset",
+        ["Animations/Mixamo/Looking Around.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Looking Around.masset",
+        ["Animations/Mixamo/Look Over Shoulder.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Look Over Shoulder.masset",
+        ["Animations/Mixamo/Arm Stretching.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Arm Stretching.masset",
+        ["Animations/Mixamo/Wiping Sweat.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Wiping Sweat.masset",
+        ["Animations/Mixamo/Arm Gesture.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Arm Gesture.masset",
+        ["Animations/Mixamo/Head Nod Yes.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Head Nod Yes.masset",
+        ["Animations/Mixamo/Cards.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Cards.masset",
+        ["Animations/Mixamo/Piano Playing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Piano Playing.masset",
+        ["Animations/Mixamo/Holding Idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Holding Idle.masset",
+        ["Animations/Mixamo/Writing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Writing.masset",
+        ["Animations/Mixamo/Push Start.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Push Start.masset",
+        ["Animations/Mixamo/Pushing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Pushing.masset",
+        ["Animations/Mixamo/Push Stop.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Push Stop.masset",
+        ["Animations/Mixamo/Male Standing Pose.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Male Standing Pose.masset",
+        ["Animations/Mixamo/Standing Greeting.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Standing Greeting.masset",
+        ["Animations/Mixamo/Typing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Typing.masset",
+        ["Animations/Mixamo/Button Pushing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Button Pushing.masset",
+        ["Animations/Mixamo/Check Shoe.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Check Shoe.masset",
+        ["Animations/Mixamo/Reaching Out.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Reaching Out.masset",
+        ["Animations/Mixamo/Sitting Talking.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Sitting Talking.masset",
+        ["Animations/Mixamo/Holding Down.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Holding Down.masset",
+        ["Animations/Mixamo/Working On Device.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Working On Device.masset",
+        ["Animations/Mixamo/Pulling A Rope.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Pulling A Rope.masset",
+        ["Animations/Mixamo/Leaning.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Leaning.masset",
+        ["Animations/Mixamo/Pulling Lever.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Pulling Lever.masset",
+        ["Animations/Mixamo/Watering.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Watering.masset",
+        ["Animations/Mixamo/Standing Torch Inspect Upward.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Standing Torch Inspect Upward.masset",
+        ["Animations/Mixamo/Picking At Shirt.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Picking At Shirt.masset",
+        ["Animations/Mixamo/Talking.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Talking.masset",
+        ["Animations/Mixamo/Clapping.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Clapping.masset",
+        ["Animations/Mixamo/Pointing Gesture.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Pointing Gesture.masset",
+        ["Animations/Mixamo/Shaking Head No.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Shaking Head No.masset",
+        ["Animations/Mixamo/Look Away Gesture.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Look Away Gesture.masset",
+        ["Animations/ActionAdventure/hard landing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/ActionAdventure/hard landing.masset",
+        ["Animations/Mixamo/Standing React Death Backward.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Standing React Death Backward.masset",
+        ["Animations/ActionAdventure/cover to stand.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/ActionAdventure/cover to stand.masset",
+        ["Animations/Capoeira/martelo 2.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Capoeira/martelo 2.masset",
+        ["Animations/ActionAdventure/stand to cover.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/ActionAdventure/stand to cover.masset",
+        ["Animations/Taunt/OldJumpWalk.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Taunt/OldJumpWalk.masset",
+        ["Animations/Capoeira/ginga variation 2.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Capoeira/ginga variation 2.masset",
+        ["Animations/ActionAdventure/idle (2).masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/ActionAdventure/idle (2).masset",
+        ["Animations/ActionAdventure/idle (4).masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/ActionAdventure/idle (4).masset",
+        ["Animations/ActionAdventure/idle (5).masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/ActionAdventure/idle (5).masset",
+        ["Animations/ActionAdventure/idle (3).masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/ActionAdventure/idle (3).masset",
+        ["Animations/FemaleLocomotion/idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/FemaleLocomotion/idle.masset",
+        ["Animations/Farming/pull plant.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/pull plant.masset",
+        ["Animations/Farming/dig and plant seeds.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/dig and plant seeds.masset",
+        ["Animations/Farming/plant a plant.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/plant a plant.masset",
+        ["Animations/Farming/pick fruit.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/pick fruit.masset",
+        ["Animations/Farming/box idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/box idle.masset",
+        ["Animations/Farming/kneeling idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/kneeling idle.masset",
     },
 }
 function Town.AnimationFor(Entry, Animation)
@@ -330,6 +400,7 @@ function Town.AnimationFor(Entry, Animation)
     return Copies and Copies[Animation] or Animation
 end
 -- END TEST ANIMATION COPIES
+
 
 -- Public IDs match the named Blackboard keys in StartResidentRoutine.
 Town.Keys = {Destination = 1, HasDestination = 2, UseFacility = 3, ActionComplete = 4,
@@ -486,7 +557,7 @@ function Town.JobAnimation(Entry)
     if Phases then
         for Index, Phase in ipairs(Phases) do
             if Elapsed < Phase.Duration or Index == #Phases then
-                return Town.AnimationFor(Entry, Phase.Animation), Phase.Loop
+                return Town.AnimationFor(Entry, Phase.Animation), Phase.Loop, Index
             end
             Elapsed = Elapsed - Phase.Duration
         end
@@ -584,8 +655,32 @@ function Town.Advance(Entry, DeltaTime)
         if Id == "PassAside" and not Town.Pair.Passed then return false end
     end
     Job.Elapsed = Job.Elapsed + DeltaTime
+    if Job.FinishAfterSit and Job.Elapsed >= Job.Facility.Phases[1].Duration then
+        local ExitStart = Job.Facility.Duration - Job.Facility.Phases[#Job.Facility.Phases].Duration
+        Job.Elapsed = ExitStart + Job.Elapsed - Job.Facility.Phases[1].Duration
+        Job.FinishAfterSit = nil
+    end
     if Job.Elapsed >= Job.Facility.Duration then return Complete(Entry, Job) end
     return false
+end
+
+-- Keep the seat reserved while getting up. Hits still release it immediately.
+function Town.Cancel(Entry)
+    local Job = Town.Jobs[Entry.Id]
+    if not Job or Job.Finishing then return end
+    local Phases = Job.Facility.Phases
+    if Job.Started and not Job.Social and Phases and #Phases >= 3
+        and Phases[1].Animation:find("Stand To Sit", 1, true)
+        and Phases[#Phases].Animation:find("Sit To Stand", 1, true) then
+        if Job.Elapsed < Phases[1].Duration then
+            Job.FinishAfterSit = true
+        else
+            Job.Elapsed = math.max(Job.Elapsed, Job.Facility.Duration - Phases[#Phases].Duration)
+        end
+        Job.Finishing = true
+        return
+    end
+    Town.Release(Entry)
 end
 
 function Town.WaterTarget(Entry)
@@ -729,20 +824,34 @@ end
 -- Called by the existing player controller so interaction and locomotion share input.
 function Town.PlayerTick(Entry, DeltaTime, WantsMove)
     local Job = Town.Jobs[Entry.Id]
-    if Shared.Game.IsDown(Entry) or WantsMove then
+    if Shared.Game.IsDown(Entry) then
         Town.Release(Entry)
         Entry.WesternRecovery = nil
         return nil
     end
     if Job then
-        if Input.WasPressed(Key.E) then Town.Release(Entry) return nil end
+        if WantsMove or Input.WasPressed(Key.E) then
+            Town.Cancel(Entry)
+            Job = Town.Jobs[Entry.Id]
+            if not Job then
+                if Entry.WesternRecovery and Town.Reserve(Entry, Entry.WesternRecovery) then
+                    Town.Jobs[Entry.Id].Finishing = true
+                    return Town.Start(Entry)
+                end
+                return nil
+            end
+        end
         local Finished = Town.Advance(Entry, DeltaTime)
         if Finished == nil or Finished then Town.Release(Entry) return nil end
         return Town.JobAnimation(Entry)
     end
     if not Job and Entry.WesternRecovery then
-        if Town.Reserve(Entry, Entry.WesternRecovery) then return Town.Start(Entry) end
+        if Town.Reserve(Entry, Entry.WesternRecovery) then
+            Town.Jobs[Entry.Id].Finishing = true
+            return Town.Start(Entry)
+        end
     end
+    if WantsMove then return nil end
     if Input.WasPressed(Key.E) then
         local Target = Town.Nearest(Entry)
         local Reserved, Reason = Town.Reserve(Entry, Target)
@@ -761,8 +870,8 @@ function Town.PlayerTick(Entry, DeltaTime, WantsMove)
 end
 
 function Town.SafePlayerTick(Entry, DeltaTime, WantsMove)
-    local Success, Animation = pcall(Town.PlayerTick, Entry, DeltaTime, WantsMove)
-    if Success then return Animation end
+    local Success, Animation, Loop, Phase = pcall(Town.PlayerTick, Entry, DeltaTime, WantsMove)
+    if Success then return Animation, Loop, Phase end
     Town.FailEntry(Entry, "플레이어 상호작용", Animation)
     return nil
 end
