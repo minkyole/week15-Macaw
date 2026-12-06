@@ -1168,8 +1168,8 @@ local function UpdateCharacter(Entry, DeltaTime)
     local Here = Entry.Actor:GetActorLocation()
     local Moved = Vector.new(Here.x - Entry.LastLocation.x, Here.y - Entry.LastLocation.y, 0):Length()
     Entry.LastLocation = Here
-    if NetworkAuthority and Entry.Kind == "Player" and Entry.Action and Moved > 0.3 * DeltaTime then
-        Game.LeaveFacility(Entry)
+    if NetworkAuthority and Entry.Kind == "Player" and Entry.Action and not Entry.Facility
+        and Moved > 0.3 * DeltaTime then
         Entry.Action, Entry.Animation = nil, nil
     end
     if Entry.Role == "Hider" and not Entry.IsBot and Round.State == "Playing" then
@@ -1338,7 +1338,7 @@ end
 
 function Network.CanMove(Pawn)
     local Entry = Game.Find(Pawn)
-    if Entry and not IsDown(Entry) then return "" end
+    if Entry and not IsDown(Entry) and not Entry.Facility then return "" end
 end
 
 local function NetworkNotice(Entry, Message)
@@ -1347,7 +1347,7 @@ local function NetworkNotice(Entry, Message)
 end
 
 local function NetworkUseFacility(Entry)
-    if Entry.AnimationLoop and Entry.Action and Config.Facilities[Entry.Action] then
+    if Entry.Facility then
         Game.LeaveFacility(Entry)
         Entry.Action, Entry.Animation = nil, nil
         return
@@ -1359,6 +1359,7 @@ local function NetworkUseFacility(Entry)
         return
     end
 
+    if Entry.Actor.StopMovement then Entry.Actor:StopMovement() end
     Entry.Animation, Entry.AnimationLoop = Facility.Animation, true
 end
 
@@ -1435,6 +1436,11 @@ function Network.Action(Pawn, _, Action, Direction)
         if Entry.Role ~= "Hunter" or (Action ~= "AimOn" and Action ~= "AimOff" and Action ~= "Shoot") then return "" end
     elseif Round.State ~= "Playing" or (Round.IntroLeft or 0) > 0 then
         -- 인트로 시네마틱이 도는 동안에는 행동을 받지 않습니다.
+        return ""
+    end
+
+    if Entry.Facility then
+        if Action == "Facility" then NetworkUseFacility(Entry) end
         return ""
     end
 

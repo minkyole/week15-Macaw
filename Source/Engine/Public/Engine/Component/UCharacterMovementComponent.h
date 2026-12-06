@@ -34,8 +34,6 @@ namespace Engine {
 		void StopMovementImmediately() override;
 
 		void EnableActorRootMovement();
-		// 순찰 NPC 전용 턱 규칙: 스태틱 메시만 오르고, 올라선 뒤 더 높은 바닥에 닿아야 합니다. 턱 높이는 모두 MaxStepHeight입니다.
-		void EnablePatrolStepRules();
 		void AddWalkingInput(const FVector& Input);
 		void ClearWalkingInput();
 
@@ -151,7 +149,6 @@ namespace Engine {
 		FVector mWalkingFloorNormal{0.0f, 0.0f, 1.0f};
 		FVector mActorWalkingInput{};
 		bool mAllowActorRootMovement{};
-		bool mPatrolStepRules{};
 		float mMaxSprintSpeed{};
 		bool mNetworkDriven{};
 		bool mSprinting{};

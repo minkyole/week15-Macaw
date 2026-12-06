@@ -918,6 +918,10 @@ local function UpdateEmoteMenu(MouseX, MouseY)
 end
 
 local function HiderInput()
+    if State.mAction == "Facility" then
+        if not Shared.Western and ControlPressed(Key.E) then FacilityToggle() end
+        return
+    end
     if ControlPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
         local Target = Game.RequestTarget(State.mEntry)
         Flash(Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
@@ -1130,7 +1134,7 @@ local function DrawBottom(Entry)
         Keys = State.mGunOut and {ControlHint("좌클릭", Key.MouseLeft) .. " 발사", "총을 꺼내면 정체가 드러나요"} or {ControlHint("우클릭", Key.MouseRight) .. " 조준", ControlHint("Shift", Key.Shift) .. " 달리기", ControlHint("Tab", Key.Tab) .. " 점수판"}
         if NetMode ~= "Client" and not State.mGunOut then table.insert(Keys, 3, ControlHint("Alt", Key.Alt) .. " 둘러보기") end
     elseif Entry.Role == "Hider" then
-        Keys = State.mAction == "Facility" and {ControlHint("E", Key.E) .. " 동작 멈추기", "움직이면 동작이 끝나요"}
+        Keys = State.mAction == "Facility" and {ControlHint("E", Key.E) .. " 동작 멈추기"}
             or {ControlHint("우클릭", Key.MouseRight) .. " 타깃설정", ControlHint("Shift", Key.Shift) .. " 달리기", ControlHint("Space", Key.Space) .. " 점프", ControlHint("Tab", Key.Tab) .. " 점수판"}
         if NetMode ~= "Client" and State.mAction ~= "Facility" then table.insert(Keys, 4, ControlHint("Alt", Key.Alt) .. " 둘러보기") end
     end
@@ -1901,7 +1905,7 @@ function Tick(DeltaTime, Snapshot, Replicas)
     if Playing and not Down and not MenuOpen then
         if Entry.Role == "Hider" then
             HiderInput()
-        elseif Entry.Role == "Hunter" then
+        elseif Entry.Role == "Hunter" and State.mAction ~= "Facility" then
             HunterInput()
         end
     else
@@ -1914,16 +1918,16 @@ function Tick(DeltaTime, Snapshot, Replicas)
         UseGraph()
     end
 
-    -- 움직이면 시설 이용과 동작이 끝납니다.
+    -- 이동 입력은 이모트 같은 일반 동작을 중단합니다.
     local WantsMove = Axis(Key.W, Key.S) ~= 0 or Axis(Key.D, Key.A) ~= 0
-    if WantsMove and State.mAction ~= nil and not (Shared.Western and State.mAction == "Facility") then
+    if WantsMove and State.mAction ~= nil and State.mAction ~= "Facility" then
         StopAction()
     end
 
     if Shared.Western then
         local TickWestern = Shared.Western.SafePlayerTick or Shared.Western.PlayerTick
         local Animation, Loop, Phase = TickWestern(Entry, Step,
-            WantsMove or not Playing or MenuOpen or State.mGunOut)
+            WantsMove, not Playing or MenuOpen or State.mGunOut)
         if Animation then
             State.mAction = "Facility"
             local Job = Shared.Western.Jobs and Shared.Western.Jobs[Entry.Id]

@@ -653,7 +653,8 @@ function Town.JobAnimation(Entry)
     if Phases then
         for Index, Phase in ipairs(Phases) do
             if Elapsed < Phase.Duration or Index == #Phases then
-                return Town.AnimationFor(Entry, Phase.Animation), Phase.Loop, Index
+                local PlaybackPhase = (Job.Cycle or 0) * #Phases + Index
+                return Town.AnimationFor(Entry, Phase.Animation), Phase.Loop, PlaybackPhase
             end
             Elapsed = Elapsed - Phase.Duration
         end
@@ -767,6 +768,20 @@ function Town.Advance(Entry, DeltaTime)
         return false
     end
     Job.Elapsed = Job.Elapsed + DeltaTime
+    if Entry.Kind == "Player" and not Job.Finishing then
+        local Duration = Job.Facility.Duration
+        local Phases = Job.Facility.Phases
+        local Exit = Phases and Phases[#Phases]
+        if Exit and #Phases >= 2 and Exit.Animation:find("Sit To Stand", 1, true) then
+            Duration = Duration - Exit.Duration
+        end
+        if Job.Elapsed >= Duration then
+            Job.Cycle = (Job.Cycle or 0) + math.floor(Job.Elapsed / Duration)
+            Job.Elapsed = Job.Elapsed % Duration
+        end
+        Job.LeaseUntil = Town.Clock + Job.Facility.Duration + 8
+        return false
+    end
     if Job.Elapsed >= Job.Facility.Duration then return Complete(Entry, Job) end
     return false
 end
@@ -933,7 +948,7 @@ local function Reset()
 end
 
 -- Called by the existing player controller so interaction and locomotion share input.
-function Town.PlayerTick(Entry, DeltaTime, WantsMove)
+function Town.PlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
     local Job = Town.Jobs[Entry.Id]
     if Shared.Game.IsDown(Entry) then
         Town.Release(Entry)
@@ -941,7 +956,7 @@ function Town.PlayerTick(Entry, DeltaTime, WantsMove)
         return nil
     end
     if Job then
-        if WantsMove or Input.WasPressed(Key.E) then
+        if not BlockInput and Input.WasPressed(Key.E) then
             Town.Cancel(Entry)
             Job = Town.Jobs[Entry.Id]
             if not Job then
@@ -962,7 +977,7 @@ function Town.PlayerTick(Entry, DeltaTime, WantsMove)
             return Town.Start(Entry)
         end
     end
-    if WantsMove then return nil end
+    if WantsMove or BlockInput then return nil end
     if Input.WasPressed(Key.E) then
         local Target = Town.Nearest(Entry)
         local Reserved, Reason = Town.Reserve(Entry, Target)
@@ -980,8 +995,8 @@ function Town.PlayerTick(Entry, DeltaTime, WantsMove)
     end
 end
 
-function Town.SafePlayerTick(Entry, DeltaTime, WantsMove)
-    local Success, Animation, Loop, Phase = pcall(Town.PlayerTick, Entry, DeltaTime, WantsMove)
+function Town.SafePlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
+    local Success, Animation, Loop, Phase = pcall(Town.PlayerTick, Entry, DeltaTime, WantsMove, BlockInput)
     if Success then return Animation, Loop, Phase end
     Town.FailEntry(Entry, "플레이어 상호작용", Animation)
     return nil
