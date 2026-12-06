@@ -21,12 +21,13 @@ namespace Asset {
 
     private:
         std::ifstream mInput{};
+        Core::TArray<std::ifstream> mPartInputs{};
         Uint64 mSize{};
         Uint64 mPayloadOffset{};
         Core::TArray<Uint64> mChunkOffsets{};
         Core::TArray<Uint8> mCompressedChunk{};
         Core::TArray<Uint8> mDecodedChunk{};
-        Uint64 mCachedChunkOffset{};
+        Uint64 mCachedChunkOffset{~Uint64{}};
     };
 
 }

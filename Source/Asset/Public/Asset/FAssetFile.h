@@ -130,6 +130,11 @@ namespace Asset {
 
         static bool Migrate(const std::filesystem::path& Path, Asset::EAssetType& Type, bool& Migrated, Core::FString& Error);
 
+        static bool Copy(const std::filesystem::path& Source, const std::filesystem::path& Target, Core::FString& Error);
+        static bool Rename(const std::filesystem::path& Source, const std::filesystem::path& Target, Core::FString& Error);
+        static bool GetPartsDirectory(const std::filesystem::path& Path, std::filesystem::path& Directory, Core::FString& Error);
+        static bool IsPartsDirectory(const std::filesystem::path& Path);
+
         static Uint64 GetMaximumPayloadSize();
 
         static bool LoadThumbnail(const std::filesystem::path& Path, Asset::EAssetType Type, Core::TArray<Uint8>& Thumbnail);

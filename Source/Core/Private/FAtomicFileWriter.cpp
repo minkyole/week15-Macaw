@@ -74,6 +74,22 @@ namespace Core {
         return mStream;
     }
 
+    bool Core::FAtomicFileWriter::OpenReadback(std::ifstream& Input, Core::FString& Error) {
+        mStream.close();
+        if (!mStream) {
+            Error = "Cannot write temporary save file";
+            return false;
+        }
+
+        Input.open(mTemporary, std::ios::binary);
+        if (!Input) {
+            Error = "Cannot read temporary save file";
+            return false;
+        }
+
+        return true;
+    }
+
     /**
      * @brief 기록과 닫기를 검증한 후 임시 파일로 대상을 교체합니다.
      */
