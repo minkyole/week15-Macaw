@@ -320,6 +320,9 @@ namespace Engine {
         /** @brief 충돌 표면을 NavMesh 보행 면으로 사용할 수 있는지 반환합니다. */
         bool IsNavigationWalkable() const { return mNavigationWalkable; }
 
+        /** @brief 이 컴포넌트의 충돌 형상을 NavMesh 생성에 포함할지 반환합니다. */
+        bool AffectsNavigation() const { return mAffectsNavigation; }
+
         /**
          * @brief 이 컴포넌트의 바디가 현재 자세에서 겹치는 다른 바디를 장면 쿼리로 찾습니다.
          * @param[out] OutOverlaps 겹친 바디 인스턴스의 비소유 주소 목록이며, 중복 없이 채웁니다.
@@ -566,6 +569,10 @@ namespace Engine {
         /** @brief false여도 장애물 충돌은 유지하며 표면 위의 보행만 금지합니다. */
         UPROPERTY(Edit, Serialize, Category = "Navigation")
         bool mNavigationWalkable{true};
+
+        /** @brief false면 물리 충돌은 유지하면서 NavMesh 생성에서 제외합니다. */
+        UPROPERTY(Edit, Serialize, Category = "Navigation")
+        bool mAffectsNavigation{true};
 
         /**
          * @brief 물리 시뮬레이션 설정과 실제 바디입니다.
