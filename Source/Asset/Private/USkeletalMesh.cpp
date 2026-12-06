@@ -129,6 +129,10 @@ namespace Asset {
         return &mGeometry;
     }
 
+    const Asset::UStaticMesh* Asset::USkeletalMesh::GetGeometry() const {
+        return &mGeometry;
+    }
+
     /**
      * @brief 장치에 바인드 형상과 불변 가중치 버퍼를 준비합니다.
      */

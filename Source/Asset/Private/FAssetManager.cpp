@@ -329,6 +329,24 @@ namespace Asset {
             Archive.EndArray();
         }
 
+        void SerializeMeshLodGroup(Serialization::FMemoryArchive& Archive, std::optional<Asset::EMeshLodGroup>& Group) {
+            if (Archive.HasError() || (Archive.IsLoading() ? Archive.GetRemainingBytes() == 0 : !Group.has_value())) {
+                return;
+            }
+
+            Uint32 Version{1};
+            Core::FString Name{Group.has_value() ? Asset::GetMeshLodPreset(*Group).mName : ""};
+            Archive.Serialize("MeshLodGroupVersion", Version);
+            Archive.Serialize("MeshLodGroup", Name);
+
+            if (Archive.IsLoading() && !Archive.HasError()) {
+                Group = Asset::FindMeshLodGroup(Name);
+                if (Version != 1 || !Group.has_value()) {
+                    Archive.SetError("Invalid mesh LOD group");
+                }
+            }
+        }
+
         /**
          * @brief 정적 메시의 볼록 충돌 형상을 바이너리로 직렬화합니다.
          * @details 정적 메시 에셋에서 메시 데이터 뒤에 붙는 섹션입니다. 이 섹션이 없는 이전 에셋은 경계 상자를 사용합니다.
@@ -1142,6 +1160,46 @@ namespace Asset {
 		: mContentRoot{std::filesystem::absolute(ContentRoot).lexically_normal()},
 		  mEngineContentRoot{Core::FilePath::GetEngineContentRoot()},
 		  mEngineShaderRoot{Core::FilePath::GetEngineShaderRoot()} {
+        LoadProjectMeshLodGroups();
+    }
+
+    void Asset::FAssetManager::LoadProjectMeshLodGroups() {
+        const std::filesystem::path Path{mContentRoot / "MeshLODGroups.json"};
+        std::error_code Code{};
+        if (!std::filesystem::is_regular_file(Path, Code)) {
+            return;
+        }
+
+        Serialization::FJsonArchive Archive{Core::EArchiveMode::Loading};
+        Uint32 Count{};
+        if (Archive.Load(Path) && Archive.BeginArray("Assignments", Count)) {
+            for (Uint32 Index{}; Index < Count && Archive.BeginObject(std::to_string(Index)); ++Index) {
+                Core::FString AssetPath{};
+                Core::FString GroupName{};
+                Archive.Serialize("Path", AssetPath);
+                Archive.Serialize("Group", GroupName);
+                Archive.EndObject();
+
+                const auto Group{Asset::FindMeshLodGroup(GroupName)};
+                const Core::FString Key{GetAssetLookupKey(Core::FilePath::FromUtf8(AssetPath))};
+                if (!Group.has_value() || Key.empty() || !Key.ends_with(".masset") || !mProjectMeshLodGroups.emplace(Key, *Group).second) {
+                    Archive.SetError("Invalid or duplicate LOD group assignment: " + AssetPath);
+                }
+            }
+
+            Archive.EndArray();
+        }
+
+        if (Archive.HasError()) {
+            mProjectMeshLodGroups.clear();
+            Core::ErrorHandler::Report("Asset", "MeshLODGroups.json: " + Archive.GetError(), Core::ErrorHandler::EErrorLevel::Warning);
+        }
+    }
+
+    Asset::EMeshLodGroup Asset::FAssetManager::FindProjectMeshLodGroup(const Core::FString& Key) const {
+        const auto Found{mProjectMeshLodGroups.find(Key)};
+
+        return Found != mProjectMeshLodGroups.end() ? Found->second : Asset::EMeshLodGroup::Auto;
     }
 
     /**
@@ -2209,6 +2267,8 @@ namespace Asset {
             SerializeCollision(Archive, ConvexElems, SimpleShapes);
         }
 
+        std::optional<Asset::EMeshLodGroup> LodGroup{};
+        SerializeMeshLodGroup(Archive, LodGroup);
         auto Mesh{CoreUObject::NewObject<Asset::UStaticMesh>()};
 
         // 메시 데이터를 설정하면 충돌 형상이 지워지므로 충돌 형상은 그 뒤에 설정합니다.
@@ -2222,6 +2282,7 @@ namespace Asset {
             return nullptr;
         }
 
+        Mesh->ConfigureLodGroup(FindProjectMeshLodGroup(Key), LodGroup);
         Asset::UStaticMesh* Result{Mesh.get()};
 
         Mesh->SetName(Core::FilePath::ToUtf8(ResolvedPath.stem()));
@@ -2280,6 +2341,8 @@ namespace Asset {
             Mesh->SerializeClothingData(Archive);
         }
 
+        std::optional<Asset::EMeshLodGroup> LodGroup{};
+        SerializeMeshLodGroup(Archive, LodGroup);
         if (Archive.HasError() || Archive.GetRemainingBytes() != 0) {
             Error = Archive.HasError() ? Archive.GetError() : "Invalid skeletal mesh asset data";
 
@@ -2307,6 +2370,7 @@ namespace Asset {
             return nullptr;
         }
 
+        Mesh->GetGeometry()->ConfigureLodGroup(FindProjectMeshLodGroup(Key), LodGroup);
         Asset::USkeletalMesh* Result{Mesh.get()};
 
         Mesh->SetName(Core::FilePath::ToUtf8(ResolvedPath.stem()));
@@ -2595,6 +2659,8 @@ namespace Asset {
 
         SerializeMesh(Archive, Data);
         SerializeCollision(Archive, ConvexElems, SimpleShapes);
+        auto LodGroup{Mesh.GetLodGroupOverride()};
+        SerializeMeshLodGroup(Archive, LodGroup);
 
         if (Archive.HasError()) {
             Error = Archive.GetError();
@@ -2641,6 +2707,8 @@ namespace Asset {
 
         // 저장은 메시를 바꾸지 않지만 직렬화 함수가 읽기와 쓰기를 함께 하므로 const를 풉니다.
         const_cast<Asset::USkeletalMesh&>(Mesh).SerializeClothingData(Archive);
+        auto LodGroup{Mesh.GetGeometry()->GetLodGroupOverride()};
+        SerializeMeshLodGroup(Archive, LodGroup);
 
         if (Archive.HasError()) {
             Error = Archive.GetError();

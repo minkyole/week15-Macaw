@@ -73,17 +73,19 @@ namespace Renderer {
     }
 
     /**
-     * @brief 단순화 오차가 카메라 화면에서 1픽셀 이하인 가장 거친 LOD를 고릅니다.
+     * @brief 그룹의 화면 오차 범위에 들어오는 가장 거친 LOD를 고릅니다.
      */
     Index_t Renderer::FMeshPass::SelectLod(const Renderer::FScenePrimitive& Primitive, const Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family) const {
-        // 언리얼 기본값(MeshReductionSettings.cpp:13의 PixelError 8, 1080p 기준)보다 엄격하게 실제 해상도에서 1픽셀만 허용해 화면 차이를 거의 없앱니다.
-        constexpr float AllowedPixelError{1.0f};
-
         const Uint32 LodCount{Mesh.GetLodCount()};
+        if (Family.mForcedMeshLod != InvalidIndex) {
+            return std::min<Index_t>(Family.mForcedMeshLod, LodCount - 1);
+        }
+
         if (LodCount <= 1 || mRenderer == nullptr || !mRenderer->IsMeshLodEnabled()) {
             return 0;
         }
 
+        const float AllowedPixelError{Asset::GetMeshLodPreset(Mesh.GetLodGroup()).mPixelError};
         const Engine::FSceneView& View{Family.mView};
         const FBox& Bounds{Primitive.mProxy->mBounds};
         const FVector Center{(Bounds.mMinimum + Bounds.mMaximum) * 0.5f};

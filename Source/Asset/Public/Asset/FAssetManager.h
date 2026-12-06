@@ -42,6 +42,7 @@ namespace Asset {
     class FDeferredAssetLoad;
     class FMaterialFile;
     class UStaticMesh;
+    enum class EMeshLodGroup;
     class USkeletalMesh;
     class USkeleton;
     class UTexture2D;
@@ -583,6 +584,8 @@ namespace Asset {
     private:
 
         Core::FString GetAssetLookupKey(const std::filesystem::path& Path) const;
+        void LoadProjectMeshLodGroups();
+        Asset::EMeshLodGroup FindProjectMeshLodGroup(const Core::FString& Key) const;
         CoreUObject::UObject* FindLoadedAsset(const Core::FString& Path, const CoreUObject::UClass* ExpectedClass) const;
         CoreUObject::UObject* FindLoadedAsset(const std::filesystem::path& Path, const CoreUObject::UClass* ExpectedClass) const;
         CoreUObject::UObject* FindLoadedAssetByKey(const Core::FString& Key, const CoreUObject::UClass* ExpectedClass) const;
@@ -630,6 +633,7 @@ namespace Asset {
          * @brief 에셋 접근을 제한하는 프로젝트 콘텐츠 폴더의 절대 경로입니다.
          */
         std::filesystem::path mContentRoot{};
+        Core::TMap<Core::FString, Asset::EMeshLodGroup> mProjectMeshLodGroups{};
         std::filesystem::path mEngineContentRoot{};
         std::filesystem::path mEngineShaderRoot{};
         std::function<void(const std::filesystem::path&, Asset::EAssetType)> mAssetSaved{};
