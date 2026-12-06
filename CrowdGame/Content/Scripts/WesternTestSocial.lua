@@ -16,7 +16,6 @@ local ClipDurations = {
     ["Sit To Stand"] = 2.2666666666666666,
     ["Sitting Drinking"] = 15.2,
     ["Looking Through Files Low"] = 14.4,
-    ["Looking Around"] = 6.466666666666667,
     ["Look Over Shoulder"] = 3.7666666666666666,
     ["Arm Stretching"] = 8.866666666666667,
     ["Wiping Sweat"] = 2.6333333333333333,
@@ -64,7 +63,6 @@ local SustainedClips = {
     ["Typing"] = true,
     ["Holding Idle"] = true,
     ["Male Standing Pose"] = true,
-    ["Looking Around"] = true,
     ["Look Over Shoulder"] = true,
     ["Talking"] = true,
 }
@@ -122,8 +120,8 @@ local Configurations = {
     }},
     Piano = {Roles = {
         {Clip("Piano Playing", 8), Clip("Sit To Stand", 2.27)},
-        {Wait(2.24), Clip("Looking Around", 4), Clip("Clapping", 3)},
-        {Wait(3), Clip("Looking Around", 4), Clip("Head Nod Yes", 2.6)},
+        {Wait(2.24), Clip("Male Standing Pose", 4), Clip("Clapping", 3)},
+        {Wait(3), Clip("Male Standing Pose", 4), Clip("Head Nod Yes", 2.6)},
     }, Recovery = StandUp, Audience = true},
     Scale = {Roles = {
         {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
@@ -142,7 +140,7 @@ local Configurations = {
     }, Audience = true},
     Map = {Roles = {
         {Clip("Looking Through Files Low", 3.5), Clip("Pointing Gesture", 3)},
-        {Wait(3.5), Clip("Looking Around", 3)},
+        {Wait(3.5), Clip("Male Standing Pose", 3)},
         {Wait(3.5), Clip("Head Nod Yes", 2.6)},
     }, Audience = true},
     Clock = {Roles = {
@@ -364,8 +362,8 @@ local function EndSession(Session, Cancelled, Reason)
     if not Cancelled then After(Session) end
 end
 
-local function Invite(Leader, Base, Config, Dispatched, PlayerRequested)
-    local Status = Town.FacilityStatus(Base)
+local function Invite(Leader, Base, Config, Dispatched, PlayerRequested, Preview)
+    local Status = not Preview and Town.FacilityStatus(Base)
     local CanTake = PlayerRequested and Town.CanPlayerTakeFacility(Leader, Base)
     if not CanTake and (Base.User and Base.User ~= Leader or Base.ReservedFor and Base.ReservedFor ~= Leader) then
         return nil, Status
@@ -378,6 +376,7 @@ local function Invite(Leader, Base, Config, Dispatched, PlayerRequested)
     end
     local Partners = NearestPartners(Leader, Base.Position, #Config.Roles - 1, ReplacedSession)
     if #Partners < #Config.Roles - 1 then return nil, "PartnerUnavailable" end
+    if Preview then return Base end
     if CanTake then
         local ReturningPartners = {}
         for _, Partner in ipairs(Partners) do
@@ -445,32 +444,34 @@ function BeginPlay()
     Social = {TableDirty = true}
     Town.Social = Social
 
-    function Social.Select(Entry, Target, PlayerRequested)
+    function Social.Select(Entry, Target, PlayerRequested, Preview)
         if Entry.WesternRecovery then return Entry.WesternRecovery end
         if Entry.WesternSocial then return Entry.WesternSocial.Slot end
         local Route = Entry.WesternSocialRoute
         if Route and Route[1] then return Route[1] end
         if not Target then return nil end
         local Config = Configurations[Target.Id]
-        if Config then return Invite(Entry, Target, Config, false, PlayerRequested) end
+        if Config then return Invite(Entry, Target, Config, false, PlayerRequested, Preview) end
         if Target.Id == "Rest" and Target.User and Target.User ~= Entry
             and not (PlayerRequested and Town.CanPlayerTakeFacility(Entry, Target)) then
-            Social.RestSpots = Social.RestSpots or {}
+            local RestSpots = Social.RestSpots or {}
+            if not Preview then Social.RestSpots = RestSpots end
             for Index, Offset in ipairs({{0, 2}, {0, -2}, {-1.6, 0}}) do
-                local Spot = Social.RestSpots[Index]
+                local Spot = RestSpots[Index]
                 if not Spot then
                     Spot = Point("LeanRest_" .. Index, LocalPoint(Target, Offset[1], Offset[2]),
                         Target.Rotation, {Clip("Leaning", 3.34)})
-                    Social.RestSpots[Index] = Spot
+                    if not Preview then RestSpots[Index] = Spot end
                 end
                 if not Spot.User then return Spot end
             end
             return nil, "NoFreeSeat"
         end
         if Target.Id == "Stock" and Town.Facilities.Bottle.User then
-            Social.AlternateShelf = Social.AlternateShelf or Point("StockSide",
+            local Spot = Social.AlternateShelf or Point("StockSide",
                 LocalPoint(Target, 0, 1.4), Target.Rotation, Target.Phases)
-            return Social.AlternateShelf
+            if not Preview then Social.AlternateShelf = Spot end
+            return Spot
         end
         if Target.Id == "WipeTable" and (Social.TableSession or not Social.TableDirty) then
             for _, Id in ipairs({"Order", "Cards", "Serve"}) do
@@ -483,7 +484,7 @@ function BeginPlay()
             end
             return nil, "TableBusy"
         end
-        if Target.Id == "ChickenWait" and Town.Clock < Social.ChickenUntil then
+        if not Preview and Target.Id == "ChickenWait" and Town.Clock < Social.ChickenUntil then
             Target.Duration = math.max(1, Social.ChickenUntil - Town.Clock)
         end
         return Target

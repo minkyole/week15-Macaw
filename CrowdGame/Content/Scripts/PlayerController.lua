@@ -1121,11 +1121,10 @@ local function DrawAbilities(Entry)
     end
 end
 
--- 가까이(이용 거리 안)에 있는 시설 동작의 이름입니다. E를 눌렀을 때와 같은 Game.NearbyFacility로 찾습니다. 없으면 nil.
-local function NearbyFacilityLabel()
-    if NetMode == "Client" then return NetworkView.Facility end
-    local Found = Game.NearbyFacility(State.mEntry)
-    return Found and (Found.Label or "같은 동작 하기")
+-- 가까이 있는 시설을 지금 사용할 수 있는지 확인합니다.
+local function HasNearbyFacility()
+    if NetMode == "Client" then return NetworkView.Facility ~= nil end
+    return Game.NearbyFacility(State.mEntry) ~= nil
 end
 
 local function DrawBottom(Entry)
@@ -1143,21 +1142,14 @@ local function DrawBottom(Entry)
     end
 end
 
--- 하이더가 시설 가까이(Config.FacilityRange) 오면 화면 가운데 아래에 "[E] 물 주기" 안내를 띄웁니다.
--- 판정은 E를 눌렀을 때와 같은 거리·빈자리 조건이라, 안내가 보이면 E가 반드시 통합니다.
+-- 하이더가 시설을 이용할 수 있을 때 화면 아래에 안내를 표시합니다.
 local function DrawFacilityPrompt(Entry)
+    if Shared.Western then return end
     if Entry.Role ~= "Hider" or State.mAction == "Facility" or Game.IsDown(Entry) or State.mEmoteMenu then
         return
     end
-    local Label = NearbyFacilityLabel()
-    if Label == nil then
-        return
-    end
-    local Size, Y = 24, 150
-    local Width = TextWidth(Label, Size) + 90
-    PillText("UsePrompt", Label, {AnchorY = 0.5, X = 22, Y = Y, Size = Size, H = 52, Color = Cream, Z = 6})
-    Img("UsePromptKey", "KeyBadge", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Height = 46, Z = 9})
-    Txt("UsePromptKeyText", ControlHint("E", Key.E), {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Size = 22, Color = Gold, Z = 10})
+    if not HasNearbyFacility() then return end
+    PillText("UsePrompt", "상호작용", {AnchorY = 0.5, X = 22, Y = 150, Size = 24, H = 52, Color = Cream, Z = 6})
 end
 
 local function DrawWarnings(Entry, Step)

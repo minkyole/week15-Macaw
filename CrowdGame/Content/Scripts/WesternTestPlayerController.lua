@@ -1075,18 +1075,15 @@ local function DrawAbilities(Entry)
     end
 end
 
--- 가까이(이용 거리 안)에 있는 시설 동작의 이름입니다. E를 눌렀을 때와 같은 Game.NearbyFacility로 찾습니다. 없으면 nil.
-local function NearbyFacilityLabel()
-    if NetMode == "Client" then return NetworkView.Facility end
-    local Found = Game.NearbyFacility(State.mEntry)
-    return Found and (Found.Label or "같은 동작 하기")
+local function HasNearbyFacility()
+    if NetMode == "Client" then return NetworkView.Facility ~= nil end
+    return Game.NearbyFacility(State.mEntry) ~= nil
 end
 
 local function DrawBottom(Entry)
+    if Shared.Western then return end
     local Keys
-    if Shared.Western then
-        Keys = {"E 상호작용 / 취소", "이동하면 취소"}
-    elseif Entry.Role == "Hunter" then
+    if Entry.Role == "Hunter" then
         Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Tab 점수판"}
         if NetMode ~= "Client" and not State.mGunOut then table.insert(Keys, 3, "Alt 둘러보기") end
     elseif Entry.Role == "Hider" then
@@ -1099,22 +1096,13 @@ local function DrawBottom(Entry)
     end
 end
 
--- 하이더가 시설 가까이(Config.FacilityRange) 오면 화면 가운데 아래에 "[E] 물 주기" 안내를 띄웁니다.
--- 판정은 E를 눌렀을 때와 같은 거리·빈자리 조건이라, 안내가 보이면 E가 반드시 통합니다.
 local function DrawFacilityPrompt(Entry)
     if Shared.Western then return end
     if Entry.Role ~= "Hider" or State.mAction == "Facility" or Game.IsDown(Entry) or State.mEmoteMenu then
         return
     end
-    local Label = NearbyFacilityLabel()
-    if Label == nil then
-        return
-    end
-    local Size, Y = 24, 150
-    local Width = TextWidth(Label, Size) + 90
-    PillText("UsePrompt", Label, {AnchorY = 0.5, X = 22, Y = Y, Size = Size, H = 52, Color = Cream, Z = 6})
-    Img("UsePromptKey", "KeyBadge", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Height = 46, Z = 9})
-    Txt("UsePromptKeyText", "E", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Size = 22, Color = Gold, Z = 10})
+    if not HasNearbyFacility() then return end
+    PillText("UsePrompt", "상호작용", {AnchorY = 0.5, X = 22, Y = 150, Size = 24, H = 52, Color = Cream, Z = 6})
 end
 
 local function DrawWarnings(Entry, Step)

@@ -915,6 +915,31 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     Actor["GetActorLocation"] = [](const FActorRef& Ref) {
         return Ref.Resolve().GetActorLocation();
     };
+    Actor["SweepLocation"] = [](const FActorRef& Ref, const FVector& Start, const FVector& End) {
+        if (!Start.IsFinite() || !End.IsFinite()) {
+            throw sol::error{"Invalid sweep location"};
+        }
+
+        auto& Owner{Ref.Resolve()};
+        const auto* Root{CoreUObject::Cast<UPrimitiveComponent>(Owner.GetRootComponent())};
+        const FVector Delta{End - Start};
+        Engine::FHitResult Hit{};
+        Hit.Init(Start, End);
+        if (Root != nullptr && !Delta.IsNearlyZero()) {
+            const PhysicsRuntime::FIgnoreBodyPredicate IgnoreOwnActor{[&Owner](const PhysicsRuntime::FBodyInstance& Body) {
+                const auto* Component{Body.GetOwnerComponent()};
+                return Component != nullptr && Component->GetOwner() == &Owner;
+            }};
+            PhysicsRuntime::FBodySweepHit SweepHit{};
+            if (Root->GetBodyInstance().Sweep(Delta, SweepHit, IgnoreOwnActor, Start - Owner.GetActorLocation())) {
+                Hit.mBlockingHit = true;
+                Hit.mStartPenetrating = SweepHit.mStartPenetrating;
+                Hit.mDistance = SweepHit.mDistance;
+                Hit.mNormal = SweepHit.mImpactNormal;
+            }
+        }
+        return Hit;
+    };
     Actor["SetActorLocation"] = [](const FActorRef& Ref, const FVector& NewLocation, sol::optional<bool> Sweep) {
         if (!NewLocation.IsFinite()) {
             throw sol::error{"Invalid actor location"};

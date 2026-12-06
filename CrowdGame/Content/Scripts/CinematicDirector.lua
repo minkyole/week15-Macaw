@@ -261,7 +261,7 @@ end
 local function Build()
     if World.PreloadAnimation then World.PreloadAnimation(GuardAim) end
     for _, Name in ipairs({"Typing", "Sitting Talking", "Gaming", "Cheering While Sitting", "Standing Idle", "Running",
-        "Walking", "Talking", "Clapping", "Looking Around", "Pointing Gesture", "Inspecting", "Texting While Standing",
+        "Walking", "Talking", "Clapping", "Pointing Gesture", "Inspecting", "Texting While Standing",
         "Sitting Dazed", "Standing Aim Idle 01", "Cheering", "Sitting Disbelief"}) do
         if World.PreloadAnimation then World.PreloadAnimation("Animations/Mixamo/" .. Name .. ".masset") end
     end
@@ -375,9 +375,9 @@ local function Enter(Line, Index, Where)
     local Action = Line and Line.Action
     for ID, P in pairs(Cast) do
         if P.Coach then
-            Play(P, Where == "West" and "Walking" or (Line and Line.Speaker == ID) and "Pointing Gesture" or Action == "Inspect" and "Looking Around" or "Standing Idle")
+            Play(P, Where == "West" and "Walking" or (Line and Line.Speaker == ID) and "Pointing Gesture" or "Standing Idle")
         elseif Where == "West" then
-            Play(P, Action == "Escape" and "Running" or Action == "CoachArrival" and "Looking Around"
+            Play(P, Action == "Escape" and "Running" or Action == "CoachArrival" and "Standing Idle"
                 or ({A = "Texting While Standing", B = "Talking", C = "Clapping", D = "Standing Idle"})[ID])
         else
             local Talking = Line and Line.Speaker == ID
