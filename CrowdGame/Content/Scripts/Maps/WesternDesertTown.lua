@@ -755,6 +755,28 @@ local function CanReachPlayerPose(Start, Destination)
         and Town.TracePlayerNavigation(Destination, Destination, 0.45) == 1
 end
 
+-- 시설 마커 높이가 실제 바닥과 다를 수 있어(현관 높이에 놓인 마커 등), 캡슐을 마커 위에서 아래로 스윕해 실제 바닥에 세웁니다.
+-- 처마·지붕 아래에서 높이 띄우면 캡슐이 구조물에 박혀 스윕이 실패하므로, 마커 높이부터 조금씩만 올려 박히지 않는 높이를 찾습니다.
+-- 그래도 바닥을 못 찾으면 지형 높이(World.GroundPoint), 그것도 없으면 마커 높이를 씁니다.
+local FloorProbeLifts, FloorProbeDrop = {0, 0.1, 0.25, 0.5}, 2.5
+local function FloorUnder(Actor, Location)
+    local Original = Actor:GetActorLocation()
+    local Found = nil
+    for _, Lift in ipairs(FloorProbeLifts) do
+        Actor:SetActorLocation(Location + Vector.new(0, 0, Lift))
+        local _, Hit = Actor:AddActorWorldOffset(Vector.new(0, 0, -(Lift + FloorProbeDrop)), true)
+        if not Hit.StartPenetrating then
+            if Hit.BlockingHit and Hit.Normal.z >= 0.7 then Found = Actor:GetActorLocation() end
+            break
+        end
+    end
+    Actor:SetActorLocation(Original)
+    if Found then return Found end
+    local Ground = World.GroundPoint(Location)
+    if Ground then return Vector.new(Location.x, Location.y, Ground.z + PlayerCapsuleOffset.z) end
+    return Location
+end
+
 local function Allowed(Entry, FacilityRef)
     if Entry.Kind == "Player" and FacilityRef.Kind == "SpeechAudience" then
         return not FixedSpeechAudience[FacilityRef.Id]
@@ -926,6 +948,8 @@ function Town.Start(Entry)
 
     local PoseValue = Entry.Actor:GetActorTransform()
     local Destination = Job.Facility.Position + PlayerCapsuleOffset
+    -- 의자는 ApplySeatPose가 마커 높이 기준으로 맞추므로 그대로 둡니다.
+    if not Job.Facility.SeatTop then Destination = FloorUnder(Entry.Actor, Destination) end
     if Entry.Kind ~= "Player" or CanReachPlayerPose(PoseValue.Location, Destination) then
         PoseValue.Location = Destination
     elseif Job.Facility.SeatTop then
