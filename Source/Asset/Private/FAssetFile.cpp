@@ -9,9 +9,11 @@
 #include "Core/FilePath.h"
 #include "Core/LoadingStatus.h"
 #include "Core/Types.h"
+#include "FAssetPayloadReader.h"
 
+#include <zstd.h>
 #include <algorithm>
-#include <fstream>
+#include <memory>
 
 namespace Asset {
 
@@ -30,6 +32,7 @@ namespace Asset {
         constexpr Uint32 InitialAssetVersion{1};
         constexpr Uint32 GuidAssetVersion{2};
         constexpr Uint32 ThumbnailAssetVersion{3};
+        constexpr Uint32 CompressedAssetVersion{4};
 
         /**
          * @brief 에셋 파일에서 허용하는 최대 페이로드 바이트 수입니다.
@@ -37,6 +40,8 @@ namespace Asset {
         constexpr Uint64 MaximumPayload{512ULL * 1024 * 1024};
         constexpr Uint32 MaximumThumbnail{1024 * 1024};
         constexpr Uint64 MaximumRedirectorPayload{128 * 1024};
+        constexpr std::size_t PayloadChunkSize{256 * 1024};
+        constexpr Uint64 MaximumStoredPayload{MaximumPayload / PayloadChunkSize * (sizeof(Uint32) + ZSTD_COMPRESSBOUND(PayloadChunkSize))};
 
         /**
          * @brief 페이로드 앞에 저장하는 에셋 헤더의 바이트 수입니다.
@@ -44,95 +49,156 @@ namespace Asset {
         constexpr Uint64 HeaderSize{24};
         constexpr Uint64 GuidHeaderSize{HeaderSize + 16};
         constexpr Uint64 ThumbnailHeaderSize{GuidHeaderSize + sizeof(Uint32)};
+        constexpr Uint64 CompressedHeaderSize{ThumbnailHeaderSize + sizeof(Uint64)};
+
+        struct FAssetHeader {
+            Uint32 mVersion{};
+            Asset::EAssetType mType{};
+            Uint64 mSize{};
+            Core::FGuid mGuid{Core::FGuid::Null()};
+            Uint32 mThumbnailSize{};
+            Uint64 mStoredSize{};
+        };
 
         bool IsValidAssetType(Asset::EAssetType Type) {
             return Type >= Asset::EAssetType::Scene && Type <= Asset::EAssetType::StateTree;
+        }
+
+        std::size_t GetChunkCount(Uint64 Size) {
+            return static_cast<std::size_t>((Size + PayloadChunkSize - 1) / PayloadChunkSize);
         }
 
         /**
          * @brief 에셋 파일을 열고 매직·버전·종류·데이터 크기를 검증합니다.
          * @param[in] Path 열 에셋 파일의 경로입니다.
          * @param[in,out] Input 검증할 에셋 파일을 열고 헤더를 읽을 입력 스트림입니다.
-         * @param[out] Type 에셋 파일에 기록하거나 검사할 종류입니다.
-         * @param[out] Size 처리할 데이터의 바이트 수입니다.
+         * @param[out] Header 읽을 에셋의 헤더입니다.
          * @param[out] Error 실패 원인을 받을 오류 문자열입니다.
          * @return 요청한 처리를 완료하면 true, 실패하면 false입니다.
          */
-        bool ReadHeader(const std::filesystem::path& Path, std::ifstream& Input, Asset::EAssetType& Type, Uint64& Size, Core::FGuid& Guid, Uint32& ThumbnailSize, Core::FString& Error, Uint32* FileVersion = nullptr) {
+        bool ReadHeader(const std::filesystem::path& Path, std::ifstream& Input, FAssetHeader& Header, Core::FString& Error) {
             Error.clear();
-            Guid = Core::FGuid::Null();
-            ThumbnailSize = 0;
-
-            std::error_code Code{};
-            const Uint64 FileSize{std::filesystem::file_size(Path, Code)};
-
-            if (Code || Core::FilePath::ToLowerExtension(Path) != L".masset" || FileSize < HeaderSize || FileSize > ThumbnailHeaderSize + MaximumPayload + MaximumThumbnail) {
+            if (Core::FilePath::ToLowerExtension(Path) != L".masset") {
                 Error = "Cannot read asset file or invalid asset size";
-
                 return false;
             }
 
-            Input.open(Path, std::ios::binary);
+            Input.open(Path, std::ios::binary | std::ios::ate);
+            const Uint64 FileSize{static_cast<Uint64>(Input.tellg())};
+            if (!Input || FileSize < HeaderSize || FileSize > CompressedHeaderSize + MaximumStoredPayload + MaximumThumbnail) {
+                Error = "Cannot read asset file or invalid asset size";
+                return false;
+            }
 
+            Input.seekg(0);
             Core::TStaticArray<char, 8> Magic{};
-            Uint32 Version{};
             Uint32 TypeValue{};
 
             Input.read(Magic.data(), Magic.size());
-            Input.read(reinterpret_cast<char*>(&Version), sizeof(Version));
+            Input.read(reinterpret_cast<char*>(&Header.mVersion), sizeof(Header.mVersion));
             Input.read(reinterpret_cast<char*>(&TypeValue), sizeof(TypeValue));
-            Input.read(reinterpret_cast<char*>(&Size), sizeof(Size));
+            Input.read(reinterpret_cast<char*>(&Header.mSize), sizeof(Header.mSize));
 
-            if (Version == GuidAssetVersion || Version == ThumbnailAssetVersion) {
-                Input.read(reinterpret_cast<char*>(Guid.mBytes.data()), Guid.mBytes.size());
-            }
-
-            if (Version == ThumbnailAssetVersion) {
-                Input.read(reinterpret_cast<char*>(&ThumbnailSize), sizeof(ThumbnailSize));
-            }
-
-            const bool ValidVersion{Version == InitialAssetVersion || Version == GuidAssetVersion || Version == ThumbnailAssetVersion};
-            const Uint64 ActualHeaderSize{Version == ThumbnailAssetVersion ? ThumbnailHeaderSize : Version == GuidAssetVersion ? GuidHeaderSize : HeaderSize};
-            const bool InvalidRedirector{TypeValue == static_cast<Uint32>(Asset::EAssetType::Redirector) && (Size > MaximumRedirectorPayload || Guid.IsValid() || ThumbnailSize != 0)};
-
-            const auto StoredType{static_cast<Asset::EAssetType>(TypeValue)};
-            const bool InvalidType{!IsValidAssetType(StoredType)};
-            if (!Input || Magic != AssetMagic || !ValidVersion || InvalidType || InvalidRedirector || (Version == GuidAssetVersion && !Guid.IsValid()) || Size == 0 || Size > MaximumPayload || ThumbnailSize > MaximumThumbnail || FileSize != ActualHeaderSize + Size + ThumbnailSize) {
+            if (!Input || Magic != AssetMagic || Header.mVersion < InitialAssetVersion || Header.mVersion > CompressedAssetVersion || Header.mSize == 0 || Header.mSize > MaximumPayload) {
                 Error = "Invalid asset header, version or type";
-                Guid = Core::FGuid::Null();
-
                 return false;
             }
 
-            Type = StoredType;
-            if (FileVersion != nullptr) {
-                *FileVersion = Version;
+            if (Header.mVersion >= GuidAssetVersion) {
+                Input.read(reinterpret_cast<char*>(Header.mGuid.mBytes.data()), Header.mGuid.mBytes.size());
+            }
+
+            if (Header.mVersion >= ThumbnailAssetVersion) {
+                Input.read(reinterpret_cast<char*>(&Header.mThumbnailSize), sizeof(Header.mThumbnailSize));
+            }
+
+            Header.mStoredSize = Header.mSize;
+            if (Header.mVersion == CompressedAssetVersion) {
+                Input.read(reinterpret_cast<char*>(&Header.mStoredSize), sizeof(Header.mStoredSize));
+            }
+
+            Header.mType = static_cast<Asset::EAssetType>(TypeValue);
+            const Uint64 ActualHeaderSize{static_cast<Uint64>(Input.tellg())};
+            const bool InvalidRedirector{Header.mType == Asset::EAssetType::Redirector && (Header.mSize > MaximumRedirectorPayload || Header.mGuid.IsValid() || Header.mThumbnailSize != 0)};
+            if (!Input || !IsValidAssetType(Header.mType) || InvalidRedirector || (Header.mVersion == GuidAssetVersion && !Header.mGuid.IsValid()) || Header.mStoredSize == 0 || Header.mStoredSize > MaximumStoredPayload || Header.mThumbnailSize > MaximumThumbnail || FileSize != ActualHeaderSize + Header.mStoredSize + Header.mThumbnailSize) {
+                Error = "Invalid asset header, version or type";
+                return false;
             }
 
             return true;
         }
 
-        void WriteHeader(std::ostream& Output, Asset::EAssetType Type, Uint64 Size, const Core::FGuid& Guid, Uint32 ThumbnailSize) {
-            const Uint32 TypeValue{static_cast<Uint32>(Type)};
+        void WriteHeader(std::ostream& Output, const FAssetHeader& Header) {
+            const Uint32 TypeValue{static_cast<Uint32>(Header.mType)};
             Output.write(AssetMagic.data(), AssetMagic.size());
-            Output.write(reinterpret_cast<const char*>(&ThumbnailAssetVersion), sizeof(ThumbnailAssetVersion));
+            Output.write(reinterpret_cast<const char*>(&Header.mVersion), sizeof(Header.mVersion));
             Output.write(reinterpret_cast<const char*>(&TypeValue), sizeof(TypeValue));
-            Output.write(reinterpret_cast<const char*>(&Size), sizeof(Size));
-            Output.write(reinterpret_cast<const char*>(Guid.mBytes.data()), Guid.mBytes.size());
-            Output.write(reinterpret_cast<const char*>(&ThumbnailSize), sizeof(ThumbnailSize));
+            Output.write(reinterpret_cast<const char*>(&Header.mSize), sizeof(Header.mSize));
+            Output.write(reinterpret_cast<const char*>(Header.mGuid.mBytes.data()), Header.mGuid.mBytes.size());
+            Output.write(reinterpret_cast<const char*>(&Header.mThumbnailSize), sizeof(Header.mThumbnailSize));
+
+            if (Header.mVersion == CompressedAssetVersion) {
+                Output.write(reinterpret_cast<const char*>(&Header.mStoredSize), sizeof(Header.mStoredSize));
+            }
         }
 
-        bool RewriteAssetFile(const std::filesystem::path& Path, std::ifstream& Input, Asset::EAssetType Type, Uint64 Size, const Core::FGuid& Guid, std::span<const Uint8> Thumbnail, std::filesystem::file_time_type SavedTime, Core::FString& Error) {
+        bool WriteCompressedPayload(std::ostream& Output, FAssetHeader& Header, std::span<const Uint8> Payload, Core::FString& Error) {
+            std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> Context{ZSTD_createCCtx(), ZSTD_freeCCtx};
+            if (!Context || ZSTD_isError(ZSTD_CCtx_setParameter(Context.get(), ZSTD_c_checksumFlag, 1))) {
+                Error = "Cannot initialize Zstandard compression";
+                return false;
+            }
+
+            Core::TArray<Uint32> ChunkSizes{};
+            ChunkSizes.resize(GetChunkCount(Payload.size()));
+            const auto TableSize{static_cast<std::streamsize>(ChunkSizes.size() * sizeof(Uint32))};
+            Output.seekp(static_cast<std::streamoff>(CompressedHeaderSize) + TableSize);
+
+            Core::TArray<Uint8> Compressed{};
+            Compressed.resize(ZSTD_compressBound(std::min(Payload.size(), PayloadChunkSize)));
+            Header.mStoredSize = static_cast<Uint64>(TableSize);
+
+            for (Uint32& ChunkSize : ChunkSizes) {
+                const auto Chunk{Payload.first(std::min(Payload.size(), PayloadChunkSize))};
+                const std::size_t StoredSize{ZSTD_compress2(Context.get(), Compressed.data(), Compressed.size(), Chunk.data(), Chunk.size())};
+                if (ZSTD_isError(StoredSize)) {
+                    Error = Core::FString{"Cannot compress asset payload: "} + ZSTD_getErrorName(StoredSize);
+                    return false;
+                }
+
+                if (!Output.write(reinterpret_cast<const char*>(Compressed.data()), static_cast<std::streamsize>(StoredSize))) {
+                    Error = "Cannot write compressed asset payload";
+                    return false;
+                }
+
+                ChunkSize = static_cast<Uint32>(StoredSize);
+                Header.mStoredSize += StoredSize;
+                Payload = Payload.subspan(Chunk.size());
+            }
+
+            Output.seekp(0);
+            WriteHeader(Output, Header);
+            if (!Output.write(reinterpret_cast<const char*>(ChunkSizes.data()), TableSize)) {
+                Error = "Cannot write compressed asset header";
+                return false;
+            }
+
+            return true;
+        }
+
+        bool RewriteAssetFile(const std::filesystem::path& Path, std::ifstream& Input, FAssetHeader Header, std::span<const Uint8> Thumbnail, std::filesystem::file_time_type SavedTime, Core::FString& Error) {
             Core::FAtomicFileWriter Writer{};
             if (!Writer.Open(Path, Error)) {
                 return false;
             }
 
+            Header.mVersion = std::max(Header.mVersion, ThumbnailAssetVersion);
+            Header.mThumbnailSize = static_cast<Uint32>(Thumbnail.size());
             std::ostream& Output{Writer.GetStream()};
-            WriteHeader(Output, Type, Size, Guid, static_cast<Uint32>(Thumbnail.size()));
+            WriteHeader(Output, Header);
 
             Core::TStaticArray<char, 64 * 1024> Buffer{};
-            for (Uint64 Remaining{Size}; Remaining != 0;) {
+            for (Uint64 Remaining{Header.mStoredSize}; Remaining != 0;) {
                 const Uint64 Bytes{std::min<Uint64>(Remaining, Buffer.size())};
                 const auto Count{static_cast<std::streamsize>(Bytes)};
                 if (!Input.read(Buffer.data(), Count) || !Output.write(Buffer.data(), Count)) {
@@ -158,6 +224,135 @@ namespace Asset {
         }
     }
 
+    bool FAssetPayloadReader::OpenAsset(const std::filesystem::path& Path, Asset::EAssetType& Type, Core::FGuid& Guid, Core::FString& Error) {
+        Reset();
+        Guid = Core::FGuid::Null();
+
+        FAssetHeader Header{};
+        if (!ReadHeader(Path, mInput, Header, Error)) {
+            return false;
+        }
+
+        mPayloadOffset = static_cast<Uint64>(mInput.tellg());
+        if (Header.mVersion == CompressedAssetVersion) {
+            const std::size_t ChunkCount{GetChunkCount(Header.mSize)};
+            Core::TArray<Uint32> ChunkSizes{};
+            ChunkSizes.resize(ChunkCount);
+            const Uint64 TableSize{ChunkSizes.size() * sizeof(Uint32)};
+            if (Header.mStoredSize <= TableSize || !mInput.read(reinterpret_cast<char*>(ChunkSizes.data()), static_cast<std::streamsize>(TableSize))) {
+                Error = "Invalid compressed asset chunk table";
+                return false;
+            }
+
+            mChunkOffsets.reserve(ChunkCount + 1);
+            Uint64 StoredOffset{TableSize};
+            Uint64 Remaining{Header.mSize};
+            for (const Uint32 ChunkSize : ChunkSizes) {
+                const Uint64 DecodedSize{std::min<Uint64>(Remaining, PayloadChunkSize)};
+                if (ChunkSize == 0 || ChunkSize > ZSTD_compressBound(static_cast<std::size_t>(DecodedSize)) || ChunkSize > Header.mStoredSize - StoredOffset) {
+                    Error = "Invalid compressed asset chunk size";
+                    return false;
+                }
+
+                mChunkOffsets.push_back(mPayloadOffset + StoredOffset);
+                StoredOffset += ChunkSize;
+                Remaining -= DecodedSize;
+            }
+
+            if (StoredOffset != Header.mStoredSize) {
+                Error = "Invalid compressed asset payload size";
+                return false;
+            }
+
+            mChunkOffsets.push_back(mPayloadOffset + StoredOffset);
+        }
+
+        mSize = Header.mSize;
+        Type = Header.mType;
+        Guid = Header.mGuid;
+        return true;
+    }
+
+    bool FAssetPayloadReader::OpenRaw(const std::filesystem::path& Path) {
+        Reset();
+        mInput.open(Path, std::ios::binary | std::ios::ate);
+        const Uint64 Size{static_cast<Uint64>(mInput.tellg())};
+        if (!mInput || Size == 0 || Size > MaximumPayload) {
+            return false;
+        }
+
+        mSize = Size;
+        return true;
+    }
+
+    Uint64 FAssetPayloadReader::GetSize() const {
+        return mSize;
+    }
+
+    bool FAssetPayloadReader::Read(Uint64 Offset, std::span<Uint8> Bytes) {
+        if (mSize == 0 || Offset > mSize || Bytes.size() > mSize - Offset) {
+            return false;
+        }
+
+        if (Bytes.empty()) {
+            return true;
+        }
+
+        if (mChunkOffsets.empty()) {
+            return ReadAt(mPayloadOffset + Offset, Bytes);
+        }
+
+        while (!Bytes.empty()) {
+            const auto ChunkIndex{static_cast<std::size_t>(Offset / PayloadChunkSize)};
+            const auto ChunkOffset{static_cast<std::size_t>(Offset % PayloadChunkSize)};
+            if (!ReadChunk(ChunkIndex)) {
+                return false;
+            }
+
+            const std::size_t Count{std::min(Bytes.size(), mDecodedChunk.size() - ChunkOffset)};
+            std::copy_n(mDecodedChunk.data() + ChunkOffset, Count, Bytes.data());
+            Bytes = Bytes.subspan(Count);
+            Offset += Count;
+        }
+
+        return true;
+    }
+
+    void FAssetPayloadReader::Reset() {
+        mInput = std::ifstream{};
+        mSize = 0;
+        mPayloadOffset = 0;
+        mChunkOffsets.clear();
+        mCachedChunkOffset = 0;
+    }
+
+    bool FAssetPayloadReader::ReadAt(Uint64 Offset, std::span<Uint8> Bytes) {
+        mInput.seekg(static_cast<std::streamoff>(Offset));
+        return static_cast<bool>(mInput.read(reinterpret_cast<char*>(Bytes.data()), static_cast<std::streamsize>(Bytes.size())));
+    }
+
+    bool FAssetPayloadReader::ReadChunk(std::size_t ChunkIndex) {
+        const Uint64 Offset{mChunkOffsets[ChunkIndex]};
+        if (mCachedChunkOffset == Offset) {
+            return true;
+        }
+
+        mCachedChunkOffset = 0;
+        mCompressedChunk.resize(static_cast<std::size_t>(mChunkOffsets[ChunkIndex + 1] - Offset));
+        const auto DecodedSize{static_cast<std::size_t>(std::min<Uint64>(PayloadChunkSize, mSize - ChunkIndex * PayloadChunkSize))};
+        if (!ReadAt(Offset, mCompressedChunk) || ZSTD_getFrameContentSize(mCompressedChunk.data(), mCompressedChunk.size()) != DecodedSize || ZSTD_findFrameCompressedSize(mCompressedChunk.data(), mCompressedChunk.size()) != mCompressedChunk.size()) {
+            return false;
+        }
+
+        mDecodedChunk.resize(DecodedSize);
+        if (ZSTD_decompress(mDecodedChunk.data(), mDecodedChunk.size(), mCompressedChunk.data(), mCompressedChunk.size()) != DecodedSize) {
+            return false;
+        }
+
+        mCachedChunkOffset = Offset;
+        return true;
+    }
+
     /**
      * @brief 에셋 파일 헤더를 검사하여 저장된 에셋 종류를 읽습니다.
      */
@@ -169,10 +364,15 @@ namespace Asset {
 
     bool FAssetFile::GetIdentity(const std::filesystem::path& Path, Asset::EAssetType& Type, Core::FGuid& Guid, Core::FString& Error) {
         std::ifstream Input{};
-        Uint64 Size{};
-        Uint32 ThumbnailSize{};
+        FAssetHeader Header{};
+        Guid = Core::FGuid::Null();
+        if (!ReadHeader(Path, Input, Header, Error)) {
+            return false;
+        }
 
-        return ReadHeader(Path, Input, Type, Size, Guid, ThumbnailSize, Error);
+        Type = Header.mType;
+        Guid = Header.mGuid;
+        return true;
     }
 
     /**
@@ -214,13 +414,10 @@ namespace Asset {
             return false;
         }
 
-        const Uint64 Size{Payload.size()};
         const Core::FGuid Identity{Guid.IsValid() ? Guid : ExistingGuid};
-        std::ostream& Output{Writer.GetStream()};
-        WriteHeader(Output, Type, Size, Identity, 0);
-        Output.write(reinterpret_cast<const char*>(Payload.data()), static_cast<std::streamsize>(Size));
+        FAssetHeader Header{CompressedAssetVersion, Type, Payload.size(), Identity, 0, 0};
 
-        return Writer.Commit(Error);
+        return WriteCompressedPayload(Writer.GetStream(), Header, Payload, Error) && Writer.Commit(Error);
     }
 
     Uint64 Asset::FAssetFile::GetMaximumPayloadSize() {
@@ -240,10 +437,8 @@ namespace Asset {
     }
 
     bool Asset::FAssetFile::ReadPayload(const std::filesystem::path& Path, Asset::EAssetType& Type, Core::FGuid& Guid, Core::TArray<Uint8>& Payload, Core::FString& Error, const Asset::EAssetType* ExpectedType) {
-        std::ifstream Input{};
-        Uint64 Size{};
-
-        if (!OpenPayload(Path, Input, Type, Guid, Size, Error)) {
+        Asset::FAssetPayloadReader Reader{};
+        if (!Reader.OpenAsset(Path, Type, Guid, Error)) {
             return false;
         }
 
@@ -254,11 +449,9 @@ namespace Asset {
         }
 
         Core::TArray<Uint8> Candidate{};
-        Candidate.resize(static_cast<std::size_t>(Size));
-        Input.read(reinterpret_cast<char*>(Candidate.data()), static_cast<std::streamsize>(Size));
-
-        if (!Input) {
-            Error = "Truncated asset payload";
+        Candidate.resize(static_cast<std::size_t>(Reader.GetSize()));
+        if (!Reader.Read(0, Candidate)) {
+            Error = "Cannot read or decompress asset payload";
 
             return false;
         }
@@ -266,12 +459,6 @@ namespace Asset {
         Payload = std::move(Candidate);
 
         return true;
-    }
-
-    bool FAssetFile::OpenPayload(const std::filesystem::path& Path, std::ifstream& Input, Asset::EAssetType& Type, Core::FGuid& Guid, Uint64& Size, Core::FString& Error) {
-        Uint32 ThumbnailSize{};
-
-        return ReadHeader(Path, Input, Type, Size, Guid, ThumbnailSize, Error);
     }
 
     bool FAssetFile::Migrate(const std::filesystem::path& Path, Asset::EAssetType& Type, bool& Migrated, Core::FString& Error) {
@@ -285,39 +472,33 @@ namespace Asset {
         }
 
         std::ifstream Input{};
-        Uint64 Size{};
-        Core::FGuid Guid{Core::FGuid::Null()};
-        Uint32 ThumbnailSize{};
-        Uint32 Version{};
-
-        if (!ReadHeader(Path, Input, Type, Size, Guid, ThumbnailSize, Error, &Version)) {
+        FAssetHeader Header{};
+        if (!ReadHeader(Path, Input, Header, Error)) {
             return false;
         }
 
-        if (Version == ThumbnailAssetVersion) {
+        Type = Header.mType;
+        if (Header.mVersion >= ThumbnailAssetVersion) {
             return true;
         }
 
-        Migrated = RewriteAssetFile(Path, Input, Type, Size, Guid, {}, SavedTime, Error);
+        Migrated = RewriteAssetFile(Path, Input, Header, {}, SavedTime, Error);
         return Migrated;
     }
 
     bool FAssetFile::LoadThumbnail(const std::filesystem::path& Path, Asset::EAssetType Type, Core::TArray<Uint8>& Thumbnail) {
         std::ifstream Input{};
-        Asset::EAssetType ActualType{};
-        Uint64 Size{};
-        Core::FGuid Guid{Core::FGuid::Null()};
-        Uint32 ThumbnailSize{};
+        FAssetHeader Header{};
         Core::FString Error{};
 
-        if (!ReadHeader(Path, Input, ActualType, Size, Guid, ThumbnailSize, Error) || ActualType != Type || ThumbnailSize == 0) {
+        if (!ReadHeader(Path, Input, Header, Error) || Header.mType != Type || Header.mThumbnailSize == 0) {
             return false;
         }
 
         Core::TArray<Uint8> Candidate{};
-        Candidate.resize(ThumbnailSize);
-        Input.seekg(static_cast<std::streamoff>(Size), std::ios::cur);
-        Input.read(reinterpret_cast<char*>(Candidate.data()), static_cast<std::streamsize>(ThumbnailSize));
+        Candidate.resize(Header.mThumbnailSize);
+        Input.seekg(static_cast<std::streamoff>(Header.mStoredSize), std::ios::cur);
+        Input.read(reinterpret_cast<char*>(Candidate.data()), static_cast<std::streamsize>(Header.mThumbnailSize));
 
         if (!Input) {
             return false;
@@ -345,21 +526,18 @@ namespace Asset {
         }
 
         std::ifstream Input{};
-        Asset::EAssetType ActualType{};
-        Uint64 Size{};
-        Core::FGuid Guid{Core::FGuid::Null()};
-        Uint32 ExistingThumbnailSize{};
+        FAssetHeader Header{};
 
-        if (!ReadHeader(Path, Input, ActualType, Size, Guid, ExistingThumbnailSize, Error)) {
+        if (!ReadHeader(Path, Input, Header, Error)) {
             return false;
         }
 
-        if (ActualType != Type) {
+        if (Header.mType != Type) {
             Error = "The asset type does not match the thumbnail";
             return false;
         }
 
-        return RewriteAssetFile(Path, Input, Type, Size, Guid, Thumbnail, SavedTime, Error);
+        return RewriteAssetFile(Path, Input, Header, Thumbnail, SavedTime, Error);
     }
 
 }
