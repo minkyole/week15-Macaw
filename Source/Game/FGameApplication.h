@@ -131,6 +131,8 @@ namespace Game {
         void PollRoomBrowser();
         void ResetRoomConnection();
         void ShowLoadingFrame(const Core::FString& Message);
+        // 앱이 그리는 화면(메인화면, 로딩 화면)의 배경 음악입니다. 같은 곡이 이미 나오고 있으면 그대로 둡니다.
+        void PlayAppMusic(const char* Path, float Volume);
 
         /**
          * @brief 오류를 기록하고 오류 대화상자를 표시합니다.
@@ -194,6 +196,10 @@ namespace Game {
         std::optional<std::chrono::steady_clock::time_point> mCinematicWaitStart{}; ///< 시네마틱 로딩 화면을 띄우기 시작한 시각입니다.
         const Engine::UWorld* mCheckedWorld{}; ///< 시네마틱 씬인지 마지막으로 확인한 월드입니다.
         bool mIsCinematicWorld{};
+        const Engine::UWorld* mVisualReadyWorld{};
+        unsigned mVisualStableFrames{};
+        bool mVisualAssetsReady{};
+        bool mLocalLoadingPending{};
         Game::FClientSession mClientSession{};
         Core::FEditorPlayChannel mEditorChannel{};
         Core::FEditorPlayChannel::FWorldSnapshot mServerWorld{};

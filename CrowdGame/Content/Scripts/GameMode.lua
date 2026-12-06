@@ -243,14 +243,19 @@ Sound.Catalog = {
     SFX_Combat_Impact_Stone = {"Combat", 5, 0.8, 2, 40}, SFX_Combat_Impact_Metal = {"Combat", 5, 0.8, 2, 40},
     SFX_Horse_Call_Whistle = {"Horse", 2, 1.0, 4, 60},
     SFX_Tack_Saddle_Seat_Leather = {"Tack", 3, 0.6, 1.5, 15},
-    AMB_Desert_Wind_Calm_Loop = {"Ambience", 2, 0.3}, AMB_Desert_Wind_Gust = {"Ambience", 5, 0.35},
     AMB_Town_Day_Loop = {"Ambience", 2, 0.2}, AMB_Fire_Camp_Loop = {"Ambience", 2, 0.8, 1.5, 15},
     UI_Focus_Move = {"UI", 3, 0.5}, UI_Select_Confirm = {"UI", 3, 0.6}, UI_Back_Cancel = {"UI", 3, 0.5},
     UI_Action_Disabled = {"UI", 3, 0.55}, UI_Inventory_Open = {"UI", 2, 0.5}, UI_Item_Pickup = {"UI", 4, 0.6},
     UI_Item_Equip = {"UI", 3, 0.6}, UI_Quest_Accept = {"UI", 3, 0.6}, UI_Quest_Update = {"UI", 3, 0.6},
     UI_Quest_Complete = {"UI", 2, 0.7},
 }
-Sound.Music = "Audio/Music/MUS_Saloon_Piano_InWorld_01.wav"
+-- 배경 음악: 로비, 라운드 평소, 라운드 마지막 30초. {파일, 볼륨}
+Sound.Music = {
+    Lobby = {"Audio/Music/MUS_Lobby_01.mp3", 0.22},
+    Normal = {"Audio/Music/MUS_Game_Normal_01.mp3", 0.18},
+    Final = {"Audio/Music/MUS_Game_Final_01.mp3", 0.24},
+}
+Sound.FinalSeconds = 30
 
 local CanHear = NetMode ~= "DedicatedServer" and Audio ~= nil
 
@@ -360,13 +365,28 @@ function Sound.TickFootsteps(DeltaTime, Actors, Listener)
     end
 end
 
--- 사막 바람·마을 소리와 음악을 깔고, 가끔 돌풍을 냅니다. 시설 모닥불에는 불 소리를 붙입니다.
+-- 지금 상황에 맞는 배경 음악을 고릅니다. 바뀔 때만 다시 틉니다.
+function Sound.UpdateMusic()
+    if not CanHear or not Audio.PlayMusic then return end
+    local Round = Shared.Round or {}
+    local Name = "Normal"
+    if Config.IsLobby then
+        Name = "Lobby"
+    elseif Round.State == "Playing" and (Round.TimeLeft or math.huge) <= Sound.FinalSeconds then
+        Name = "Final"
+    end
+    if Sound.MusicNow == Name then return end
+    Sound.MusicNow = Name
+    local Track = Sound.Music[Name]
+    pcall(Audio.PlayMusic, Track[1], Track[2], true, 0)
+end
+
+-- 마을 소리와 음악을 깝니다. 시설 모닥불에는 불 소리를 붙입니다.
 function Sound.StartAmbience()
     if not CanHear or Sound.Ambience then return end
-    Sound.Ambience = {GustLeft = 8 + math.random() * 10}
-    Sound.Play("AMB_Desert_Wind_Calm_Loop", nil, {Loop = true, Pitch = 1})
+    Sound.Ambience = {}
     Sound.Play("AMB_Town_Day_Loop", nil, {Loop = true, Pitch = 1})
-    pcall(Audio.PlayMusic, Sound.Music, 0.18, true, 0)
+    Sound.UpdateMusic()
     for _, ActorRef in ipairs(World.FindActorsByPrefix("Facility_Fire")) do
         Sound.Play("AMB_Fire_Camp_Loop", ActorRef:GetActorLocation(), {Loop = true, Pitch = 1})
     end
@@ -375,13 +395,8 @@ end
 function Sound.TickAmbience(DeltaTime)
     -- 스크립트 실행 순서와 상관없이(클라이언트는 플레이어 스크립트가 먼저 시작될 수 있음) 첫 Tick에 깝니다.
     if not Sound.Ambience then Sound.StartAmbience() end
-    local State = Sound.Ambience
-    if not State then return end
-    State.GustLeft = State.GustLeft - DeltaTime
-    if State.GustLeft <= 0 then
-        State.GustLeft = 15 + math.random() * 20
-        Sound.Play("AMB_Desert_Wind_Gust", nil, {Volume = 0.6 + math.random() * 0.4})
-    end
+    if not Sound.Ambience then return end
+    Sound.UpdateMusic()
 end
 
 Shared.Round = {State = "Waiting", TimeLeft = Config.TimeLimit, Winner = nil, Message = "", HintsGiven = 0, Number = 0, Final = false}

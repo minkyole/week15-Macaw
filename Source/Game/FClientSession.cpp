@@ -120,6 +120,7 @@ namespace Game {
         mGameSnapshot.clear();
         mRoomNotice.clear();
         mLobbyState.reset();
+        mTravelPending = false;
         mGamePresentationStarted = false;
         mLocalPlayerController = Controller;
         mServerControllerId = State.mControllerId;
@@ -149,6 +150,10 @@ namespace Game {
         Core::TArray<Game::FPawnBunch> Bunches{};
         std::optional<Game::FOwnerMoveState> OwnerMove{};
         while (Connection.Read(Message)) {
+            if (Message.mType == Game::ENetMessage::PrepareTravel) {
+                mTravelPending = true;
+                continue;
+            }
             if (Message.mType == Game::ENetMessage::Travel && !Message.mPayload.empty()) {
                 TravelOffer = std::move(Message.mPayload);
                 return true;
@@ -160,6 +165,7 @@ namespace Game {
             }
             if (Message.mType == Game::ENetMessage::RoomError) {
                 mRoomNotice = std::move(Message.mPayload);
+                mTravelPending = false;
                 continue;
             }
             if (Message.mType == Game::ENetMessage::GameSnapshot) {
@@ -199,6 +205,7 @@ namespace Game {
             mLastPawnBunchTime = ServerTimeMicroseconds;
         }
 
+        if (mTravelPending) return Connection.Flush();
         UpdateTransforms(DeltaTime);
         if (OwnerMove && OwnerMove->mPawnChannelId == mOwnedPawnChannelId && !ReconcileOwnerMove(*OwnerMove)) {
             Error = "Cannot reconcile the authoritative player movement state.";

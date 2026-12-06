@@ -1474,7 +1474,8 @@ end
 
 function Stage.Play(Person, Animation, Loop)
     if Person and Person.Mesh and Person.Animation ~= Animation then
-        Person.Mesh:PlayAnimation("Animations/Mixamo/" .. Animation .. ".masset", Loop ~= false, 1)
+        local Path = Animation:find("/", 1, true) and Animation or ("Animations/Mixamo/" .. Animation .. ".masset")
+        Person.Mesh:PlayAnimation(Path, Loop ~= false, 1)
         Person.Animation = Animation
     end
 end
@@ -1555,7 +1556,7 @@ function Stage.Enter(Line, Index, Place)
         if Action=="Escape" and not Coach then Stage.Play(P, "Running") end
         if Action=="Blend" and not Coach then Stage.Play(P, ({A="Standing Idle",B="Talking",C="Clapping",D="Standing Idle"})[ID]) end
         if Action=="Exhausted" and not Coach then Stage.Play(P, "Sitting Dazed") end
-        if Cine.Scene==Shared.Cinematics.HunterWin and Index>=3 and Coach then Stage.Play(P, "Standing Aim Idle 01") end
+        if Cine.Scene==Shared.Cinematics.HunterWin and Index>=3 and Coach then Stage.Play(P, "Animations/Pistol/pistol idle.masset") end
         if (Action=="Celebrate" or Place=="Studio" and Index==0) and not Coach then Stage.Play(P, "Cheering") end
         if (Action=="Dream" or Action=="Wake") and not Coach then Stage.Play(P, "Sitting Dazed") end
         if Action=="Disbelief" and not Coach then Stage.Play(P, "Sitting Disbelief") end
