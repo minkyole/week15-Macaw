@@ -8,7 +8,9 @@ local Initialized, NextAttempt = false, 0
 local SpeechFacilityId, GunfightFacilityId
 local AngryLeft, AngryStarted = 0, false
 local GetUpLeft, GetUpStarted = 0, false
-local Idle = "Animations/ActionAdventure/idle.masset"
+-- 경로를 다시 찾으며 멈춰 있는 동안 쓰는 대기 동작입니다. idle.masset은 머리를 최대 159° 돌리며 두리번거리므로,
+-- 머리 회전 3° 이내로 가만히 서 있는 idle (2)를 씁니다(발 높이는 같습니다).
+local Idle = "Animations/ActionAdventure/idle (2).masset"
 local Walk = "Animations/ActionAdventure/walking.masset"
 
 local function Play(Path, Loop, Phase)
