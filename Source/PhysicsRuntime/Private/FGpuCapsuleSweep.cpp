@@ -183,7 +183,7 @@ void Main(uint3 Id : SV_DispatchThreadID) {
 
     bool EnableGpuCapsuleSweep() {
         wchar_t Value[2]{};
-        return GetEnvironmentVariableW(L"MACAW_GPU_CAPSULE_SWEEPS", Value, ARRAYSIZE(Value)) != 1 || Value[0] != L'0';
+        return GetEnvironmentVariableW(L"MACAW_GPU_CAPSULE_SWEEPS", Value, ARRAYSIZE(Value)) == 1 && Value[0] == L'1';
     }
 
 }
