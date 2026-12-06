@@ -269,6 +269,8 @@ namespace Engine {
         mSkeleton = Skeleton;
         mPose = std::move(Pose);
         mUnblendedLocalPose.clear();
+        mDisplayedAnimationPose.clear();
+        mAnimationBlendSource.clear();
         mPreviewAssets = true;
 
         if (mAnimInstance != nullptr) {
@@ -305,6 +307,8 @@ namespace Engine {
             mSkeleton = Skeleton;
             mUnblendedLocalPose.clear();
             mPose.Invalidate();
+            mDisplayedAnimationPose.clear();
+            mAnimationBlendSource.clear();
 
             if (Mesh != nullptr && Skeleton != nullptr) {
                 bool PoseReady{false};
@@ -1484,6 +1488,8 @@ namespace Engine {
         mSkeleton = nullptr;
         mUnblendedLocalPose.clear();
         mPose.Invalidate();
+        mDisplayedAnimationPose.clear();
+        mAnimationBlendSource.clear();
     }
 
     void USkeletalMeshComponent::RegisterComponentTickFunctions(bool Register) {
@@ -1722,15 +1728,44 @@ namespace Engine {
         }
     }
 
+    void USkeletalMeshComponent::BeginAnimationBlend(float Duration) {
+        mAnimationBlendSource.clear();
+        mAnimationBlendElapsed = 0.0f;
+        mAnimationBlendDuration = std::isfinite(Duration) ? std::max(Duration, 0.0f) : 0.0f;
+        if (mAnimationBlendDuration > 0.0f) {
+            mAnimationBlendSource = mDisplayedAnimationPose;
+        }
+    }
+
     void USkeletalMeshComponent::TickAnimation(float DeltaTime) {
         if (mAnimInstance == nullptr || mSkeletalMesh == nullptr || mSkeleton == nullptr) {
+            return;
+        }
+
+        // 비동기 로드 중의 레퍼런스 포즈를 전환에 섞지 않고 마지막 포즈를 유지합니다.
+        const auto* SingleNode{CoreUObject::Cast<Engine::UAnimSingleNodeInstance>(mAnimInstance.get())};
+        if (!mAnimationBlendSource.empty() && SingleNode != nullptr && SingleNode->GetAnimation() == nullptr) {
             return;
         }
 
         mAnimInstance->UpdateAnimation(DeltaTime);
         const auto Notifies{ mAnimInstance->TakeAnimNotifies() };
 
-        const Core::TArray<FTransform>& Pose{mAnimInstance->GetPose()};
+        Core::TArray<FTransform> Pose{mAnimInstance->GetPose()};
+        if (!mAnimationBlendSource.empty()) {
+            if (mAnimationBlendSource.size() == Pose.size()) {
+                mAnimationBlendElapsed += std::isfinite(DeltaTime) ? std::max(DeltaTime, 0.0f) : 0.0f;
+                const float LinearAlpha{std::clamp(mAnimationBlendElapsed / mAnimationBlendDuration, 0.0f, 1.0f)};
+                const float Alpha{LinearAlpha * LinearAlpha * (3.0f - 2.0f * LinearAlpha)};
+                for (Index_t Bone{}; Bone < Pose.size(); ++Bone) {
+                    Pose[Bone] = Engine::FAnimationRuntime::BlendTransforms(mAnimationBlendSource[Bone], Pose[Bone], 1.0f - Alpha);
+                }
+            }
+            if (mAnimationBlendSource.size() != Pose.size() || mAnimationBlendElapsed >= mAnimationBlendDuration) {
+                mAnimationBlendSource.clear();
+            }
+        }
+        mDisplayedAnimationPose = Pose;
         Core::TArray<FMatrix> Locals{};
 
         Locals.reserve(Pose.size());

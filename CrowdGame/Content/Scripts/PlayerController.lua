@@ -351,12 +351,14 @@ end
 
 local function UseGraph()
     if State.mAnimMode ~= "Graph" then
+        if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.2) end
         State.mMesh:UseAnimGraph()
         State.mAnimMode = "Graph"
     end
 end
 
 local function PlayAction(Path, Looping)
+    if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.18) end
     State.mMesh:PlayAnimation(Path, Looping, 1)
     State.mAnimMode = Looping and "Loop" or "Once"
 end
@@ -440,6 +442,7 @@ local function StopAction()
         Game.SetAction(State.mEntry, nil)
     end
     State.mAction = nil
+    State.mWesternAnimation, State.mWesternJob, State.mWesternPhase = nil, nil, nil
     UseGraph()
 end
 
@@ -610,6 +613,14 @@ local function ApplyFacing()
 end
 
 local function MovePlayer(Step, CanMove)
+    if State.mAction == "Facility" then
+        -- 상호작용 중에는 관성·중력·이전 이동 방향이 지정 자세를 덮어쓰지 않습니다.
+        local Forward = Actor:GetActorTransform().Rotation:RotateVector(Vector.new(1, 0, 0))
+        State.mFacing = math.atan2(Forward.y, Forward.x)
+        State.mVelocity = Vector.new(0, 0, 0)
+        State.mVerticalSpeed, State.mSpeed = 0, 0
+        return
+    end
     -- 이동 방향은 카메라 기준입니다. Alt 자유 시점 중에는 누르기 직전 방향을 유지합니다.
     local Forward = Vector.new(math.cos(State.mMoveYaw), math.sin(State.mMoveYaw), 0)
     local Right = Vector.new(-Forward.y, Forward.x, 0)
@@ -921,8 +932,7 @@ local function FacilityToggle()
         return
     end
 
-    -- 자리로 옮기지 않고 지금 선 자리에서 같은 동작을 합니다(일하는 NPC 옆에서 섞여 숨기).
-    -- 바라보는 방향만 시설 자리 방향에 맞춰 옆 NPC와 같은 쪽을 보게 합니다.
+    -- 빈자리의 위치·방향으로 정렬한 뒤 같은 시설 동작을 합니다.
     local Found = Game.CopyFacilityAction(State.mEntry)
     if Found == nil then
         Flash("가까이에 따라 할 동작이 없어요")
@@ -931,6 +941,7 @@ local function FacilityToggle()
 
     State.mFacing = Found.Yaw
     State.mVelocity = Vector.new(0, 0, 0)
+    State.mVerticalSpeed = 0
     State.mAction = "Facility"
     PlayAction(Found.Animation, true)
 end
@@ -1591,7 +1602,7 @@ local function UpdateCinematicTriggers(Entry)
     local Previous=State.mCineRoundState
     State.mCineRoundState=R.State
     if not Shared.Cinematics or Config.IsLobby or Config.WesternPractice then StopCinematic();return end
-    if R.State=="Playing" and (R.IntroLeft or 0)>0.3 and not State.mIntroDone then
+    if not Config.SkipIntroCinematic and R.State=="Playing" and (R.IntroLeft or 0)>0.3 and not State.mIntroDone then
         State.mIntroDone=true
         StartCinematic(Shared.Cinematics.Intro,Entry and (Entry.PendingRole or Entry.Role))
         Cine.Clock=math.max(0,Cine.Length-R.IntroLeft)
@@ -2342,24 +2353,38 @@ function Tick(DeltaTime, Snapshot, Replicas)
     end
 
     -- 한 번 재생하는 동작이 끝나면 이동 애니메이션으로 돌아갑니다.
-    if State.mAnimMode == "Once" and not State.mMesh:IsAnimationPlaying() then
+    if State.mAnimMode == "Once" and State.mAction ~= "Facility"
+        and not State.mMesh:IsAnimationPlaying() then
         UseGraph()
     end
 
     -- 움직이면 시설 이용과 동작이 끝납니다.
     local WantsMove = Axis(Key.W, Key.S) ~= 0 or Axis(Key.D, Key.A) ~= 0
-    if WantsMove and State.mAction ~= nil then
+    if WantsMove and State.mAction ~= nil and not (Shared.Western and State.mAction == "Facility") then
         StopAction()
     end
 
     if Shared.Western then
-        local Animation = Shared.Western.PlayerTick(Entry, Step,
+        local TickWestern = Shared.Western.SafePlayerTick or Shared.Western.PlayerTick
+        local Animation, Loop, Phase = TickWestern(Entry, Step,
             WantsMove or not Playing or MenuOpen or State.mGunOut)
         if Animation then
             State.mAction = "Facility"
-            if State.mWesternAnimation ~= Animation then PlayAction(Animation, true) end
-        elseif State.mWesternAnimation then
+            local Job = Shared.Western.Jobs and Shared.Western.Jobs[Entry.Id]
+            if Loop == nil and Shared.Western.JobAnimation then
+                _, Loop, Phase = Shared.Western.JobAnimation(Entry)
+            end
+            if State.mWesternAnimation ~= Animation or State.mWesternJob ~= Job or State.mWesternPhase ~= Phase then
+                PlayAction(Animation, Loop ~= false)
+            end
+            State.mWesternPhase = Phase
+            State.mWesternJob = Job
+        elseif State.mWesternAnimation or State.mWesternJob or State.mAction == "Facility" then
+            State.mWesternJob = nil
+            State.mWesternPhase = nil
+            State.mWesternAnimation = nil
             State.mAction = nil
+            Game.SetAction(Entry, nil)
             if not Down then UseGraph() end
         end
         State.mWesternAnimation = Animation

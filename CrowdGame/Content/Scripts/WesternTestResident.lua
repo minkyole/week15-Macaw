@@ -1,16 +1,19 @@
 -- Isolated NPC routine for WesternInteractionTest.
 local Entry, Mesh, Tree, Town
 local Step, LastAnimation, ActionStarted = 0, nil, false
+local LastPhase, LastLoop
 local LastState, FailedFacilities = 0, {}
 local Initialized, NextAttempt = false, 0
 local Idle = "Animations/ActionAdventure/idle.masset"
 local Walk = "Animations/ActionAdventure/walking.masset"
 
-local function Play(Path, Loop)
+local function Play(Path, Loop, Phase)
     Path = Town.AnimationFor(Entry, Path)
-    if LastAnimation == Path then return end
+    if LastAnimation == Path and LastPhase == Phase and LastLoop == Loop then return end
+    if Mesh.BeginAnimationBlend then Mesh:BeginAnimationBlend(0.18) end
     assert(Mesh:PlayAnimation(Path, Loop ~= false, 1), "Cannot play test animation: " .. Path)
     LastAnimation = Path
+    LastPhase, LastLoop = Phase, Loop
     Entry.Animation, Entry.AnimationLoop, Entry.AnimationRate = Path, Loop ~= false, 1
     Entry.AnimationId = (Entry.AnimationId or 0) + 1
 end
@@ -119,17 +122,17 @@ local function UpdateResident(DeltaTime)
     end
     if Tree:GetBlackboardBoolean(Keys.UseFacility) then
         if not ActionStarted then
-            local Animation, Loop = Town.Start(Entry)
+            local Animation, Loop, Phase = Town.Start(Entry)
             ActionStarted = Animation ~= nil
-            if Animation then Play(Animation, Loop) else Tree:SetBlackboardBoolean(Keys.ActionComplete, true) end
+            if Animation then Play(Animation, Loop, Phase) else Tree:SetBlackboardBoolean(Keys.ActionComplete, true) end
         end
         if ActionStarted then
             local Finished = Town.Advance(Entry, DeltaTime)
             if Finished == nil or Finished then
                 Tree:SetBlackboardBoolean(Keys.ActionComplete, true)
             else
-                local Animation, Loop = Town.JobAnimation(Entry)
-                if Animation then Play(Animation, Loop) end
+                local Animation, Loop, Phase = Town.JobAnimation(Entry)
+                if Animation then Play(Animation, Loop, Phase) end
             end
         end
     elseif Tree:IsPatrolMoving() then
