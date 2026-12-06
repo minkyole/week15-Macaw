@@ -4,7 +4,7 @@ local Step, LastAnimation, ActionStarted = 0, nil, false
 local LastPhase, LastLoop
 local LastState, FailedFacilities = 0, {}
 local Initialized, NextAttempt = false, 0
-local SpeechFacilityId
+local SpeechFacilityId, GunfightFacilityId
 local Idle = "Animations/ActionAdventure/idle.masset"
 local Walk = "Animations/ActionAdventure/walking.masset"
 
@@ -36,6 +36,8 @@ local function Initialize()
         SpeechFacilityId = "SpeechPodium"
     elseif Home:match("^SpeechAudience%d+$") then
         SpeechFacilityId = Home
+    elseif Home == "GunfightA" or Home == "GunfightB" then
+        GunfightFacilityId = Home
     else
         Tree = Tree or assert(Actor:StartPatrolStateTree(
             Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0)))
@@ -79,6 +81,12 @@ local function UpdateResident(DeltaTime)
     if SpeechFacilityId then
         if Shared.Round.State ~= "Playing" or Town.Clock < NextAttempt then return end
         local Animation, Loop, Phase = Town.UpdateFixedSpeechResident(Entry, SpeechFacilityId, DeltaTime)
+        if Animation then Play(Animation, Loop, Phase) end
+        return
+    end
+    if GunfightFacilityId then
+        if Shared.Round.State ~= "Playing" or Town.Clock < NextAttempt then return end
+        local Animation, Loop, Phase = Town.UpdateFixedGunfightResident(Entry, GunfightFacilityId, DeltaTime)
         if Animation then Play(Animation, Loop, Phase) end
         return
     end

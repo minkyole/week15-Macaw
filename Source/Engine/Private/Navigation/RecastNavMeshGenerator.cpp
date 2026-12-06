@@ -247,72 +247,73 @@ namespace Engine {
     }
 
     bool FRecastNavMeshGenerator::CollectRecastGeometry(const Engine::UWorld& World, Core::TArray<FRecastGeometry>& Geometry, Core::TArray<FRecastHeightField>& HeightFields, Core::FString& Error) {
-        const auto* Level{World.GetPersistentLevel()};
         const auto* Physics{World.GetPhysicsRuntime()};
 
-        if (Level == nullptr) {
-            return true;
-        }
-
-        for (const auto& Actor : Level->GetActors()) {
-            if (Actor == nullptr || Actor->IsPendingDestroy() || Actor->IsA<Engine::APawn>()) {
+        for (const Engine::ULevel* Level : World.GetActiveLevels()) {
+            if (Level == nullptr) {
                 continue;
             }
 
-            for (const auto& Component : Actor->GetComponents()) {
-                const auto* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(Component.get())};
-
-                // primitive 가 아니면 패스
-                if (Primitive == nullptr || !Primitive->IsRegistered() || Primitive->IsSimulatingPhysics()) {
+            for (const auto& Actor : Level->GetActors()) {
+                if (Actor == nullptr || Actor->IsPendingDestroy() || Actor->IsA<Engine::APawn>()) {
                     continue;
                 }
 
-                // 바디가 있고 충돌이 켜져 있는지 확인. 
-                const auto& Body{Primitive->GetBodyInstance()};
+                for (const auto& Component : Actor->GetComponents()) {
+                    const auto* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(Component.get())};
 
-                if (!Body.IsQueryCollisionEnabled() || Body.GetCollisionResponse() != PhysicsRuntime::ECollisionResponse::Block) {
-                    continue;
-                }
+                    // primitive 가 아니면 패스
+                    if (Primitive == nullptr || !Primitive->IsRegistered() || Primitive->IsSimulatingPhysics()) {
+                        continue;
+                    }
 
-                const auto* Setup{Primitive->GetBodySetup()};
+                    // 바디가 있고 충돌이 켜져 있는지 확인. 
+                    const auto& Body{Primitive->GetBodyInstance()};
 
-                if (Setup == nullptr) {
-                    continue;
-                }
+                    if (!Body.IsQueryCollisionEnabled() || Body.GetCollisionResponse() != PhysicsRuntime::ECollisionResponse::Block) {
+                        continue;
+                    }
 
-                const auto& Shapes{Setup->GetAggGeom()};
-                const auto& Transform{Primitive->GetTransform()};
+                    const auto* Setup{Primitive->GetBodySetup()};
 
-				// 지형 전체를 감싸는 Box 하나와 지형 충돌 참조를 저장합니다. 
-                // 이걸 나중에 타일 빌드 시에 사용하여 Navmesh 를 빌드합니다. 
-                if (const auto* HeightField{Setup->GetHeightField()}; HeightField != nullptr && !AppendHeightField(*HeightField, Transform.ToMatrix(), HeightFields)) {
-                    Error = "Invalid heightfield collision on " + Actor->GetName() + ".";
+                    if (Setup == nullptr) {
+                        continue;
+                    }
 
-                    return false;
-                }
+                    const auto& Shapes{Setup->GetAggGeom()};
+                    const auto& Transform{Primitive->GetTransform()};
 
-                for (const auto& Element : Shapes.mBoxElems) {
-                    AppendBox(Element, Transform, Geometry);
-                }
+                    // 지형 전체를 감싸는 Box 하나와 지형 충돌 참조를 저장합니다. 
+                    // 이걸 나중에 타일 빌드 시에 사용하여 Navmesh 를 빌드합니다. 
+                    if (const auto* HeightField{Setup->GetHeightField()}; HeightField != nullptr && !AppendHeightField(*HeightField, Transform.ToMatrix(), HeightFields)) {
+                        Error = "Invalid heightfield collision on " + Actor->GetName() + ".";
 
-                for (const auto& Element : Shapes.mSphereElems) {
-                    const auto Sphere{Element.GetScaled(Transform.mScale)};
-                    AppendRoundShape(Sphere.mRadius.GetBase(), 0.0f, Sphere.mCenter, FQuat{}, Transform, Geometry);
-                }
+                        return false;
+                    }
 
-                for (const auto& Element : Shapes.mSphylElems) {
-                    const auto Capsule{Element.GetScaled(Transform.mScale)};
-                    AppendRoundShape(Capsule.mRadius.GetBase(), Capsule.mLength.GetBase() * 0.5f, Capsule.mCenter, Capsule.mRotation.Quaternion(), Transform, Geometry);
-                }
+                    for (const auto& Element : Shapes.mBoxElems) {
+                        AppendBox(Element, Transform, Geometry);
+                    }
 
-                if (Physics == nullptr && !Shapes.mConvexElems.empty()) {
-                    Error = "PhysX is required to read the convex collision on " + Actor->GetName() + ".";
+                    for (const auto& Element : Shapes.mSphereElems) {
+                        const auto Sphere{Element.GetScaled(Transform.mScale)};
+                        AppendRoundShape(Sphere.mRadius.GetBase(), 0.0f, Sphere.mCenter, FQuat{}, Transform, Geometry);
+                    }
 
-                    return false;
-                }
+                    for (const auto& Element : Shapes.mSphylElems) {
+                        const auto Capsule{Element.GetScaled(Transform.mScale)};
+                        AppendRoundShape(Capsule.mRadius.GetBase(), Capsule.mLength.GetBase() * 0.5f, Capsule.mCenter, Capsule.mRotation.Quaternion(), Transform, Geometry);
+                    }
 
-                for (const auto& Element : Shapes.mConvexElems) {
-                    AppendConvex(Element, Transform, *Physics, Geometry);
+                    if (Physics == nullptr && !Shapes.mConvexElems.empty()) {
+                        Error = "PhysX is required to read the convex collision on " + Actor->GetName() + ".";
+
+                        return false;
+                    }
+
+                    for (const auto& Element : Shapes.mConvexElems) {
+                        AppendConvex(Element, Transform, *Physics, Geometry);
+                    }
                 }
             }
         }
