@@ -24,6 +24,7 @@ namespace Core {
 namespace Engine {
 
     class FWorldContext;
+    struct FStaticLightmap;
 
     /**
      * @brief 리플렉션 프로퍼티를 사용하여 월드와 액터·컴포넌트를 JSON으로 저장하고 복원합니다.
@@ -50,8 +51,10 @@ namespace Engine {
          */
         static std::unique_ptr<Engine::FWorldContext> Load(const std::filesystem::path& Path, Core::FString& Error, Asset::FAssetManager* Assets = nullptr, Engine::EWorldType Type = Engine::EWorldType::Editor);
 
-        static bool SplitPayload(std::span<const Uint8> Payload, std::span<const Uint8>& Json, std::span<const Uint8>& Navigation, Core::FString& Error);
-        static bool BuildPayload(std::span<const Uint8> Json, std::span<const Uint8> Navigation, Core::TArray<Uint8>& Payload, Core::FString& Error);
+        static bool SplitPayload(std::span<const Uint8> Payload, std::span<const Uint8>& Json, std::span<const Uint8>& Navigation, Core::FString& Error, std::span<const Uint8>* Lightmap = nullptr);
+        static bool BuildPayload(std::span<const Uint8> Json, std::span<const Uint8> Navigation, Core::TArray<Uint8>& Payload, Core::FString& Error, std::span<const Uint8> Lightmap = {});
+        static bool LoadBakedData(Engine::FWorldContext& Context, std::span<const Uint8> Navigation, std::span<const Uint8> Lightmap, Core::FString& Error);
+        static bool SaveStaticLightmap(const std::filesystem::path& Path, const Engine::FStaticLightmap& Lightmap, Core::FString& Error);
 
         /**
          * @brief 아카이브 모드에 따라 값을 읽거나 저장합니다.

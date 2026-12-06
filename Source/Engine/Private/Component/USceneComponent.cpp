@@ -32,6 +32,19 @@ namespace Engine {
         }
     }
 
+    Engine::EComponentMobility Engine::USceneComponent::GetMobility() const {
+        return mMobility;
+    }
+
+    bool Engine::USceneComponent::SetMobility(Engine::EComponentMobility Mobility) {
+        if (Mobility != Engine::EComponentMobility::Static && Mobility != Engine::EComponentMobility::Stationary && Mobility != Engine::EComponentMobility::Movable) {
+            return false;
+        }
+
+        mMobility = Mobility;
+        return true;
+    }
+
     /**
      * @brief 컴포넌트의 위치·회전·스케일을 반환합니다.
      */

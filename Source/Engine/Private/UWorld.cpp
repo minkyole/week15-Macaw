@@ -24,8 +24,10 @@
 #include "Engine/Component/UStaticMeshComponent.h"
 #include "Engine/Component/UBillboardComponent.h"
 #include "Engine/Component/UCameraComponent.h"
+#include "Engine/Component/ULuaScriptComponent.h"
 #include "Engine/APlayerCameraManager.h"
 #include "Engine/AGameMode.h"
+#include "Engine/AGameHUD.h"
 #include "Engine/AHUD.h"
 #include "Engine/APlayerController.h"
 #include "Engine/APlayerStart.h"
@@ -155,6 +157,23 @@ namespace Engine {
 
 		return Hud != nullptr && !Hud->IsPendingDestroy() ? Hud : nullptr;
 	}
+
+    Engine::AHUD* Engine::UWorld::EnsureHUD() {
+        if (auto* Hud{GetHUD()}) {
+            return Hud;
+        }
+        if (mNetMode == Engine::ENetMode::DedicatedServer || !CanBeginActor()) {
+            return nullptr;
+        }
+        auto* Hud{CoreUObject::Cast<Engine::AHUD>(SpawnActor(Engine::AGameHUD::StaticClass()))};
+        if (Hud != nullptr) {
+            mHUD = Hud;
+            if (auto* Controller{GetFirstPlayerController()}) {
+                Controller->SetHUD(Hud);
+            }
+        }
+        return Hud;
+    }
 
     bool Engine::UWorld::HasLuaNetworkGame() const {
         return mLuaRuntime != nullptr && mLuaRuntime->HasNetworkGame();
@@ -819,6 +838,7 @@ namespace Engine {
         }
 
         mScene = std::move(Scene);
+        mScene->SetStaticLightmap(mStaticLightmap);
 
 		for (Engine::ULevel* Level : GetActiveLevels()) {
 			if (Level == nullptr) {
@@ -864,6 +884,17 @@ namespace Engine {
      */
     Engine::FSceneInterface* Engine::UWorld::GetScene() const {
         return mScene.get();
+    }
+
+    const std::shared_ptr<const Engine::FStaticLightmap>& Engine::UWorld::GetStaticLightmap() const {
+        return mStaticLightmap;
+    }
+
+    void Engine::UWorld::SetStaticLightmap(std::shared_ptr<const Engine::FStaticLightmap> Lightmap) {
+        mStaticLightmap = std::move(Lightmap);
+        if (mScene != nullptr) {
+            mScene->SetStaticLightmap(mStaticLightmap);
+        }
     }
 
     /**
@@ -1381,6 +1412,26 @@ namespace Engine {
 		}
 
 		mSubsystems.NotifyWorldBeginPlay();
+
+        // Optional, project-owned setup for a scene. The script connects gameplay
+        // to authored actors in the PIE copy without changing the editor world.
+        if (mAssets != nullptr && mPersistentLevel != nullptr) {
+            Core::FString ScriptError{};
+            const auto ScriptPath{std::filesystem::path{"Scripts/Maps"} / (GetName() + ".lua")};
+            const auto Resolved{mAssets->ResolvePath(ScriptPath, ScriptError)};
+            if (!Resolved.empty() && std::filesystem::is_regular_file(Resolved)
+                && FindActor("Scene Gameplay") == nullptr) {
+                auto Setup{CoreUObject::NewObject<Engine::AActor>()};
+                Setup->SetName("Scene Gameplay");
+                Setup->InitializeDefaultComponents();
+                auto Script{CoreUObject::NewObject<Engine::ULuaScriptComponent>()};
+                Script->SetName("SceneScript");
+                if (Script->SetScriptPath(Core::FilePath::ToGenericUtf8(ScriptPath))
+                    && Setup->AddComponent(std::move(Script))) {
+                    mPersistentLevel->AddActor(std::move(Setup));
+                }
+            }
+        }
 
         const auto Handles{GetActorRefs()};
 

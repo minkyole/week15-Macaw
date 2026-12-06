@@ -432,6 +432,9 @@ namespace Engine {
          */
         void TickAnimation(float DeltaTime);
 
+        /** @brief 현재 표시 포즈에서 다음 애니메이션으로 부드럽게 전환합니다. 0이면 전환을 해제합니다. */
+        void BeginAnimationBlend(float Duration);
+
         /**
          * @brief 시뮬레이션한 바디 위치를 읽어 뼈 포즈에 씁니다.
          * @note 바디가 없는 뼈는 부모 뼈 기준 위치를 그대로 유지합니다.
@@ -818,6 +821,10 @@ namespace Engine {
          */
         Core::TArray<FArticulatedBody> mBodies{};
         Core::TArray<FMatrix> mUnblendedLocalPose{};
+        Core::TArray<FTransform> mDisplayedAnimationPose{};
+        Core::TArray<FTransform> mAnimationBlendSource{};
+        float mAnimationBlendDuration{};
+        float mAnimationBlendElapsed{};
         FPostPhysicsTick mPostPhysicsTick{*this};
 
         /**

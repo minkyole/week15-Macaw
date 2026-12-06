@@ -46,6 +46,7 @@ namespace Engine {
     class USkeletalMeshComponent;
     class USceneComponent;
     class FWorldContext;
+    struct FStaticLightmap;
 
     enum class EPrimitiveType : Uint8;
 }
@@ -115,6 +116,7 @@ namespace Editor {
             Core::TArray<Uint8> mBytes{};
 
             Core::TArray<std::pair<Core::FGuid, std::shared_ptr<const dtNavMesh>>> mBakedNavMeshes{};
+            std::shared_ptr<const Engine::FStaticLightmap> mStaticLightmap{};
 
             /**
              * @brief 복원할 선택 액터 GUID 목록입니다.
@@ -495,6 +497,8 @@ namespace Editor {
         Engine::AActor* SpawnActorPreset(const Core::FString& Preset, const FTransform& Placement);
 
         bool BuildNavigation();
+        bool BuildStaticLighting();
+        bool ClearStaticLighting();
 
         /**
          * @brief 지정한 중심과 격자 설정으로 지형과 스트리밍 영역을 실행 취소 가능한 장면 편집으로 생성합니다.
