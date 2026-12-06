@@ -664,6 +664,17 @@ local FixedSpeechAudience = {
     SpeechAudience4 = true, SpeechAudience6 = true,
 }
 
+local PlayerCapsuleOffset = Vector.new(0, 0, 0.9)
+
+function Town.TracePlayerNavigation(Start, End, VerticalExtent)
+    return World.TraceNavigation(Start - PlayerCapsuleOffset, End - PlayerCapsuleOffset, VerticalExtent)
+end
+
+local function CanReachPlayerPose(Start, Destination)
+    return Town.TracePlayerNavigation(Start, Destination, 0.45) == 1
+        and Town.TracePlayerNavigation(Destination, Destination, 0.45) == 1
+end
+
 local function Allowed(Entry, FacilityRef)
     if Entry.Kind == "Player" and FacilityRef.Kind == "SpeechAudience" then
         return not FixedSpeechAudience[FacilityRef.Id]
@@ -678,7 +689,8 @@ function Town.Nearest(Entry)
     for _, Value in pairs(Town.Facilities) do
         local D = Distance(Value.Position, Location)
         local HeightDifference = math.abs(Location.z - 0.9 - Value.Position.z)
-        if not Value.Hidden and D < Range and HeightDifference < 0.6 and Allowed(Entry, Value) then
+        if not Value.Hidden and D < Range and HeightDifference < 0.6 and Allowed(Entry, Value)
+            and (not Value.SeatTop or CanReachPlayerPose(Location, Value.Position + PlayerCapsuleOffset)) then
             Best, Range = Value, D
         end
     end
@@ -831,16 +843,23 @@ function Town.Start(Entry)
     if not Job or not Allowed(Entry, Job.Facility)
         or Distance(Entry.Actor:GetActorLocation(), Job.Facility.Position) > 1.8 then return nil end
     if Job.Started then return Town.JobAnimation(Entry) end
+
+    local PoseValue = Entry.Actor:GetActorTransform()
+    local Destination = Job.Facility.Position + PlayerCapsuleOffset
+    if Entry.Kind ~= "Player" or CanReachPlayerPose(PoseValue.Location, Destination) then
+        PoseValue.Location = Destination
+    elseif Job.Facility.SeatTop then
+        Town.Release(Entry)
+        return nil
+    end
+
     Job.Started, Job.Elapsed = true, 0
     if Job.Facility.Id == "Queue1" and Entry.WesternEvent == "Water" then
         Entry.WesternQueueAtFront = true
     end
     Job.LeaseUntil = Town.Clock + Job.Facility.Duration + 8
-    local PoseValue = Entry.Actor:GetActorTransform()
     -- Navigation arrival and E range are wider than the animation contact point.
     -- Align feet to the authored station before playing a contact animation.
-    PoseValue.Location = Vector.new(Job.Facility.Position.x, Job.Facility.Position.y,
-        Job.Facility.Position.z + 0.9)
     PoseValue.Rotation = Town.SpeechFacing(Job.Facility) or PoseValue.Rotation
     Entry.Actor:SetActorTransform(PoseValue)
     if Job.Facility.SeatTop then
@@ -1404,59 +1423,13 @@ local function SetupTown()
         Facility(Definition[1], Definition[2], Definition[3], Definition[4],
             Definition[5], Definition[6])
     end
-    Town.StartupPhase = "이동 범위 계산"
-    local Minimum, Maximum
-    local function Include(Location)
-        if not Minimum then
-            Minimum = Vector.new(Location.x, Location.y, Location.z)
-            Maximum = Vector.new(Location.x, Location.y, Location.z)
-        else
-            Minimum = Vector.new(math.min(Minimum.x, Location.x), math.min(Minimum.y, Location.y),
-                math.min(Minimum.z, Location.z))
-            Maximum = Vector.new(math.max(Maximum.x, Location.x), math.max(Maximum.y, Location.y),
-                math.max(Maximum.z, Location.z))
-        end
-    end
-    for _, Value in pairs(Town.Facilities) do Include(Value.Position) end
-    local function SpawnPose(Name)
-        local Placement = assert(World.FindActor(Name)):GetActorTransform()
-        Include(Placement.Location)
-        Placement.Location = Placement.Location + Vector.new(0, 0, 0.92)
-        Placement.Scale = Vector.new(1, 1, 1)
-        return Placement
-    end
-    Town.PlayerPose = SpawnPose("WesternSpawn_Player")
-    local Residents = {}
-    for Index in ipairs(Homes) do
-        local Resident = World.FindActor("NPC_Western_" .. Index)
-        if Resident then
-            Include(Resident:GetActorLocation())
-            table.insert(Residents, Resident)
-        end
-    end
-    for Index = 1, 21 do
-        local Npc = World.FindActor(string.format("NPC_%02d", Index))
-        if Npc then
-            Include(Npc:GetActorLocation())
-            table.insert(Residents, Npc)
-        end
-    end
-    for Index = 1, 14 do
-        local Farmer = World.FindActor(string.format("NPC_Farmer_%02d", Index))
-        if Farmer then
-            Include(Farmer:GetActorLocation())
-            table.insert(Residents, Farmer)
-        end
-    end
-    -- Authored NPCs already exist while baking. Exclude their mobile capsules
-    -- so the navigation surface does not acquire holes at their saved positions.
-    local Player = World.FindActor("Player")
-    if Player then table.insert(Residents, Player) end
-    Town.StartupPhase = "내비게이션 생성"
-    local Built, Failure = World.BuildNavigation(
-        Minimum - Vector.new(10, 10, 4), Maximum + Vector.new(10, 10, 6), Residents)
-    Town.NavigationReady = Built
-    assert(Built, Failure or "WesternDesertTown navigation could not be built")
+    Town.StartupPhase = "플레이어 시작 위치 확인"
+    local Placement = assert(World.FindActor("WesternSpawn_Player")):GetActorTransform()
+    Placement.Location = Placement.Location + PlayerCapsuleOffset
+    Placement.Scale = Vector.new(1, 1, 1)
+    assert(Town.TracePlayerNavigation(Placement.Location, Placement.Location, 0.45) == 1,
+        "Western player start is outside the baked navigation mesh")
+    Town.PlayerPose = Placement
     Town.StartupPhase = "도로 경로 계산"
     Town.BuildRoadGraph()
     Town.StartupPhase = "주민 행동 준비"

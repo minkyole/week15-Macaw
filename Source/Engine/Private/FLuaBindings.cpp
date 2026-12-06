@@ -1211,6 +1211,17 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     World["DestroyActor"] = [this](const FActorRef& Ref) {
         return mWorld.DestroyActor(Ref.mActor);
     };
+    World["TraceNavigation"] = [this](const FVector& Start, const FVector& End, float VerticalExtent) -> std::tuple<sol::optional<float>, FVector> {
+        const auto* Navigation{mWorld.GetSubsystem<Engine::UNavigationSystem>()};
+        const auto* NavMesh{Navigation != nullptr ? CoreUObject::Cast<Engine::ARecastNavMesh>(Navigation->GetDefaultNavData()) : nullptr};
+        float Fraction{};
+        FVector Normal{};
+        if (NavMesh == nullptr || !NavMesh->TraceNavigation(Start, End, VerticalExtent, Fraction, Normal)) {
+            return {sol::nullopt, {}};
+        }
+
+        return {Fraction, Normal};
+    };
     World["FindReachableNavigationPoint"] = [this](const FVector& Start, const FVector& Goal) -> sol::optional<FVector> {
         const auto* Navigation{mWorld.GetSubsystem<Engine::UNavigationSystem>()};
         if (Navigation == nullptr) {

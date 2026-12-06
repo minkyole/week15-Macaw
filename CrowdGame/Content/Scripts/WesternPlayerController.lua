@@ -374,17 +374,18 @@ local function PlaceOnGround(Transform)
             local X, Y = Origin.x + math.cos(Angle) * Ring * 0.75, Origin.y + math.sin(Angle) * Ring * 0.75
             if IsFree(Vector.new(X, Y, Origin.z + SpawnLift)) then
                 local _, Hit = Actor:AddActorWorldOffset(Vector.new(0, 0, -SpawnDrop), true)
-                local Landed = Actor:GetActorLocation()
-                if Hit.BlockingHit then
-                    Landed = Vector.new(Landed.x, Landed.y, Landed.z + SpawnClearance)
+                if Hit.BlockingHit and not Hit.StartPenetrating and Hit.Normal.z >= Settings.WalkableFloorZ then
+                    local Landed = Actor:GetActorLocation() + UnitZ * SpawnClearance
+                    if Shared.Western.TracePlayerNavigation(Landed, Landed, 0.45) == 1 then
+                        Transform.Location = Landed
+                        return Transform
+                    end
                 end
-                Transform.Location = Landed
-                return Transform
             end
         end
     end
     Actor:SetActorLocation(Original)
-    return Transform
+    return nil
 end
 
 local function ResetPlayer()
@@ -409,13 +410,30 @@ local function ResetPlayer()
     UpdateAnimation()
 end
 
+local function SweepHorizontal(Delta)
+    local Start = Actor:GetActorLocation()
+    local Fraction, Normal = Shared.Western.TracePlayerNavigation(Start, Start + Delta, 1.8)
+    if not Fraction then return nil end
+
+    if Fraction > 0 then
+        local _, Hit = Actor:AddActorWorldOffset(Delta * Fraction, true)
+        if Hit.BlockingHit then
+            return {Time = Hit.Time * Fraction, Normal = Hit.Normal}, true
+        end
+    end
+
+    if Fraction < 1 then
+        local IntoEdge = Dot(State.mVelocity, Normal)
+        if IntoEdge < 0 then State.mVelocity = State.mVelocity - Normal * IntoEdge end
+        return {Time = Fraction, Normal = Normal}, false
+    end
+    return nil
+end
+
 -- 막힌 면을 따라 남은 이동을 미끄러뜨립니다.
 local function SlideMove(Delta, Hit)
     for _ = 1, 3 do
-        if not Hit.BlockingHit then
-            return
-        end
-
+        if not Hit then return end
         local Remaining = Delta * (1 - Hit.Time)
         local Normal = Hit.Normal
 
@@ -432,7 +450,7 @@ local function SlideMove(Delta, Hit)
             return
         end
 
-        _, Hit = Actor:AddActorWorldOffset(Delta, true)
+        Hit = SweepHorizontal(Delta)
     end
 end
 
@@ -441,12 +459,12 @@ local function TryStepUp(Delta)
     local Start = Actor:GetActorLocation()
     Actor:AddActorWorldOffset(UnitZ * Settings.StepHeight, true)
     local Raised = Actor:GetActorLocation().z - Start.z
-    local _, Forward = Actor:AddActorWorldOffset(Delta, true)
+    SweepHorizontal(Delta)
     local _, Floor = Actor:AddActorWorldOffset(UnitZ * -(Raised + 0.05), true)
 
     local Advanced = Actor:GetActorLocation() - Start
     local Progress = Vector.new(Advanced.x, Advanced.y, 0):LengthSquared()
-    if not Floor.BlockingHit or Floor.Normal.z < Settings.WalkableFloorZ or (Forward.BlockingHit and Progress < 0.000001) then
+    if not Floor.BlockingHit or Floor.Normal.z < Settings.WalkableFloorZ or Progress < 0.000001 then
         Actor:SetActorLocation(Start)
         return false
     end
@@ -459,13 +477,14 @@ local function MoveHorizontal(Delta)
         return
     end
 
-    local _, Hit = Actor:AddActorWorldOffset(Delta, true)
-    if not Hit.BlockingHit then
-        return
-    end
+    local Start = Actor:GetActorLocation()
+    local Hit, HitGeometry = SweepHorizontal(Delta)
+    if not Hit then return end
 
-    if State.mGrounded and Hit.Normal.z < Settings.WalkableFloorZ and TryStepUp(Delta * (1 - Hit.Time)) then
-        return
+    if HitGeometry and State.mGrounded then
+        local Advanced = Actor:GetActorLocation() - Start
+        local Remaining = Delta - Vector.new(Advanced.x, Advanced.y, 0)
+        if TryStepUp(Remaining) then return end
     end
 
     SlideMove(Delta, Hit)
@@ -1501,7 +1520,7 @@ function BeginPlay()
         return
     end
     -- Some saved maps list Player before Game Mode. Retry on the first Tick after the shared rules exist.
-    if Shared.Config == nil or Shared.Game == nil then return end
+    if Shared.Config == nil or Shared.Game == nil or not Shared.Western or not Shared.Western.PlayerPose then return end
     Config = Shared.Config
     Game = Shared.Game
     if Config.WesternIntroCinematic and Shared.Cinematics and Shared.Cinematics.CreatePlayback then
@@ -1515,7 +1534,7 @@ function BeginPlay()
     State.mMesh = assert(Actor:GetComponentByClass("USkeletalMeshComponent"), "The player needs a skeletal mesh.")
     State.mCamera = assert(World.FindActor("Follow Camera"), "The follow camera is missing.")
     assert(World.SetActiveCamera(State.mCamera), "The follow camera needs a camera component.")
-    State.mSpawn = PlaceOnGround(Actor:GetActorTransform())
+    State.mSpawn = assert(PlaceOnGround(Shared.Western.PlayerPose), "Western player spawn needs a walkable floor on the navigation mesh")
     -- 스크립트를 다시 불러왔을 때 이전 동작 애니메이션이 남지 않도록 항상 그래프로 시작합니다.
     State.mAnimMode = nil
     UseGraph()

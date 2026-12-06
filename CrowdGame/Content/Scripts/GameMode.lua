@@ -542,7 +542,13 @@ local function EndRagdoll(Entry)
         local Before = Entry.Actor:GetActorLocation()
         Entry.Actor:SetActorLocation(Hips.Location + Vector.new(0, 0, 1.5))
         local _, Hit = Entry.Actor:AddActorWorldOffset(Vector.new(0, 0, -4), true)
-        if Hit.StartPenetrating or not Hit.BlockingHit then
+        local Restore = Hit.StartPenetrating or not Hit.BlockingHit
+        if not Restore and Entry.Kind == "Player" and Shared.Western and Shared.Western.TracePlayerNavigation then
+            local Landed = Entry.Actor:GetActorLocation()
+            Restore = Shared.Western.TracePlayerNavigation(Before, Landed, 0.45) ~= 1
+                or Shared.Western.TracePlayerNavigation(Landed, Landed, 0.45) ~= 1
+        end
+        if Restore then
             Entry.Actor:SetActorLocation(Before)
         end
     end
