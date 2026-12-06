@@ -15,6 +15,44 @@
 
 namespace Engine {
 
+
+    namespace {
+
+        /**
+         * @brief 바인드 위치를 스키닝 행렬의 가중합으로 옮겨 Positions에 씁니다.
+         * @details GPU와 같은 가중합으로 위치를 계산하여 실제 변형된 표면을 선택할 수 있게 합니다.
+         * @return 모든 정점이 유한한 값이면 true입니다.
+         */
+        bool SkinPositions(const Asset::USkeletalMesh& Mesh, const Core::TArray<FMatrix>& Skins, Core::TArray<FVector>& Positions) {
+            const auto& BindPositions{Mesh.GetMeshData().GetPositions()};
+
+            for (Index_t Vertex{}; Vertex < Positions.size(); ++Vertex) {
+                const FVector& Position{BindPositions[Vertex]};
+                const Asset::FMeshImportSkinWeight& Influence{Mesh.GetSkinWeights()[Vertex]};
+                FVector Result{};
+                float Total{};
+
+                for (Index_t Slot{}; Slot < Asset::FMeshImportSkinWeight::MaxInfluences; ++Slot) {
+                    // 쓰지 않는 칸은 본 인덱스 0, 가중치 0이므로 결과에 영향을 주지 않습니다.
+                    const float Weight{Influence.GetWeights()[Slot]};
+
+                    Result += Skins[Influence.GetBoneIndices()[Slot]].TransformPosition(Position) * Weight;
+                    Total += Weight;
+                }
+
+                // 본 영향이 없는 정점은 원래 형상을 유지합니다.
+                Positions[Vertex] = Total > 0.0f ? Result / Total : Position;
+
+                if (!Positions[Vertex].IsFinite()) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+    }
+
     /**
      * @brief 에셋의 바인드 포즈로 초기화합니다.
      */
@@ -45,6 +83,7 @@ namespace Engine {
         mSkinMatrices.clear();
         mMeshData = Asset::FMeshData{};
         mRevision = Core::FRevision{};
+        mMeshDataRevision = Core::FRevision{};
     }
 
     /**
@@ -88,30 +127,9 @@ namespace Engine {
 
         Asset::FMeshData Deformed{Mesh.GetMeshData()};
 
-        // GPU와 같은 가중합으로 위치를 계산하여 실제 변형된 표면을 선택할 수 있게 합니다.
         // 렌더링 자체는 GPU가 맡으므로 CPU 사본에서는 피킹과 경계 계산에 필요한 위치만 갱신합니다.
-        const auto& BindPositions{Mesh.GetMeshData().GetPositions()};
-        auto& Positions{Deformed.GetPositions()};
-        for (Index_t Vertex{}; Vertex < Positions.size(); ++Vertex) {
-            const FVector& Position{BindPositions[Vertex]};
-            const Asset::FMeshImportSkinWeight& Influence{Mesh.GetSkinWeights()[Vertex]};
-            FVector Result{};
-            float Total{};
-
-            for (Index_t Slot{}; Slot < Asset::FMeshImportSkinWeight::MaxInfluences; ++Slot) {
-                // 쓰지 않는 칸은 본 인덱스 0, 가중치 0이므로 결과에 영향을 주지 않습니다.
-                const float Weight{Influence.GetWeights()[Slot]};
-
-                Result += Skins[Influence.GetBoneIndices()[Slot]].TransformPosition(Position) * Weight;
-                Total += Weight;
-            }
-
-            // 본 영향이 없는 정점은 원래 형상을 유지합니다.
-            Positions[Vertex] = Total > 0.0f ? Result / Total : Position;
-
-            if (!Positions[Vertex].IsFinite()) {
-                return false;
-            }
+        if (!SkinPositions(Mesh, Skins, Deformed.GetPositions())) {
+            return false;
         }
 
         // 모든 검증을 통과한 뒤에만 멤버를 교체하므로, 실패하면 이전 포즈가 그대로 유지됩니다.
@@ -122,6 +140,7 @@ namespace Engine {
         mSkinMatrices = std::move(Skins);
         mMeshData = std::move(Deformed);
         mRevision = Core::FRevision::Next();
+        mMeshDataRevision = mRevision;
 
         return true;
     }
@@ -209,6 +228,33 @@ namespace Engine {
      * @brief 현재 포즈로 변형된 CPU 형상을 반환합니다.
      */
     const Asset::FMeshData& FSkeletalMeshPose::GetMeshData() const {
+        return mMeshData;
+    }
+
+    /**
+     * @brief 현재 포즈로 변형된 CPU 형상을 반환하며, 포즈가 바뀐 뒤 처음 부를 때만 다시 계산합니다.
+     */
+    const Asset::FMeshData& FSkeletalMeshPose::GetMeshData(const Asset::USkeletalMesh& Mesh) const {
+        const Asset::FMeshData& Bind{Mesh.GetMeshData()};
+
+        // 애니메이션·랙돌 경로는 매 프레임 스키닝 행렬만 바꾸므로, 형상은 누가 실제로 물어볼 때 한 번만 맞춥니다.
+        if (!mRevision.IsValid() || mMeshDataRevision == mRevision || mSkinMatrices.size() < Mesh.GetSkinMatrixCount() || Mesh.GetSkinWeights().size() < Bind.GetPositions().size()) {
+            return mMeshData;
+        }
+
+        // 인덱스·재질 구간은 바인드 형상과 같으므로 처음 한 번만 복사하고, 이후에는 위치만 덮어씁니다.
+        if (std::as_const(mMeshData).GetPositions().size() != Bind.GetPositions().size()) {
+            mMeshData = Bind;
+        }
+
+        // 위치를 쓰는 접근자가 이전 포즈의 삼각형 가속 구조를 버립니다.
+        if (!SkinPositions(Mesh, mSkinMatrices, mMeshData.GetPositions())) {
+            mMeshData.GetPositions() = Bind.GetPositions();
+        }
+
+        mMeshData.ComputeBounds(true);
+        mMeshDataRevision = mRevision;
+
         return mMeshData;
     }
 

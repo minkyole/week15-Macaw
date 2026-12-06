@@ -702,8 +702,7 @@ end
 ------------------------------------------------------------------ 헌터 행동
 
 -- 총알이 처음 맞는 것을 찾습니다. 쓰러진 캐릭터는 지나칩니다.
--- World.Raycast는 스켈레탈 메시를 바인드 포즈(선 자세) 그대로 검사해서, 랙돌로 누운 몸 대신
--- 원래 자리에 선 모양이 남아 뒤에 있는 사람을 가립니다. 쓰러진 사람은 어차피 맞혀도 아무 일이 없습니다.
+-- 쓰러진 사람은 맞혀도 아무 일이 없으므로, 누워 있는 몸이 뒤에 있는 사람을 가리지 않게 합니다.
 -- 돌려주는 Hit의 Distance는 Origin부터 잰 거리입니다.
 function Game.TraceShot(Shooter, Origin, Direction)
     local Start, Ignored, Travelled = Origin, Shooter.Actor, 0

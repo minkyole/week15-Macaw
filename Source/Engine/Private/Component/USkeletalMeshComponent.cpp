@@ -31,6 +31,7 @@
 #include "CoreUObject/Reflection/FReflectionRegistry.h"
 #include "CoreUObject/Reflection/UClass.h"
 #include "Engine/FPrimitiveDrawInterface.h"
+#include "Engine/MeshPicking.h"
 #include "PhysicsRuntime/FClothingSystemRuntimeModuleNv.h"
 #include "PhysicsRuntime/FConstraintInstance.h"
 #include "PhysicsRuntime/FPhysicsRuntime.h"
@@ -131,8 +132,93 @@ namespace Engine {
      * @brief 현재 변형 위치와 경계를 가진 CPU 형상을 반환합니다.
      */
     const Asset::FMeshData& USkeletalMeshComponent::GetMeshData() const {
-        // 피킹이 실제 보이는 표면과 일치하도록 에셋의 바인드 형상이 아니라 현재 포즈로 변형한 형상을 반환합니다.
-        return mSkeletalMesh != nullptr && !mPose.GetRevision().IsValid() ? mSkeletalMesh->GetMeshData() : mPose.GetMeshData();
+        if (mSkeletalMesh == nullptr) {
+            return mPose.GetMeshData();
+        }
+
+        // 피킹이 실제 보이는 표면과 일치하도록 에셋의 바인드 형상이 아니라 현재 애니메이션·랙돌 포즈로 변형한 형상을 반환합니다.
+        return !mPose.GetRevision().IsValid() ? mSkeletalMesh->GetMeshData() : mPose.GetMeshData(*mSkeletalMesh);
+    }
+
+    /**
+     * @brief 현재 포즈의 정점과 물리 에셋 바디를 모두 감싸는 월드 경계를 정점 스키닝 없이 구합니다.
+     */
+    FBox USkeletalMeshComponent::GetPoseWorldBounds() const {
+        const FMatrix ComponentToWorld{GetWorldMatrix()};
+
+        if (mSkeletalMesh == nullptr || !mPose.GetRevision().IsValid()) {
+            return GetMeshData().GetBounds().Transformed(ComponentToWorld);
+        }
+
+        const PhysicsRuntime::UPhysicsAsset* PhysicsAsset{LoadPhysicsAsset(GetAssignedPhysicsAssetPath())};
+
+        // 렌더 경계와 레이캐스트가 한 프레임에 여러 번 부르므로, 포즈·위치·물리 에셋이 그대로면 저장한 값을 씁니다.
+        if (mPoseWorldBoundsRevision == mPose.GetRevision() && mPoseWorldBoundsMatrix == ComponentToWorld && mPoseWorldBoundsPhysicsAsset == PhysicsAsset) {
+            return mPoseWorldBounds;
+        }
+
+        const Core::TArray<FMatrix>& GlobalTransforms{mPose.GetGlobalTransforms()};
+        FBox Bounds{mSkeletalMesh->CalcSkinnedWorldBounds(mPose.GetSkinMatrices(), ComponentToWorld)};
+
+        if (PhysicsAsset != nullptr) {
+            for (const auto& Body : PhysicsAsset->mSkeletalBodySetups) {
+                if (Body == nullptr) {
+                    continue;
+                }
+
+                const Index_t BoneIndex{GetBoneIndex(Body->GetBoneName())};
+
+                if (BoneIndex == InvalidIndex || BoneIndex >= GlobalTransforms.size()) {
+                    continue;
+                }
+
+                const std::optional<FBox> BodyBounds{Body->GetAggGeom().CalcAABB(GlobalTransforms[BoneIndex] * ComponentToWorld)};
+
+                if (BodyBounds.has_value()) {
+                    Bounds.mMinimum = Bounds.mMinimum.Min(BodyBounds->mMinimum);
+                    Bounds.mMaximum = Bounds.mMaximum.Max(BodyBounds->mMaximum);
+                }
+            }
+        }
+
+        mPoseWorldBounds = Bounds;
+        mPoseWorldBoundsRevision = mPose.GetRevision();
+        mPoseWorldBoundsMatrix = ComponentToWorld;
+        mPoseWorldBoundsPhysicsAsset = PhysicsAsset;
+
+        return Bounds;
+    }
+
+    /**
+     * @brief 월드 광선이 현재 포즈와 처음 만나는 거리를 찾습니다.
+     */
+    bool USkeletalMeshComponent::RaycastPose(const FRay& Ray, float& Distance, bool IncludeEnd) const {
+        const PhysicsRuntime::UPhysicsAsset* PhysicsAsset{mSkeletalMesh != nullptr && mPose.GetRevision().IsValid() ? LoadPhysicsAsset(GetAssignedPhysicsAssetPath()) : nullptr};
+
+        // 물리 에셋이 없으면 보이는 표면 그대로 검사합니다. 정점을 모두 스키닝하므로 포즈가 바뀐 뒤 첫 검사가 비쌉니다.
+        if (PhysicsAsset == nullptr || PhysicsAsset->mSkeletalBodySetups.empty()) {
+            return Engine::RaycastMeshTriangles(&GetMeshData(), GetWorldMatrix(), Ray, Distance, IncludeEnd);
+        }
+
+        // 언리얼도 퍼폴리 충돌을 켜지 않으면 스켈레탈 메시 트레이스를 물리 에셋 바디로 판정합니다.
+        // 랙돌 중에는 이 바디가 실제로 시뮬레이션되는 몸이고, 그 밖에는 애니메이션 본 위치를 따라갑니다.
+        const FMatrix ComponentToWorld{GetWorldMatrix()};
+        const Core::TArray<FMatrix>& GlobalTransforms{mPose.GetGlobalTransforms()};
+        bool Found{};
+
+        for (const auto& Body : PhysicsAsset->mSkeletalBodySetups) {
+            if (Body == nullptr) {
+                continue;
+            }
+
+            const Index_t BoneIndex{GetBoneIndex(Body->GetBoneName())};
+
+            if (BoneIndex != InvalidIndex && BoneIndex < GlobalTransforms.size() && Body->GetAggGeom().Raycast(GlobalTransforms[BoneIndex] * ComponentToWorld, Ray.mOrigin, Ray.mDirection, Distance, IncludeEnd && !Found)) {
+                Found = true;
+            }
+        }
+
+        return Found;
     }
 
     FBox USkeletalMeshComponent::GetWorldBounds() const {
@@ -143,31 +229,8 @@ namespace Engine {
         const FMatrix ComponentToWorld{GetWorldMatrix()};
         const Core::TArray<FMatrix>& GlobalTransforms{mPose.GetGlobalTransforms()};
 
-        if (!GlobalTransforms.empty()) {
-            if (const PhysicsRuntime::UPhysicsAsset* PhysicsAsset{LoadPhysicsAsset(GetAssignedPhysicsAssetPath())}; PhysicsAsset != nullptr) {
-                FBox Bounds{mSkeletalMesh->CalcSkinnedWorldBounds(mPose.GetSkinMatrices(), ComponentToWorld)};
-
-                for (const auto& Body : PhysicsAsset->mSkeletalBodySetups) {
-                    if (Body == nullptr) {
-                        continue;
-                    }
-
-                    const Index_t BoneIndex{GetBoneIndex(Body->GetBoneName())};
-
-                    if (BoneIndex == InvalidIndex || BoneIndex >= GlobalTransforms.size()) {
-                        continue;
-                    }
-
-                    const std::optional<FBox> BodyBounds{Body->GetAggGeom().CalcAABB(GlobalTransforms[BoneIndex] * ComponentToWorld)};
-
-                    if (BodyBounds.has_value()) {
-                        Bounds.mMinimum = Bounds.mMinimum.Min(BodyBounds->mMinimum);
-                        Bounds.mMaximum = Bounds.mMaximum.Max(BodyBounds->mMaximum);
-                    }
-                }
-
-                return Bounds;
-            }
+        if (!GlobalTransforms.empty() && mPose.GetRevision().IsValid() && LoadPhysicsAsset(GetAssignedPhysicsAssetPath()) != nullptr) {
+            return GetPoseWorldBounds();
         }
 
         FBox MeshBounds{mSkeletalMesh->GetBounds()};
