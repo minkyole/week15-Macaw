@@ -697,6 +697,25 @@ end
 
 ------------------------------------------------------------------ 헌터 행동
 
+-- 총알이 처음 맞는 것을 찾습니다. 쓰러진 캐릭터는 지나칩니다.
+-- 쓰러진 사람은 맞혀도 아무 일이 없으므로, 누워 있는 몸이 뒤에 있는 사람을 가리지 않게 합니다.
+-- 돌려주는 Hit의 Distance는 Origin부터 잰 거리입니다.
+function Game.TraceShot(Shooter, Origin, Direction)
+    local Start, Ignored, Travelled = Origin, Shooter.Actor, 0
+    for _ = 1, 16 do
+        local Hit = World.Raycast(Start, Direction, Ignored)
+        if not Hit.IsHit then break end
+        local Entry = Game.Find(Hit.Actor)
+        if Entry == nil or (Entry ~= Shooter and not IsDown(Entry)) then
+            return {IsHit = true, Actor = Hit.Actor, Position = Hit.Position, Distance = Travelled + Hit.Distance}, Entry
+        end
+        -- 맞은 몸을 빼고 그 바로 뒤에서 다시 쏩니다.
+        local Step = Hit.Distance + 0.01
+        Start, Ignored, Travelled = Start + Direction * Step, Hit.Actor, Travelled + Step
+    end
+    return {IsHit = false}, nil
+end
+
 -- 총알 하나를 씁니다. Origin/Direction은 보통 카메라 위치와 시선입니다. 맞힌 Entry를 돌려줍니다.
 function Game.RequestShoot(Shooter, Origin, Direction)
     if (Round.State ~= "Playing" and Round.State ~= "Lobby") or Shooter.Role ~= "Hunter" or IsDown(Shooter) or Shooter.Ammo <= 0 then
@@ -706,8 +725,7 @@ function Game.RequestShoot(Shooter, Origin, Direction)
     if not Config.IsLobby then
         Shooter.Ammo = Shooter.Ammo - 1
     end
-    local Hit = World.Raycast(Origin, Direction, Shooter.Actor)
-    local Target = Hit.IsHit and Game.Find(Hit.Actor) or nil
+    local Hit, Target = Game.TraceShot(Shooter, Origin, Direction)
     Sound.EmitShot(Shooter.PlayerId, Origin, Origin + Direction * (Hit.IsHit and Hit.Distance or 80), Hit.IsHit)
     Sound.Emit(Shooter.Kind == "Player" and "SFX_Combat_Revolver_Shot_Player" or "SFX_Combat_Revolver_Shot_NPC",
         Shooter.Actor:GetActorLocation() + Vector.new(0, 0, 1.2))
