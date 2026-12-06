@@ -55,6 +55,12 @@ namespace Asset {
         float mPixelError{};
     };
 
+    struct FStaticMeshLodSection {
+        Index_t mMaterialIndex{};
+        Uint32 mFirstIndex{};
+        Uint32 mIndexCount{};
+    };
+
     std::span<const Asset::FMeshLodPreset> GetMeshLodPresets();
     const Asset::FMeshLodPreset& GetMeshLodPreset(Asset::EMeshLodGroup Group);
     std::optional<Asset::EMeshLodGroup> FindMeshLodGroup(std::string_view Name);
@@ -245,6 +251,7 @@ namespace Asset {
          * @return 시작 인덱스와 인덱스 수입니다.
          */
         Core::TStaticArray<Uint32, 2> GetLodSubMeshRange(Index_t Lod, Index_t SubMeshIndex) const;
+        std::span<const Asset::FStaticMeshLodSection> GetLodSections(Index_t Lod) const;
 
         /**
          * @brief 단순화로 LOD를 만들지 정합니다. 지형처럼 자체 LOD가 있는 메시는 끕니다.
@@ -386,7 +393,7 @@ namespace Asset {
         struct FMeshLod {
             float mError{}; ///< 원래 표면에서 벗어난 최대 거리이며 메시 로컬 단위입니다.
 
-            Core::TArray<Core::TStaticArray<Uint32, 2>> mSubMeshRanges{}; ///< 서브메시 순서의 시작 인덱스와 인덱스 수입니다.
+            Core::TArray<Asset::FStaticMeshLodSection> mSections{}; ///< 서브메시 순서의 시작 인덱스와 인덱스 수입니다.
         };
 
         /**
