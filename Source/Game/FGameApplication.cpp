@@ -20,6 +20,7 @@
 #include "Engine/Audio/FAudioSystem.h"
 #include "Engine/APlayerCameraManager.h"
 #include "Engine/APlayerController.h"
+#include "Engine/Audio/FAudioSystem.h"
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/Component/UMeshComponent.h"
 #include "Engine/ULevel.h"
@@ -175,15 +176,22 @@ namespace Game {
         mTimer.Tick();
 
         while (mPlatform.PumpMessages() && !mEditorChannel.IsStopRequested()) {
+            const auto FrameStart{std::chrono::steady_clock::now()};
             const Core::FTime DeltaTime{mTimer.Tick()};
             const bool Minimized{mPlatform.IsMinimized()};
             Core::FInput& Input{mPlatform.GetInput()};
-            Input.SetGameInputEnabled(!Minimized);
+            const bool BlockInput{UpdateMenuInput(Minimized)};
+            Input.SetGameInputEnabled(!Minimized && !BlockInput && !mRoomBrowser.IsOpen());
+            if (mSettingsSaveTime != std::chrono::steady_clock::time_point{} && FrameStart >= mSettingsSaveTime) {
+                SaveGameSettings();
+            }
             if (mRoomBrowser.IsOpen()) {
                 if (Minimized) {
                     mPlatform.WaitForMessages(16);
-                } else if (!RunRoomBrowserFrame(DeltaTime, Error)) {
+                } else if (!RunRoomBrowserFrame(DeltaTime, BlockInput, Error)) {
                     return ReportFailure(Error);
+                } else {
+                    LimitFrameRate(FrameStart);
                 }
                 continue;
             }
@@ -195,17 +203,14 @@ namespace Game {
                 }
             } else if (mServerConnection != nullptr) {
                 auto* World{mEngine.GetWorld()};
-                const bool LeaveRoom{mIsRoomConnection && !Minimized && Input.WasPressed(Core::EKey::Escape, Core::EInputRoute::Game)};
                 Core::FString TravelOffer{};
-                if (LeaveRoom || World == nullptr || !mClientSession.Tick(*World, *mServerConnection, Input, DeltaTime.GetBase(), TravelOffer, Error)) {
-                    if (!LeaveRoom) {
-                        MACAW_LOG(LogGame, Warning, "{}", World != nullptr ? Error : "The client lost its game world.");
-                    }
+                if (World == nullptr || !mClientSession.Tick(*World, *mServerConnection, Input, DeltaTime.GetBase(), TravelOffer, Error)) {
+                    MACAW_LOG(LogGame, Warning, "{}", World != nullptr ? Error : "The client lost its game world.");
                     if (!mIsRoomConnection) {
                         break;
                     }
 
-                    this->LeaveRoom(LeaveRoom ? Core::FString{} : Error);
+                    LeaveRoom(Error);
                     continue;
                 }
                 if (!TravelOffer.empty()) {
@@ -257,7 +262,7 @@ namespace Game {
 
 			Engine::UWorld* InputWorld{mEngine.GetWorld()};
 
-            if (InputWorld != nullptr && InputWorld->GetPlayState() == Engine::EWorldPlayState::Playing) {
+            if (!BlockInput && InputWorld != nullptr && InputWorld->GetPlayState() == Engine::EWorldPlayState::Playing) {
                 mGameClient.ProcessInput(Input, DeltaTime.GetBase());
             }
 
@@ -272,7 +277,7 @@ namespace Game {
 
             Engine::FWorldHandle Replacement{};
             Core::FString TransitionError{};
-            const bool SceneChanged{mEngine.ProcessSceneTransition(mEngine.GetWorldHandle(), Replacement, TransitionError)};
+            const bool SceneChanged{!mPausedWorld.IsValid() && mEngine.ProcessSceneTransition(mEngine.GetWorldHandle(), Replacement, TransitionError)};
 
             if (SceneChanged) {
                 mLocalLoadingPending = false;
@@ -369,6 +374,7 @@ namespace Game {
                 mRoomBrowser.DrawLobby(mMenuDrawList, mViewport->GetSize(), mClientSession.GetLobbyState(), mClientSession.GetRoomNotice());
                 mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, mViewport->GetSize());
             }
+            const auto MenuAction{DrawGameMenu(DeltaTime)};
 
             if (Capturing && UpdateCapture(false)) {
                 break;
@@ -379,6 +385,8 @@ namespace Game {
             }
 
             mRenderer.Present();
+            RunGameMenuAction(MenuAction);
+            LimitFrameRate(FrameStart);
         }
 
         Shutdown();
@@ -485,6 +493,15 @@ namespace Game {
             return false;
         }
 
+        if (mCapture.mDirectory.empty()) {
+            mSettingsPath = mProject.GetRootPath() / "Saved/GameSettings.ini";
+            mGameSettings.Load(mSettingsPath);
+            if (mGameSettings.mDisplay != Game::FGameDisplayMode{} && !SetDisplayMode(mGameSettings.mDisplay)) {
+                mGameSettings.mDisplay = {};
+                MACAW_LOG(LogGame, Warning, "Cannot restore the saved display mode.");
+            }
+        }
+
         mRenderer.SetProjectPaths(*mProject.GetAssets(), mProject.GetRootPath() / "Saved/ShaderCache", mProject.UsesForwardShading());
         mEngine.SetProject(&mProject);
 
@@ -495,12 +512,18 @@ namespace Game {
         }
 
         mViewport = std::make_unique<Engine::FSceneViewport>(&mRenderer, &mGameClient);
-        mPlatform.SetMessageHandler([this](HWND, UINT Message, WPARAM WParam, LPARAM) {
-            if (Message != WM_CHAR || !mRoomBrowser.IsOpen()) {
-                return false;
+        ApplyGameSettings(nullptr);
+        mPlatform.SetMessageHandler([this](HWND, UINT Message, WPARAM WParam, LPARAM LParam) {
+            if (mGameMenu.IsOpen()) {
+                if (Message == WM_SETCURSOR && LOWORD(LParam) == HTCLIENT && mPlatform.GetInput().IsFocused()) {
+                    SetCursor(nullptr);
+                    return true;
+                }
+            } else if (Message == WM_CHAR && mRoomBrowser.IsOpen()) {
+                mRoomBrowser.HandleCharacter(static_cast<wchar_t>(WParam));
+                return true;
             }
-            mRoomBrowser.HandleCharacter(static_cast<wchar_t>(WParam));
-            return true;
+            return false;
         });
 
         const bool HasTitle{!mProject.GetMultiplayerLobbyScene().empty()};
@@ -554,18 +577,12 @@ namespace Game {
     void Game::FGameApplication::UpdateMouseCapture(bool LoadingScene) {
         const Core::FInput& Input{mPlatform.GetInput()};
 
-        if (Input.WasPressed(Core::EKey::Escape)) {
-            mWantsMouseCapture = false;
-        } else if (Input.WasPressed(Core::EKey::MouseLeft)) {
-            mWantsMouseCapture = true;
-        }
-
         const Engine::UWorld* World{mEngine.GetWorld()};
         const Engine::APlayerController* Controller{World != nullptr ? World->GetFirstPlayerController() : nullptr};
         const bool ControllerShowsCursor{Controller != nullptr && Controller->ShouldShowMouseCursor()};
 
         // 포커스를 잃으면 CaptureMouse가 스스로 풀고, 창으로 돌아오면 다시 잡습니다.
-        if (mWantsMouseCapture && !ControllerShowsCursor && Input.IsFocused() && mCapture.mDirectory.empty() && !LoadingScene && !mPlatform.IsMinimized()) {
+        if (!mGameMenu.IsOpen() && !ControllerShowsCursor && Input.IsFocused() && mCapture.mDirectory.empty() && !LoadingScene && !mPlatform.IsMinimized()) {
             const RECT Bounds{0, 0, static_cast<LONG>(mPlatform.GetWidth()), static_cast<LONG>(mPlatform.GetHeight())};
             mPlatform.CaptureMouse(Bounds);
         } else {
@@ -934,6 +951,7 @@ namespace Game {
     }
 
     void Game::FGameApplication::ClearGameWorld() {
+        mPausedWorld = {};
         mPlatform.ReleaseMouseCapture();
         mGameClient.SetWorld({});
         const auto Handle{mEngine.GetWorldHandle()};
@@ -944,8 +962,10 @@ namespace Game {
 
     void Game::FGameApplication::LeaveRoom(Core::FString Reason) {
         CancelPreload();
+        CloseGameMenu();
         ResetRoomConnection();
         ClearGameWorld();
+        Engine::FAudioSystem::Get().StopMusic();
         mRoomBrowser.ShowServer();
         Core::FString Error{};
         if (OpenNetworkConnection(mConnectedEndpoint, Error)) {
@@ -958,7 +978,7 @@ namespace Game {
         }
     }
 
-    bool Game::FGameApplication::RunRoomBrowserFrame(Core::FTime DeltaTime, Core::FString& Error) {
+    bool Game::FGameApplication::RunRoomBrowserFrame(Core::FTime DeltaTime, bool BlockInput, Core::FString& Error) {
         PollRoomBrowser();
         if (!mRoomBrowser.IsOpen()) {
             mTimer.Tick();
@@ -974,13 +994,15 @@ namespace Game {
             return false;
         }
         mMenuDrawList.Clear();
-        const auto Command{mRoomBrowser.Draw(mMenuDrawList, mViewport->GetSize(), mPlatform.GetInput())};
+        const auto Command{mRoomBrowser.Draw(mMenuDrawList, mViewport->GetSize(), mPlatform.GetInput(), !BlockInput)};
         mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, mViewport->GetSize());
+        const auto MenuAction{DrawGameMenu(DeltaTime)};
         if (!mRenderer.CopyToBackBuffer(mViewport->GetRenderTarget())) {
             Error = "Cannot display the game viewport.";
             return false;
         }
         mRenderer.Present();
+        RunGameMenuAction(MenuAction);
         HandleRoomCommand(Command);
         return true;
     }
@@ -993,6 +1015,9 @@ namespace Game {
             return;
         case EAction::Quit:
             PostMessageW(mPlatform.GetWindowHandle(), WM_CLOSE, 0, 0);
+            return;
+        case EAction::Settings:
+            OpenGameMenu(false);
             return;
         case EAction::Disconnect:
             ResetRoomConnection();
@@ -1102,6 +1127,262 @@ namespace Game {
         Audio.PlayMusic(Resolved, Volume, true, 0.0f);
     }
 
+    bool Game::FGameApplication::UpdateMenuInput(bool Minimized) {
+        if (mDisplayPreview.mDeadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= mDisplayPreview.mDeadline) {
+            RevertDisplayMode();
+        }
+
+        const Core::FInput& Input{mPlatform.GetInput()};
+        if (Minimized || !Input.IsFocused() || !mCapture.mDirectory.empty()) {
+            return mGameMenu.IsOpen();
+        }
+
+        bool Start{};
+        bool Back{Input.WasPressed(Core::EKey::Escape)};
+        for (Index_t Pad{}; Pad < Core::FInput::MaxGamepads; ++Pad) {
+            Start |= Input.WasGamepadButtonPressed(Pad, Core::EGamepadButton::Start);
+            Back |= mGameMenu.IsOpen() && Input.WasGamepadButtonPressed(Pad, Core::EGamepadButton::East);
+        }
+        if (mGameMenu.IsOpen()) {
+            if (Start || Back) {
+                if (mDisplayPreview.mDeadline != std::chrono::steady_clock::time_point{}) {
+                    RevertDisplayMode();
+                } else if (mGameMenu.Back()) {
+                    CloseGameMenu();
+                }
+            }
+            return true;
+        }
+
+        if (mRoomBrowser.IsOpen()) {
+            if (Start) {
+                OpenGameMenu(false);
+                return true;
+            }
+        } else if (Start || Back) {
+            const auto* Context{mEngine.GetWorldContext(mEngine.GetWorldHandle())};
+            if (Context != nullptr && Context->GetWorld() != nullptr && !Context->IsLoadingScene()) {
+                OpenGameMenu(true);
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    void Game::FGameApplication::OpenGameMenu(bool InGame) {
+        mGameMenu.Open(InGame, mGameSettings.mDisplay);
+        mPlatform.ReleaseMouseCapture();
+        POINT Pointer{};
+        RECT Client{};
+        const HWND Window{mPlatform.GetWindowHandle()};
+        if (GetCursorPos(&Pointer) && ScreenToClient(Window, &Pointer) && GetClientRect(Window, &Client) && PtInRect(&Client, Pointer)) {
+            SetCursor(nullptr);
+        }
+
+        if (InGame && mServerConnection == nullptr) {
+            auto* World{mEngine.GetWorld()};
+            if (World != nullptr && World->GetPlayState() == Engine::EWorldPlayState::Playing && World->SetPaused(true)) {
+                mPausedWorld = mEngine.GetWorldHandle();
+            }
+        }
+    }
+
+    void Game::FGameApplication::CloseGameMenu() {
+        if (!mGameMenu.IsOpen()) {
+            return;
+        }
+        if (mDisplayPreview.mDeadline != std::chrono::steady_clock::time_point{}) {
+            RevertDisplayMode();
+        }
+        if (auto* World{mPausedWorld.IsValid() ? mEngine.GetWorld(mPausedWorld) : nullptr}) {
+            World->SetPaused(false);
+        }
+        mPausedWorld = {};
+        mGameMenu.Close();
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    }
+
+    Game::FGameMenu::EAction Game::FGameApplication::DrawGameMenu(Core::FTime DeltaTime) {
+        using EAction = Game::FGameMenu::EAction;
+
+        if (mGameSettings.mShowFps) {
+            const float Seconds{DeltaTime.GetBase()};
+            mSmoothedFrameSeconds = mSmoothedFrameSeconds > 0.0f ? std::lerp(mSmoothedFrameSeconds, Seconds, std::clamp(Seconds * 6.0f, 0.0f, 1.0f)) : Seconds;
+        } else {
+            mSmoothedFrameSeconds = 0.0f;
+        }
+        if (!mGameMenu.IsOpen() && mSmoothedFrameSeconds <= 0.0f) {
+            return EAction::None;
+        }
+
+        mMenuDrawList.Clear();
+        const FVector2 Size{mViewport->GetSize()};
+        EAction Action{};
+        if (mGameMenu.IsOpen()) {
+            POINT Point{};
+            FVector2 Pointer{-1.0f, -1.0f};
+            if (GetCursorPos(&Point) && ScreenToClient(mPlatform.GetWindowHandle(), &Point)) {
+                Pointer = {static_cast<float>(Point.x), static_cast<float>(Point.y)};
+            }
+            const auto Remaining{std::chrono::ceil<std::chrono::seconds>(mDisplayPreview.mDeadline - std::chrono::steady_clock::now()).count()};
+            const Int32 PreviewSeconds{mDisplayPreview.mDeadline == std::chrono::steady_clock::time_point{} ? 0 : static_cast<Int32>(std::max<std::chrono::seconds::rep>(1, Remaining))};
+            const Game::FGameSettings Previous{mGameSettings};
+            const bool CanReturn{mIsRoomConnection || !mProject.GetMultiplayerLobbyScene().empty()};
+            Action = mGameMenu.Draw(mMenuDrawList, Size, Pointer, mPlatform.GetInput(), DeltaTime.GetBase(), mGameSettings, mServerConnection != nullptr, CanReturn, PreviewSeconds);
+            if (mGameSettings != Previous) {
+                ApplyGameSettings(&Previous);
+                mSettingsSaveTime = std::chrono::steady_clock::now() + std::chrono::milliseconds{450};
+            }
+        }
+
+        if (mGameSettings.mShowFps && mSmoothedFrameSeconds > 0.0f) {
+            const Engine::FWidgetRect Bounds{Size.x - 139.0f, 9.0f, 130.0f, 31.0f};
+            mMenuDrawList.AddSolidRect(Bounds, {0.04f, 0.035f, 0.035f, 0.86f}, 14);
+            mMenuDrawList.AddText(Bounds, std::format("{:.0f} FPS", 1.0f / mSmoothedFrameSeconds), 18.0f, {1.0f, 0.9f, 0.76f, 1.0f}, Engine::EWidgetHorizontalAlignment::Center, Engine::EWidgetVerticalAlignment::Center, 15);
+        }
+        mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, Size);
+        return Action;
+    }
+
+    void Game::FGameApplication::RunGameMenuAction(Game::FGameMenu::EAction Action) {
+        using EAction = Game::FGameMenu::EAction;
+
+        switch (Action) {
+        case EAction::None:
+            break;
+        case EAction::Close:
+            CloseGameMenu();
+            break;
+        case EAction::ReturnToTitle:
+            CloseGameMenu();
+            if (mIsRoomConnection) {
+                LeaveRoom({});
+            } else {
+                ResetRoomConnection();
+                ClearGameWorld();
+                Engine::FAudioSystem::Get().StopMusic();
+                mRoomBrowser.ShowTitle();
+            }
+            break;
+        case EAction::Quit:
+            PostMessageW(mPlatform.GetWindowHandle(), WM_CLOSE, 0, 0);
+            break;
+        case EAction::PreviewDisplay: {
+            const HWND Window{mPlatform.GetWindowHandle()};
+            mDisplayPreview.mPlacement.length = sizeof(WINDOWPLACEMENT);
+            mDisplayPreview.mStyle = GetWindowLongPtrW(Window, GWL_STYLE);
+            if (!GetWindowPlacement(Window, &mDisplayPreview.mPlacement)) {
+                mGameMenu.SetStatus("현재 화면 설정을 확인할 수 없습니다.");
+                break;
+            }
+
+            mDisplayPreview.mDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{12};
+            if (!SetDisplayMode(mGameMenu.GetDisplayDraft())) {
+                RevertDisplayMode();
+                mGameMenu.SetStatus("이 해상도는 현재 모니터의 창 모드에서 사용할 수 없습니다.");
+            }
+            break;
+        }
+        case EAction::KeepDisplay:
+            mDisplayPreview = {};
+            mGameSettings.mDisplay = mGameMenu.GetDisplayDraft();
+            SaveGameSettings();
+            break;
+        case EAction::RevertDisplay:
+            RevertDisplayMode();
+            break;
+        }
+    }
+
+    bool Game::FGameApplication::SetDisplayMode(const Game::FGameDisplayMode& Mode) {
+        const HWND Window{mPlatform.GetWindowHandle()};
+        MONITORINFO Monitor{};
+        Monitor.cbSize = sizeof(Monitor);
+        if (!GetMonitorInfoW(MonitorFromWindow(Window, MONITOR_DEFAULTTONEAREST), &Monitor)) {
+            return false;
+        }
+
+        const LONG_PTR OldStyle{GetWindowLongPtrW(Window, GWL_STYLE)};
+        const LONG_PTR NewStyle{(OldStyle & ~(WS_OVERLAPPEDWINDOW | WS_POPUP | WS_MAXIMIZE | WS_MINIMIZE)) | (Mode.mBorderless ? WS_POPUP : WS_OVERLAPPEDWINDOW)};
+        RECT Bounds{Monitor.rcMonitor};
+        if (!Mode.mBorderless) {
+            const Game::FGameResolution Resolution{Game::GetGameResolution(Mode.mResolution)};
+            RECT Outer{0, 0, static_cast<LONG>(Resolution.mWidth), static_cast<LONG>(Resolution.mHeight)};
+            if (!AdjustWindowRectExForDpi(&Outer, static_cast<DWORD>(NewStyle), FALSE, static_cast<DWORD>(GetWindowLongPtrW(Window, GWL_EXSTYLE)), GetDpiForWindow(Window))) {
+                return false;
+            }
+            const LONG Width{Outer.right - Outer.left};
+            const LONG Height{Outer.bottom - Outer.top};
+            const LONG WorkWidth{Monitor.rcWork.right - Monitor.rcWork.left};
+            const LONG WorkHeight{Monitor.rcWork.bottom - Monitor.rcWork.top};
+            if (Width > WorkWidth || Height > WorkHeight) {
+                return false;
+            }
+            Bounds.left = Monitor.rcWork.left + (WorkWidth - Width) / 2;
+            Bounds.top = Monitor.rcWork.top + (WorkHeight - Height) / 2;
+            Bounds.right = Bounds.left + Width;
+            Bounds.bottom = Bounds.top + Height;
+        }
+
+        if (IsZoomed(Window)) {
+            ShowWindow(Window, SW_RESTORE);
+        }
+        SetLastError(ERROR_SUCCESS);
+        if (SetWindowLongPtrW(Window, GWL_STYLE, NewStyle) == 0 && GetLastError() != ERROR_SUCCESS) {
+            return false;
+        }
+        if (!SetWindowPos(Window, nullptr, Bounds.left, Bounds.top, Bounds.right - Bounds.left, Bounds.bottom - Bounds.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)) {
+            SetWindowLongPtrW(Window, GWL_STYLE, OldStyle);
+            SetWindowPos(Window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            return false;
+        }
+        return true;
+    }
+
+    void Game::FGameApplication::RevertDisplayMode() {
+        const HWND Window{mPlatform.GetWindowHandle()};
+        SetWindowLongPtrW(Window, GWL_STYLE, mDisplayPreview.mStyle);
+        SetWindowPlacement(Window, &mDisplayPreview.mPlacement);
+        SetWindowPos(Window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        mDisplayPreview = {};
+        mGameMenu.ResetDisplayDraft(mGameSettings.mDisplay);
+    }
+
+    void Game::FGameApplication::ApplyGameSettings(const Game::FGameSettings* Previous) {
+        auto& Settings{mGameSettings};
+        mRenderer.SetVSyncEnabled(Settings.mVSync != 0);
+        mRenderer.SetMeshLodEnabled(Settings.mMeshLod != 0);
+        mRenderer.SetHzbOcclusionEnabled(Settings.mOcclusionCulling != 0);
+        mRenderer.SetDepthPrepassEnabled(Settings.mDepthPrepass != 0);
+        mRenderer.SetSkinCacheEnabled(Settings.mSkinCache != 0);
+        if ((Previous == nullptr || Previous->mTextureFilter != Settings.mTextureFilter) && !mRenderer.SetTextureAnisotropy(1u << Settings.mTextureFilter)) {
+            Settings.mTextureFilter = Previous != nullptr ? Previous->mTextureFilter : 0;
+            mGameMenu.SetStatus("텍스처 필터를 적용하지 못했습니다.");
+        }
+        Settings.ApplyToViewport(mGameClient);
+        mRenderer.SetShadowSettings(Settings.GetShadows(mRenderer.GetShadowSettings()));
+        Settings.ApplyAudio();
+        Settings.ApplyToInput(mPlatform.GetInput());
+    }
+
+    void Game::FGameApplication::SaveGameSettings() {
+        mSettingsSaveTime = {};
+        Core::FString Error{};
+        if (!mGameSettings.Save(mSettingsPath, Error)) {
+            mGameMenu.SetStatus("설정 파일을 저장하지 못했습니다.");
+            MACAW_LOG(LogGame, Warning, "Cannot save game settings. {}", Error);
+        }
+    }
+
+    void Game::FGameApplication::LimitFrameRate(std::chrono::steady_clock::time_point FrameStart) const {
+        const Int32 Limit{Game::GetGameFrameLimit(mGameSettings.mFrameLimit)};
+        if (Limit > 0) {
+            const auto FrameDuration{std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>{1.0 / Limit})};
+            std::this_thread::sleep_until(FrameStart + FrameDuration);
+        }
+    }
+
     void Game::FGameApplication::ShowLoadingFrame(const Core::FString& Message) {
         PlayAppMusic(LoadingMusic, LoadingMusicVolume);
         if (mPlatform.IsMinimized()) {
@@ -1140,6 +1421,9 @@ namespace Game {
      */
     void Game::FGameApplication::Shutdown() {
         CancelPreload();
+        if (mSettingsSaveTime != std::chrono::steady_clock::time_point{}) {
+            SaveGameSettings();
+        }
         mServerConnection.reset();
         mPlatform.GetInput().SetGameInputEnabled(false);
         mViewport.reset();

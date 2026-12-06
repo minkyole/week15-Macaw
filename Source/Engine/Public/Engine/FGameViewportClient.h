@@ -12,15 +12,32 @@
 #include "Engine/FWorldHandle.h"
 #include "Engine/FSceneView.h"
 #include "Engine/UI/FWidgetDrawList.h"
+#include "RenderCore/FShadowSettings.h"
+
+#include <optional>
+
+namespace RenderCore {
+    class IRendererModule;
+}
 
 namespace Engine {
 
     class UEngine;
+    struct FSceneViewFamily;
 
     /**
      * @brief 실행 월드의 활성 카메라 선택과 입력·뷰포트 갱신를 담당합니다.
      */
     class FGameViewportClient final : public Engine::FViewportClient {
+    public:
+        struct FRenderOverrides {
+            RenderCore::FShadowSettings mShadows{};
+            bool mMeshLod{};
+            bool mOcclusionCulling{};
+            bool mDepthPrepass{};
+            bool mSkinCache{};
+        };
+
     public:
         /**
          * @brief 전달받은 설정과 의존성으로 FGameViewportClient의 초기 상태를 구성합니다.
@@ -52,6 +69,8 @@ namespace Engine {
 
         /** @brief 이 게임 뷰포트의 피사계 심도 표시 플래그를 설정합니다. */
         void SetDepthOfFieldShowFlag(bool Enabled);
+        void SetGraphicsSettings(float RenderScale, float DisplayGamma, bool FXAA, bool Fog, bool Shadows);
+        void SetRenderOverrides(std::optional<Engine::FGameViewportClient::FRenderOverrides> Overrides);
         void SetMovementPathsShowFlag(bool Enabled, float LineThickness);
         void SetPhysicsBodiesView(bool Enabled, float LineThickness);
         void SetServerDebugSnapshot(const Core::FEditorPlayChannel::FWorldSnapshot* Snapshot);
@@ -74,6 +93,9 @@ namespace Engine {
         void Draw(Engine::FSceneViewport* Viewport) override;
 
     private:
+        void RenderScene(RenderCore::IRendererModule& Renderer, const Engine::FSceneViewFamily& Family) const;
+
+    private:
         /**
          * @brief 월드 조회와 실행을 제공하는 엔진의 비소유 주소입니다.
          */
@@ -84,6 +106,12 @@ namespace Engine {
          */
         Engine::FWorldHandle mWorld{};
         bool mShowDepthOfField{true};
+        float mRenderScale{1.0f};
+        float mDisplayGamma{1.0f};
+        bool mShowFXAA{true};
+        bool mShowFog{true};
+        bool mShowShadows{true};
+        std::optional<Engine::FGameViewportClient::FRenderOverrides> mRenderOverrides{};
         float mMovementPathLineThickness{};
         float mPhysicsBodyLineThickness{};
 		const Core::FEditorPlayChannel::FWorldSnapshot* mServerDebugSnapshot{};

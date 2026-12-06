@@ -87,6 +87,8 @@ namespace Engine {
 
         Engine::FLandscapeBrushPreview mLandscapeBrush{};
         Index_t mForcedMeshLod{InvalidIndex};
+        float mRenderScale{1.0f};
+        float mDisplayGamma{1.0f};
     };
 
 }

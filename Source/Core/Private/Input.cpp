@@ -131,6 +131,10 @@ namespace Core {
         mGameFrameBlocked = true;
     }
 
+    void FInput::SetGameMouseScale(const FVector2& Scale) {
+        mGameMouseScale = Scale;
+    }
+
     /**
      * @brief 애플리케이션 창의 입력 포커스 상태를 반환합니다.
      */
@@ -184,7 +188,10 @@ namespace Core {
      * @brief 요청한 입력 경로의 프레임 누적 마우스 이동량을 반환합니다.
      */
     FVector2 FInput::GetMouseDelta(EInputRoute Route) const {
-        return CanRead(Route) ? mMouseDelta : FVector2{};
+        if (!CanRead(Route)) {
+            return {};
+        }
+        return Route == EInputRoute::Game ? FVector2{mMouseDelta.x * mGameMouseScale.x, mMouseDelta.y * mGameMouseScale.y} : mMouseDelta;
     }
 
     /**
