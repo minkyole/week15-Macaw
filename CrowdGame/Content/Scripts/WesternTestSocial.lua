@@ -24,6 +24,11 @@ local ClipDurations = {
     ["Head Nod Yes"] = 2.6,
     ["Cards"] = 9.1,
     ["Piano Playing"] = 22.833333333333332,
+    ["Drawing Gun"] = 2,
+    ["Pistol Aim"] = 7.1,
+    ["Shooting Pistol"] = 2.6666666666666665,
+    ["Reloading"] = 3.6666666666666665,
+    ["Lower Pistol"] = 5.366666666666666,
     ["Holding Idle"] = 6,
     ["Writing"] = 5,
     ["Push Start"] = 4.733333333333333,
@@ -93,7 +98,7 @@ local Configurations = {
         {Wait(4), Clip("Holding Idle", 2.27), Clip("Arm Gesture", 3.4)},
     }},
     Order = {Roles = {
-        {Clip("Stand To Sit", 2.24), Clip("Sitting Talking", 4), Clip("Sit To Stand", 2.27)},
+        {Clip("Sitting Talking", 4), Clip("Sit To Stand", 2.27)},
         {Wait(2.24), Clip("Head Nod Yes", 2.6), Clip("Holding Down", 1.9)},
     }, Recovery = StandUp, Table = true},
     Toast = {Roles = {
@@ -101,8 +106,8 @@ local Configurations = {
         {Wait(1.7), Clip("Arm Gesture", 1.7), Clip("Drinking", 4)},
     }, Choice = true},
     Cards = {Roles = {
-        {Clip("Stand To Sit", 2.24), Clip("Cards", 5), Clip("Sit To Stand", 2.27)},
-        {Clip("Stand To Sit", 2.24), Clip("Cards", 5), Clip("Sit To Stand", 2.27)},
+        {Clip("Cards", 5), Clip("Sit To Stand", 2.27)},
+        {Clip("Cards", 5), Clip("Sit To Stand", 2.27)},
     }, Recovery = SeatedRecovery, Table = true},
     Serve = {Roles = {
         {Clip("Holding Idle", 2), Clip("Holding Down", 1.9)},
@@ -116,7 +121,7 @@ local Configurations = {
         {Clip("Writing", 5)}, {Wait(2), Clip("Male Standing Pose", 3.5, true)},
     }},
     Piano = {Roles = {
-        {Clip("Stand To Sit", 2.24), Clip("Piano Playing", 8), Clip("Sit To Stand", 2.27)},
+        {Clip("Piano Playing", 8), Clip("Sit To Stand", 2.27)},
         {Wait(2.24), Clip("Looking Around", 4), Clip("Clapping", 3)},
         {Wait(3), Clip("Looking Around", 4), Clip("Head Nod Yes", 2.6)},
     }, Recovery = StandUp, Audience = true},
@@ -261,6 +266,7 @@ end
 local function Free(Entry)
     local Job = Town.Jobs[Entry.Id]
     return Entry.Kind ~= "Player" and Alive(Entry) and not Entry.WesternSocial
+        and not (Entry.WesternHome and Entry.WesternHome:match("^Speech"))
         and not Entry.WesternRecovery and not Entry.WesternPlan
         and not Entry.WesternEvent and not Entry.WesternNext
         and not (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1])

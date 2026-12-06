@@ -151,6 +151,8 @@ function Town.Start(Entry)
         Entry.WesternCargo.Temporary = true
     end
     local PoseValue = Entry.Actor:GetActorTransform()
+    PoseValue.Location = Vector.new(Job.Facility.Position.x, Job.Facility.Position.y,
+        Job.Facility.Position.z + 0.9)
     PoseValue.Rotation = Job.Facility.Rotation or PoseValue.Rotation
     Entry.Actor:SetActorTransform(PoseValue)
     Shared.Game.SetAction(Entry, "WesternInteraction")
