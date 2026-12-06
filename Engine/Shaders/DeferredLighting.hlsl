@@ -3,12 +3,13 @@
 #include "PixelLighting.hlsli"
 
 cbuffer DeferredConstants : register(b0) {
-    row_major float4x4 InverseViewProjection;
+    row_major float4x4 InverseCameraRelativeViewProjection;
     float2 InverseSize;
     uint ViewMode;
     uint DirectionalShadowCount;
     float3 DirectionalShadowDirection;
     uint DirectionalShadowStart;
+    float4 ViewOrigin;
 };
 
 Texture2D<float4> SurfaceColor : register(t11);
@@ -45,9 +46,9 @@ float4 VertexMain(uint VertexId : SV_VertexID) : SV_POSITION {
 }
 
 float3 ReconstructWorld(float2 Ndc, float Depth) {
-    const float4 World = {mul(float4(Ndc, Depth, 1.0f), InverseViewProjection)};
+    const float4 Relative = {mul(float4(Ndc, Depth, 1.0f), InverseCameraRelativeViewProjection)};
 
-    return World.xyz / World.w;
+    return Relative.xyz / Relative.w + ViewOrigin.xyz;
 }
 
 float3 VisualizeMaterialBuffer(int3 Texel) {
