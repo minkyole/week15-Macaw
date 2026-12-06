@@ -868,7 +868,7 @@ namespace Editor {
             return false;
         }
 
-        mContext->AddLog(std::format("Launched {} client(s) for {}:{}.", mOptions.mRemoteClientCount, mOptions.mRemoteServerAddress, mOptions.mRemoteServerPort));
+        mContext->AddLog(mMultiplayerSession->GetStatus());
         return true;
     }
 
