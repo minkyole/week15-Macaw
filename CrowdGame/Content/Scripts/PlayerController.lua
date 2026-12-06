@@ -1648,6 +1648,9 @@ local function UpdateCinematicTriggers(Entry)
         State.mIntroDone=true
         StartCinematic(Shared.Cinematics.Intro,Entry and (Entry.PendingRole or Entry.Role))
         Cine.Clock=math.max(0,Cine.Length-R.IntroLeft)
+    elseif Previous~="Ended" and R.State=="Ended" and R.Final and Config.EndingScene and Config.EndingScene~="" then
+        -- 엔딩은 로비로 가는 길에 별도 씬(CinematicDirector.lua)에서 재생합니다. 멀티 클라이언트는 앱이 이 값을 보고 띄웁니다.
+        if NetMode=="Client" and World.SetSessionValue then World.SetSessionValue("Macaw.Ending",R.Winner=="Hider" and "Hider" or "Hunter") end
     elseif Previous~="Ended" and R.State=="Ended" and R.Final then
         StartCinematic(R.Winner=="Hider" and Shared.Cinematics.HiderWin or Shared.Cinematics.HunterWin)
         Cine.Clock=Clamp(Cine.Length+(Config.ResultShowTime or 15)-(R.RestartLeft or Cine.Length+(Config.ResultShowTime or 15)),0,Cine.Length)

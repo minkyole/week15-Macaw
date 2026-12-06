@@ -29,5 +29,19 @@ for _,script in ipairs({'NpcCharacter.lua','WesternResident.lua','WesternTestRes
     count=#plays;env.Tick(0.1);assert(#plays==count,'anger must not loop')
     entry.OnMistakenShot();assert(paused)
     env.Tick(4.1);assert(not paused,'dedicated server timeout resumes patrol')
+    -- Shared hit rules mark ordinary NPCs for anger only after knockdown recovery.
+    entry.OnDown();entry.AngryAfterRecovery=true;entry.OnGetUp()
+    assert(paused and plays[#plays].path=='up' and plays[#plays].loop==false,'get-up plays before anger')
+    local before=#plays
+    playing=false;env.Tick(0.1);assert(#plays==before,'wait for get-up asset load')
+    playing=true;env.Tick(0.1);assert(#plays==before,'do not interrupt get-up')
+    playing=false;env.Tick(0.1)
+    assert(paused and plays[#plays].path==shared.Config.Anim.Angry,'get-up completion triggers anger')
+    playing=true;env.Tick(0.1);playing=false;env.Tick(0.1)
+    assert(not paused and plays[#plays].path~=shared.Config.Anim.Angry,'resume routine after anger')
+    entry.OnDown();entry.AngryAfterRecovery=true;entry.OnGetUp()
+    playing=false;env.Tick(3.1)
+    assert(paused and plays[#plays].path==shared.Config.Anim.Angry,'server timeout advances get-up to anger')
+    env.Tick(4.1);assert(not paused,'server timeout also finishes anger')
 end
 print('PASS village/western NPC one-shot anger, no chase, repeat-shot guard, async load, routine resume and server timeout')

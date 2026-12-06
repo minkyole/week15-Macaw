@@ -22,6 +22,8 @@ namespace Game {
     namespace {
         DEFINE_LOG_CATEGORY_STATIC(LogServerSession, Log, All);
         constexpr std::chrono::seconds HandshakeTimeout{60};
+        // 맵 이동 뒤 클라이언트는 인트로 시네마틱(약 1분)을 보는 동안 맵을 읽고 나서 Ready를 보냅니다.
+        constexpr std::chrono::seconds TravelTimeout{180};
         constexpr std::chrono::milliseconds MoveTimeout{350};
         constexpr std::chrono::milliseconds CharacterMoveHold{50};
         constexpr std::chrono::milliseconds MoveQueueLifetime{150};
@@ -130,7 +132,7 @@ namespace Game {
             Peer.mConnection = std::move(Connection);
             Peer.mPlayerId = PlayerId;
             Peer.mState = EState::AwaitReady;
-            Peer.mDeadline = Now + HandshakeTimeout;
+            Peer.mDeadline = Now + TravelTimeout;
             return !Peer.mConnection->Queue(Game::ENetMessage::Travel, mMapOffer);
         });
         return HasConnections();

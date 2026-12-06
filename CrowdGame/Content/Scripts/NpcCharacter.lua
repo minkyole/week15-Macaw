@@ -28,6 +28,7 @@ local OneShot = false  -- 한 번 재생하는 동작(따귀 반응, 일어나�
 local OneShotLimit = 3.0
 local OneShotLeft = 0
 local OneShotStarted = false
+local AngryAfterGetUp = false
 local WorkRange = 0.5  -- 맵에서 시설 자리 위에 놓인 NPC는 그 자리를 잡고 시설 동작(농사일 등)을 반복합니다.
 local Patrol
 local PatrolWalking = false
@@ -212,6 +213,7 @@ function BeginPlay()
         PlayOnce(Config.Anim.Angry, Config.NpcAngryTime)
     end
     Entry.OnDown = function()
+        AngryAfterGetUp = false
         if WesternRoam and Shared.Western then
             Patrol:SetBlackboardBoolean(Shared.Western.Keys.Interrupted, true)
             Shared.Western.Release(Entry)
@@ -231,7 +233,9 @@ function BeginPlay()
     end
     Entry.OnGetUp = function()
         RoamLastAnim = nil
-        if not Patrol then TakeWorkSlot() end
+        AngryAfterGetUp = Entry.AngryAfterRecovery == true
+        Entry.AngryAfterRecovery = nil
+        if not Patrol and not AngryAfterGetUp then TakeWorkSlot() end
         PlayOnce(Config.Anim.GetUp)
     end
     Entry.OnSlapped = function()
@@ -286,6 +290,11 @@ function Tick(DeltaTime)
         local Playing = Mesh:IsAnimationPlaying()
         if Playing then OneShotStarted = true end
         if (OneShotStarted and not Playing) or OneShotLeft <= 0 then
+            if AngryAfterGetUp then
+                AngryAfterGetUp = false
+                Entry.OnMistakenShot()
+                return
+            end
             RoamLastAnim = nil
             if not Patrol then TakeWorkSlot() end
             PlayLoop()

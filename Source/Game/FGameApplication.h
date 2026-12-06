@@ -13,12 +13,15 @@
 #include "Engine/Engine.h"
 #include "Engine/FGameViewportClient.h"
 #include "Engine/FProject.h"
+#include "Engine/FSceneLoadJob.h"
 #include "Engine/FSceneViewport.h"
 #include "Network/NetTransport.h"
 #include "Platform/Window.h"
 #include "Renderer/Renderer.h"
 
+#include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace Game {
@@ -112,6 +115,14 @@ namespace Game {
         bool StartStandalone(const Core::FString& Scene, Core::FString& Error);
         bool OpenNetworkConnection(std::string_view Endpoint, Core::FString& Error);
         bool LoadNetworkScene(std::string_view Offer, Core::FString& Error);
+        bool PrepareNetworkScene(std::string_view Offer, Core::FString& Scene, Core::FString& LocalMap, Core::FString& Error);
+        bool JoinNetworkScene(const Core::FString& Scene, const Core::FString& LocalMap, Core::FString& Error);
+        // 인트로 시네마틱 씬을 띄우고, 서버가 보낸 게임 맵은 뒤에서 읽습니다. 시네마틱 씬이 없으면 false입니다.
+        bool StartNetworkIntro(std::string_view Offer, const Core::FString& Ending, Core::FString& Error);
+        // 시네마틱 씬이 세션 값으로 요청한 게임 맵을 프레임마다 조금씩 읽고, 끝나면 넘어갑니다.
+        bool UpdatePreload(Core::FString& Error);
+        void CancelPreload();
+        bool IsCinematicLoading(Engine::UWorld& World);
         void ClearGameWorld();
         void LeaveRoom(Core::FString Reason);
 
@@ -177,6 +188,12 @@ namespace Game {
         Game::ENetMessage mRoomRequest{};
         Core::FString mConnectedEndpoint{};
         bool mIsRoomConnection{};
+        std::unique_ptr<Engine::FSceneLoadJob> mPreload{}; ///< 시네마틱 재생 중 뒤에서 읽는 게임 맵입니다.
+        Core::FString mPreloadScene{};
+        Core::FString mPreloadMap{}; ///< 멀티플레이: 서버에 Ready로 보낼 맵 설명입니다. 비어 있으면 싱글입니다.
+        std::optional<std::chrono::steady_clock::time_point> mCinematicWaitStart{}; ///< 시네마틱 로딩 화면을 띄우기 시작한 시각입니다.
+        const Engine::UWorld* mCheckedWorld{}; ///< 시네마틱 씬인지 마지막으로 확인한 월드입니다.
+        bool mIsCinematicWorld{};
         Game::FClientSession mClientSession{};
         Core::FEditorPlayChannel mEditorChannel{};
         Core::FEditorPlayChannel::FWorldSnapshot mServerWorld{};

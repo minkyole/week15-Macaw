@@ -74,6 +74,7 @@ Shared.Config = {
     Rounds = 1,               -- 한 경기 한 라운드
     NpcCount = nil,           -- 맵에 남길 NPC 수. nil이면 맵의 NPC를 모두 씁니다.
     LobbyScene = "Maps/Lobby.masset",
+    EndingScene = "Maps/Cinematic.masset", -- 엔딩 시네마틱 전용 씬(로비를 뒤에서 읽는 동안 재생). 비우면 예전처럼 게임 맵 안에서 재생합니다.
 
     -- NPC (AI 팀원이 읽어 쓰는 값)
     NpcAngryTime = 4,         -- 서버/로드 실패 시 일회성 분노 반응의 복귀 상한
@@ -576,6 +577,7 @@ end
 local function KnockDown(Entry, Seconds, Reason, Ragdoll, Attacker)
     Game.LeaveFacility(Entry)
     Entry.Action = nil
+    Entry.AngryAfterRecovery = Entry.Kind == "NPC" and Entry.Role == "None" and (Reason == "Shot" or Reason == "Slapped")
     Entry.DownLeft = Seconds
     Entry.Aiming = false
     Entry.KnockX, Entry.KnockY = 0, 0
@@ -734,9 +736,8 @@ function Game.RequestShoot(Shooter, Origin, Direction)
         -- 로비 사격 연습: 다른 플레이어를 맞히면 쓰러뜨립니다(점수·역할 변화 없음).
         KnockDown(Target, Config.RagdollTime, "Shot", true, Shooter)
     elseif Target.Role == "None" then
-        -- 일반 시민 오인 사격은 분노 동작 한 번만 재생합니다.
-        Game.LeaveFacility(Target)
-        Target.OnMistakenShot(Target, Shooter)
+        -- 일반 시민도 먼저 쓰러지고, 기상 동작이 끝난 뒤 한 번 화냅니다.
+        KnockDown(Target, Config.RagdollTime, "Shot", true, Shooter)
     end
     -- 헌터끼리는 맞아도 아무 일도 없습니다.
 
@@ -925,7 +926,10 @@ local function EndRound(Winner, Message)
     Round.RestartLeft = Config.RestartDelay
     Round.Final = Config.Rounds ~= nil and Round.Number >= Config.Rounds
     -- 마지막 라운드는 엔딩 시네마틱을 보여 준 뒤 결과를 몇 초 더 보여 주고 로비로 갑니다.
-    if Round.Final then
+    -- 엔딩 씬을 따로 쓰면 결과를 먼저 보여 주고, 엔딩은 로비로 가는 길에 재생합니다.
+    if Round.Final and Config.EndingScene and Config.EndingScene ~= "" then
+        Round.RestartLeft = math.max(Config.RestartDelay, Config.ResultShowTime)
+    elseif Round.Final then
         local Ending = Winner == "Hider" and Shared.Cinematics.HiderWin or Shared.Cinematics.HunterWin
         Round.RestartLeft = math.max(Config.RestartDelay, Shared.Cinematics.Length(Ending) + Config.ResultShowTime)
     end
@@ -966,7 +970,9 @@ function Game.StartRound(PlayerRole)
     Round.TimeLeft = Config.TimeLimit
     -- 첫 라운드는 각자 화면에서 인트로 시네마틱이 도는 동안 조작을 못 하므로 그만큼 시간을 더 줍니다.
     -- IntroLeft는 스냅숏 "R" 줄로 클라이언트에 가서, 클라이언트가 인트로를 같은 시각에 시작하고 끝냅니다.
-    Round.IntroLeft = not Config.SkipIntroCinematic and not Config.WesternPractice and Round.Number == 1
+    -- 인트로를 시네마틱 전용 씬(Maps/Cinematic.masset)에서 이미 봤으면 월드 안에서는 다시 틀지 않습니다.
+    -- 멀티는 클라이언트마다 입장 전에 그 씬을 보므로 서버는 항상 건너뜁니다.
+    Round.IntroLeft = not Config.SkipIntroCinematic and not Config.WesternPractice and not Config.IntroPlayed and Round.Number == 1
         and Shared.Cinematics.Length(Shared.Cinematics.Intro) or 0
     Round.TimeLeft = Round.TimeLeft + Round.IntroLeft
     Round.Winner = nil
@@ -982,6 +988,7 @@ function Game.StartRound(PlayerRole)
         EndRagdoll(Entry)
         Game.LeaveFacility(Entry)
         Entry.DownLeft, Entry.RecoverGrace = 0, 0
+        Entry.AngryAfterRecovery = nil
         Entry.Action = nil
         if WasDown then Entry.OnGetUp(Entry) end
         Entry.Score, Entry.TotalScore = 0, 0
@@ -1018,6 +1025,16 @@ local function UpdateRound(DeltaTime)
             if Round.Final then
                 -- 마지막 라운드가 끝나면 로비로 돌아갑니다. 실패하면(로비 맵이 없으면) 처음부터 다시 합니다.
                 Round.State = "Leaving"
+                if not NetworkAuthority and Config.EndingScene and Config.EndingScene ~= "" and World.SetSessionValue then
+                    -- 싱글: 엔딩 씬을 열고, 앱이 그동안 로비를 뒤에서 읽습니다(멀티는 각 클라이언트 앱이 같은 일을 합니다).
+                    World.SetSessionValue("Macaw.Ending", Round.Winner or "Hunter")
+                    World.SetSessionValue("Macaw.Preload.Scene", Config.LobbyScene)
+                    World.SetSessionValue("Macaw.Cinematic.Target", Config.LobbyScene)
+                    World.SetSessionValue("Macaw.Cinematic.Ready", "") -- 시네마틱 씬이 에셋을 다 읽을 때까지 앱이 로딩 화면을 보여 줌
+                    if (World.RequestLevelTransitionWithLoadingScreen and World.RequestLevelTransitionWithLoadingScreen(Config.EndingScene)) or World.OpenScene(Config.EndingScene) then return end
+                    World.SetSessionValue("Macaw.Ending", "")
+                    World.SetSessionValue("Macaw.Preload.Scene", "")
+                end
                 if not World.OpenScene(Config.LobbyScene) then
                     Round.Number = 0
                     Game.StartRound()
@@ -1530,6 +1547,8 @@ end
 function BeginPlay()
     if NetMode == "Client" then return end
     Config.IsLobby = World.FindActor("Lobby") ~= nil
+    -- 로비(Lobby.lua)가 시작할 때 지우고, 시네마틱 씬(CinematicDirector.lua)이 다 보면 "1"로 남깁니다.
+    Config.IntroPlayed = NetworkAuthority or (World.GetSessionValue and World.GetSessionValue("Macaw.Intro.Played") == "1")
     local RoomLobbyScene = NetworkAuthority and World.GetSessionValue("Macaw.MultiplayerLobbyScene")
     if Config.IsLobby then
         Config.PlayerRole = "Hunter"
