@@ -70,9 +70,9 @@
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
-#include <limits>
 #include <string>
 #include <tuple>
 
@@ -1246,8 +1246,8 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         return mWorld.GetNetMode() == Engine::ENetMode::Client
             ? AddBillboardText(Ref, Offset) : sol::nullopt;
     };
-    World["Raycast"] = [this](const FVector& Origin, const FVector& Direction, const sol::optional<FActorRef>& Ignored) {
-        return mWorld.Raycast(Origin, Direction, Ignored ? &Ignored->Resolve() : nullptr);
+    World["Raycast"] = [this](const FVector& Origin, const FVector& Direction, const sol::optional<FActorRef>& Ignored, const sol::optional<float>& MaxDistance) {
+        return mWorld.Raycast(Origin, Direction, Ignored ? &Ignored->Resolve() : nullptr, MaxDistance.value_or(std::numeric_limits<float>::infinity()));
     };
     World["GetNetMode"] = [this]() -> const char* {
         switch (mWorld.GetNetMode()) {

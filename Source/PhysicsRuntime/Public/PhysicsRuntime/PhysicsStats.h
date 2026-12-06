@@ -55,6 +55,8 @@ namespace PhysicsRuntime {
 
         extern Core::FStat SweepQueries;
         extern Core::FStat SweepQueryTime;
+        extern Core::FStat GpuCapsuleSweeps;
+        extern Core::FStat GpuCapsuleSweepTime;
         extern Core::FStat OverlapQueries;
         extern Core::FStat OverlapQueryTime;
         extern Core::FStat OverlapUpdate;
