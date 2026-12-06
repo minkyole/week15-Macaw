@@ -7,6 +7,7 @@
 #include "Engine/Collision/FHitResult.h"
 #include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/USceneComponent.h"
+#include "Engine/Component/UStaticMeshComponent.h"
 #include "Engine/UWorld.h"
 #include "Engine/UWorldSettings.h"
 
@@ -20,6 +21,7 @@ namespace Engine {
 		constexpr float StandardGravityZ = 9.81f;
 		constexpr float FloorProbeDistance = 0.08f;
 		constexpr float FloorRecoveryLift{0.025f};
+		constexpr float PatrolStepHeight{0.25f};
 
 		FVector MakeFloorMoveDelta(const FVector& HorizontalDelta, const FVector& FloorNormal) {
 			if (FloorNormal.z <= 0.0001f) {
@@ -365,6 +367,39 @@ namespace Engine {
 		return FQuat{FRotator{CurrentRotator.pitch, CurrentRotator.yaw + AppliedYaw, CurrentRotator.roll}};
 	}
 
+	bool UCharacterMovementComponent::TryPatrolStepUp(Engine::UCapsuleComponent& Capsule,
+		const FVector& ForwardDelta, const FQuat& Rotation, const Engine::FHitResult& Obstacle) {
+		const FVector BeforeStep{Capsule.GetTransform().mLocation};
+		const float FootHeight{BeforeStep.z - Capsule.GetScaledCapsuleHalfHeight().GetBase()};
+		const auto* StepSurface{CoreUObject::Cast<Engine::UStaticMeshComponent>(Obstacle.GetComponent())};
+		if (StepSurface == nullptr || Obstacle.mStartPenetrating || ForwardDelta.IsNearlyZero()
+			|| Obstacle.mImpactPoint.z > FootHeight + PatrolStepHeight) {
+			return false;
+		}
+
+		Engine::FHitResult LiftHit{}, ForwardHit{}, LandingHit{};
+		MoveUpdatedComponent({0.0f, 0.0f, PatrolStepHeight}, Rotation, true, &LiftHit);
+		if (!LiftHit.mBlockingHit) {
+			MoveUpdatedComponent(ForwardDelta, Rotation, true, &ForwardHit);
+		}
+		if (!LiftHit.mBlockingHit && !ForwardHit.mBlockingHit) {
+			MoveUpdatedComponent({0.0f, 0.0f, -PatrolStepHeight - FloorProbeDistance}, Rotation, true, &LandingHit);
+			const float Rise{Capsule.GetTransform().mLocation.z - BeforeStep.z};
+			const bool OnWalkableFloor{LandingHit.mNormal.z >= mWalkableFloorZ};
+			// The rounded capsule can touch the stair edge before reaching the flat tread.
+			const bool OnStepEdge{LandingHit.GetComponent() == StepSurface && LandingHit.mNormal.z > 0.0f
+				&& LandingHit.mImpactPoint.z <= FootHeight + PatrolStepHeight};
+			if (LandingHit.mBlockingHit && !LandingHit.mStartPenetrating
+				&& Rise > 0.0f && Rise <= PatrolStepHeight && (OnWalkableFloor || OnStepEdge)) {
+				mWalkingFloorNormal = OnWalkableFloor ? LandingHit.mNormal : FVector{0.0f, 0.0f, 1.0f};
+				return true;
+			}
+		}
+
+		MoveUpdatedComponent(BeforeStep - Capsule.GetTransform().mLocation, Rotation, false);
+		return false;
+	}
+
 	void UCharacterMovementComponent::SimulateWalking(float DeltaTime, const FVector& InputVector) {
 		Engine::USceneComponent* Updated{GetUpdatedComponent()};
 
@@ -404,6 +439,7 @@ namespace Engine {
 		const FVector MoveDelta{FollowFloor ? MakeFloorMoveDelta(HorizontalDelta, mWalkingFloorNormal) : HorizontalDelta};
 		const FVector StartLocation{Updated->GetTransform().mLocation};
 		Engine::FHitResult MoveHit{};
+		bool SteppedUp{};
 
 		if (!MoveDelta.IsNearlyZero(0.00001f) || NextRotation != Updated->GetTransform().mRotation) {
 			SafeMoveUpdatedComponent(MoveDelta, NextRotation, true, MoveHit);
@@ -416,7 +452,16 @@ namespace Engine {
 					SafeMoveUpdatedComponent(RampDelta, NextRotation, true, RampHit);
 					SlideAlongSurface(RampDelta, RampHit);
 				} else {
-					SlideAlongSurface(MoveDelta, MoveHit);
+					if (FollowFloor && mAllowActorRootMovement) {
+						if (auto* Capsule{CoreUObject::Cast<Engine::UCapsuleComponent>(Updated)}) {
+							const float RemainingFraction{1.0f - std::clamp(MoveHit.mTime, 0.0f, 1.0f)};
+							SteppedUp = TryPatrolStepUp(*Capsule, HorizontalDelta * RemainingFraction,
+								NextRotation, MoveHit);
+						}
+					}
+					if (!SteppedUp) {
+						SlideAlongSurface(MoveDelta, MoveHit);
+					}
 				}
 			}
 		}
@@ -437,7 +482,7 @@ namespace Engine {
 		}
 
 		// 보행 중 바닥 유지 여부를 하향 스윕으로 확인해 낭떠러지에서 낙하로 전환
-		if (FollowFloor) {
+		if (FollowFloor && !SteppedUp) {
 			const float ProbeDistance{std::max(FloorProbeDistance, std::abs(MoveDelta.z) + 0.03f)};
 			Engine::FHitResult FloorHit{};
 			SafeMoveUpdatedComponent(FVector{0.0f, 0.0f, -ProbeDistance}, NextRotation, true, FloorHit);
