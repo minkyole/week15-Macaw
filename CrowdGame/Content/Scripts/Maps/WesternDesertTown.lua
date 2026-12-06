@@ -14,19 +14,44 @@ for Index = 7, 17 do TerraceSeats["TerraceStool" .. Index] = "SM_Stool" .. Index
 local Homes = {"Water", "Neighbour", "Warehouse", "Saloon", "Shop", "Sheriff",
     "Seating", "SpeechSpeaker", "SpeechAudience1", "Gunslinger",
     "MineMechanic", "MineInspector", "MineLoader",
-    "SpeechAudience3", "SpeechAudience4", "SpeechAudience6"}
+    "SpeechAudience3", "SpeechAudience4", "SpeechAudience6",
+    "RailLoader", "RailInspector",
+    "RoadWoodsman", "RoadCaretaker",
+    "GunfightA", "GunfightB",
+    "SaloonTapTender", "SaloonTerracePatron"}
 Town.ResidentHomes, Town.ResidentIndices = {}, {}
 for Index, Home in ipairs(Homes) do
     local Name = "NPC_Western_" .. Index
     Town.ResidentHomes[Name], Town.ResidentIndices[Name] = Home, Index
 end
 local Definitions = {
+    {"SaloonTapNorth", "북쪽 술통 탭에서 맥주 따르기", "Daily", 6, Inspect, true},
+    {"SaloonTapSouth", "남쪽 술통 탭에서 맥주 따르기", "Daily", 6, Inspect, true},
+    {"SaloonTapEast", "동쪽 술통 탭 점검하기", "Daily", 6, Inspect, true},
+    {"SaloonTerraceDrinkNorth", "북쪽 테라스 테이블에서 맥주 마시기", "Daily", 6, Inspect, true},
+    {"SaloonTerraceDrinkSouth", "남쪽 테라스 테이블에서 건배하고 마시기", "Daily", 6, Inspect, true},
+    {"RoadWoodyard", "장작·통나무 정리하기", "Daily", 6, Inspect, true},
+    {"RoadCrateStack", "도로변 적재 상자 검수하기", "Daily", 6, Inspect, true},
+    {"RoadSackCheck", "마대자루·화물 점검하기", "Daily", 6, Inspect, true},
+    {"RoadNoticeRead", "벽면 전단·공고 살펴보기", "Daily", 6, Inspect, true},
+    {"RoadSouthPails", "울타리 앞 물통·상자 확인하기", "Daily", 6, Inspect, true},
+    {"RoadPorchRest", "현관 앞에서 땀 닦고 쉬기", "Daily", 6, Idle, true},
+    {"RailOreSort", "광차 광석 선별하기", "Daily", 6, Inspect, true},
+    {"RailCrateCheck", "선로 적재 상자·자루 검수하기", "Daily", 6, Inspect, true},
+    {"RailTrackCheck", "광산 선로·침목 점검하기", "Daily", 6, Inspect, true},
+    {"RailTunnelWatch", "갱도 광차 출고 확인하기", "Daily", 6, Inspect, true},
+    {"RailSideCrate", "하역장 나무 상자 정비하기", "Daily", 6, Inspect, true},
+    {"RailOverlookRest", "방호벽에 기대어 쉬기", "Daily", 6, Idle, true},
     {"MineCrane", "크레인 구동부 점검하기", "Daily", 6, Inspect, true},
     {"MineCart", "광차 바퀴 점검하기", "Daily", 6, Inspect, true},
     {"MineRails", "원형 레일 점검하기", "Daily", 6, Inspect, true},
     {"MineCargo", "적재 상자 검수하기", "Daily", 6, Inspect, true},
     {"MineTools", "작업대 공구 정비하기", "Daily", 6, Inspect, true},
     {"MineRest", "작업 후 땀 닦고 쉬기", "Daily", 6, Idle, true},
+    {"DesertRange", "과녁을 향해 사격 연습하기", "Shooting", 12, nil, true},
+    {"GunfightA", "서로 총싸움하기", "Gunfight", 12, nil, false},
+    {"GunfightB", "서로 총싸움하기", "Gunfight", 12, nil, false},
+    {"GunfightJoin", "총싸움에 합류하기", "Shooting", 12, nil, true},
     {"RevolverRange", "과녁을 향해 계속 사격하기", "Shooting", 12, nil, true},
     {"QuickDraw", "권총 사격 계속하기", "Shooting", 12, nil, true},
     {"SpeechPodium", "지정 위치에서 연설하기", "SpeechSpeaker", 24, "Animations/Mixamo/Talking.masset"},
@@ -36,6 +61,10 @@ local Definitions = {
     {"SpeechAudience4", "연설 듣기 · 박수와 호응", "SpeechAudience", 24, Idle, true},
     {"SpeechAudience5", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
     {"SpeechAudience6", "연설 듣기 · 박수와 호응", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience7", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience8", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience9", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience10", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
     {"Chair01Rest", "마을 의자 1에 앉아 쉬기", "Rest", 6, nil, true},
     {"Chair02Rest", "마을 의자 2에 앉아 쉬기", "Rest", 6, nil, true},
     {"Bench01Left", "등받이 벤치 왼쪽에 앉기", "Rest", 6, nil, true},
@@ -205,12 +234,33 @@ local function Clip(Name, Duration, Loop)
         Loop = Loop == true or SustainedClips[Name] == true}
 end
 local ActionProfiles = {
+    SaloonTapNorth = {Clip("Pulling Lever", 6.27), Clip("Holding Idle", 3.5, true)},
+    SaloonTapSouth = {Clip("Pulling Lever", 6.27), Clip("Inspecting", 3.17)},
+    SaloonTapEast = {Clip("Inspecting", 3.17), Clip("Pulling Lever", 6.27), Clip("Head Nod Yes", 2.6)},
+    SaloonTerraceDrinkNorth = {Clip("Picking Up Object", 3.44), Clip("Drinking", 8.87), Clip("Wiping Sweat", 2.64)},
+    SaloonTerraceDrinkSouth = {Clip("Arm Gesture", 3.4), Clip("Drinking", 8.87), Clip("Head Nod Yes", 2.6)},
+    RoadWoodyard = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17), Clip("Head Nod Yes", 2.6)},
+    RoadCrateStack = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
+    RoadSackCheck = {Clip("Kneeling Inspecting", 4.94), Clip("Picking Up Object", 3.44)},
+    RoadNoticeRead = {Clip("Inspecting", 3.17), Clip("Looking Around", 3.5, true)},
+    RoadSouthPails = {Clip("Kneeling Inspecting", 4.94), Clip("Inspecting", 3.17)},
+    RoadPorchRest = {Clip("Wiping Sweat", 2.64), Clip("Arm Stretching", 8.87), Clip("Looking Around", 4, true)},
+    RailOreSort = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17), Clip("Head Nod Yes", 2.6)},
+    RailCrateCheck = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
+    RailTrackCheck = {Clip("Kneeling Inspecting", 4.94), Clip("Looking Around", 3.5, true)},
+    RailTunnelWatch = {Clip("Inspecting", 3.17), Clip("Looking Around", 3.5, true), Clip("Arm Gesture", 3.4)},
+    RailSideCrate = {Clip("Working On Device", 6.44), Clip("Inspecting", 3.17)},
+    RailOverlookRest = {Clip("Wiping Sweat", 2.64), Clip("Leaning", 3.34), Clip("Looking Around", 4, true)},
     MineCrane = {Clip("Inspecting", 3.17), Clip("Pulling Lever", 6.27)},
     MineCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
     MineRails = {Clip("Kneeling Inspecting", 4.94), Clip("Looking Around", 3, true)},
     MineCargo = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
     MineTools = {Clip("Working On Device", 6.44), Clip("Inspecting", 3.17)},
     MineRest = {Clip("Wiping Sweat", 2.64), Clip("Arm Stretching", 8.87), Clip("Looking Around", 4, true)},
+    DesertRange = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
+    GunfightA = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
+    GunfightB = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
+    GunfightJoin = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
     RevolverRange = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
     QuickDraw = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
     Chair01Rest = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
@@ -300,12 +350,12 @@ local ActionProfiles = {
     TalkA = {Clip("Talking", 10.27)},
     TalkB = {Clip("Head Nod Yes", 2.6)},
 }
-local NpcOnly = {SpeechPodium = true, SpeechAudience1 = true, TalkA = true, TalkB = true, PassA = true, PassB = true,
+local NpcOnly = {SpeechPodium = true, SpeechAudience1 = true, GunfightA = true, GunfightB = true,
+    TalkA = true, TalkB = true, PassA = true, PassB = true,
     PassExit = true, PassAside = true, PassResume = true}
 
 for Id in pairs(TerraceSeats) do
-    ActionProfiles[Id] = {Clip("Stand To Sit", 2.24), Clip("Sitting Idle", 6, true),
-        Clip("Sit To Stand", 2.27)}
+    ActionProfiles[Id] = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)}
 end
 
 -- BEGIN TEST ANIMATION COPIES
@@ -493,7 +543,8 @@ function Town.ReportFailure(Context, Failure)
 end
 
 local function Facility(Id, Label, Kind, Duration, Animation, Public)
-    local Marker = assert(World.FindActor("WesternFacility_" .. Id))
+    local Marker = World.FindActor("WesternFacility_" .. Id)
+    if not Marker then return nil end
     local Placement = Marker:GetActorTransform()
     local Value = {Id = Id, Label = Label, Kind = Kind, Actor = Marker,
         Position = Vector.new(Placement.Location.x, Placement.Location.y, Placement.Location.z),
@@ -529,11 +580,11 @@ local function ApplySeatPose(Entry, Job)
     local Model = Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
     local Offset = Target.SeatTop - Target.Position.z + (SeatContactDepth[Model] or 0.10)
         - (SeatPelvis[Model] or SeatPelvis.Ch38_nonPBR)
-    local EnterDuration, IdleDuration = Target.Phases[1].Duration, Target.Phases[2].Duration
-    local ExitDuration = Target.Phases[3].Duration
-    local Weight = math.min(1, Job.Elapsed / EnterDuration)
-    if Job.Elapsed > EnterDuration + IdleDuration then
-        Weight = math.max(0, 1 - (Job.Elapsed - EnterDuration - IdleDuration) / ExitDuration)
+    local IdleDuration = Target.Phases[1].Duration
+    local ExitDuration = Target.Phases[2].Duration
+    local Weight = 1
+    if Job.Elapsed > IdleDuration then
+        Weight = math.max(0, 1 - (Job.Elapsed - IdleDuration) / ExitDuration)
     end
     local Pose = Entry.Actor:GetActorTransform()
     Pose.Location = Vector.new(Target.Position.x, Target.Position.y, Target.Position.z + 0.9 + Offset * Weight)
@@ -575,9 +626,14 @@ function Town.FailEntry(Entry, Context, Failure)
     end
 end
 
+local FixedSpeechAudience = {
+    SpeechAudience1 = true, SpeechAudience3 = true,
+    SpeechAudience4 = true, SpeechAudience6 = true,
+}
+
 local function Allowed(Entry, FacilityRef)
     if Entry.Kind == "Player" and FacilityRef.Kind == "SpeechAudience" then
-        return FacilityRef.Id == "SpeechAudience2" or FacilityRef.Id == "SpeechAudience5"
+        return not FixedSpeechAudience[FacilityRef.Id]
     end
     return (Entry.Kind ~= "Player" or not NpcOnly[FacilityRef.Id])
         and (Entry.Role ~= "Hunter" or FacilityRef.Public == true)
@@ -663,14 +719,18 @@ end
 
 function Town.SpeechFacing(FacilityRef)
     local X, Y = 0, 0
-    if FacilityRef.Kind == "Shooting" then
+    if FacilityRef.Kind == "Shooting" or FacilityRef.Kind == "Gunfight" then
         -- The shooting clip aims along local +X; speech's -Y offset turns it away.
         return FacilityRef.Rotation
     elseif FacilityRef.Kind == "SpeechSpeaker" then
-        for Index = 1, 6 do
-            local Position = Town.Facilities["SpeechAudience" .. Index].Position
-            X, Y = X + Position.x / 6, Y + Position.y / 6
+        local Count = 0
+        for _, Value in pairs(Town.Facilities) do
+            if Value.Kind == "SpeechAudience" then
+                X, Y, Count = X + Value.Position.x, Y + Value.Position.y, Count + 1
+            end
         end
+        if Count == 0 then return FacilityRef.Rotation end
+        X, Y = X / Count, Y / Count
     elseif FacilityRef.Kind == "SpeechAudience" then
         local Position = Town.Facilities.SpeechPodium.Position
         X, Y = Position.x, Position.y
@@ -686,6 +746,8 @@ end
 local SpeechReactionDelay = {
     SpeechAudience1 = 0.35, SpeechAudience2 = 0.65, SpeechAudience3 = 0.9,
     SpeechAudience4 = 1.2, SpeechAudience5 = 0.45, SpeechAudience6 = 0.7,
+    SpeechAudience7 = 0.55, SpeechAudience8 = 0.85, SpeechAudience9 = 1.05,
+    SpeechAudience10 = 0.3,
 }
 
 local function SpeechAnimation(Entry, Job)
@@ -757,6 +819,40 @@ function Town.Start(Entry)
     return Town.JobAnimation(Entry)
 end
 
+function Town.UpdateFixedGunfightResident(Entry, FacilityId, DeltaTime)
+    local FacilityRef = Town.Facilities[FacilityId]
+    if not FacilityRef then return nil end
+    local Pose = Entry.Actor:GetActorTransform()
+    Pose.Location = FacilityRef.Position + Vector.new(0, 0, 0.9)
+    Pose.Rotation = FacilityRef.Rotation
+    Entry.Actor:SetActorTransform(Pose)
+    local Job = Town.Jobs[Entry.Id]
+    if not Job then
+        if not Town.Reserve(Entry, FacilityRef) then return nil end
+        local Started = Town.Start(Entry)
+        Job = Town.Jobs[Entry.Id]
+        if Job and FacilityId == "GunfightB" then
+            -- Offset B by half a cycle so A and B trade shots alternately.
+            Job.Elapsed = Job.Facility.Duration * 0.5
+        end
+        return Started
+    end
+    local OpponentId = FacilityId == "GunfightA" and "GunfightB" or "GunfightA"
+    local OpponentFac = Town.Facilities[OpponentId]
+    local Opponent = OpponentFac and OpponentFac.User
+    local OpponentReady = Opponent and Opponent.Actor:IsValid()
+        and not Shared.Game.IsDown(Opponent)
+        and Town.Jobs[Opponent.Id] and Town.Jobs[Opponent.Id].Started
+    if not OpponentReady then
+        Job.GunfightPaused = true
+        Job.LeaseUntil = Town.Clock + 8
+        return Town.AnimationFor(Entry, Idle), true, 0
+    end
+    Job.GunfightPaused = false
+    Town.Advance(Entry, DeltaTime)
+    return Town.JobAnimation(Entry)
+end
+
 function Town.UpdateFixedSpeechResident(Entry, FacilityId, DeltaTime)
     local FacilityRef = Town.Facilities[FacilityId]
     -- Fixed speech residents have no movement component or patrol routine.
@@ -780,7 +876,7 @@ local function Complete(Entry, Job)
             Entry.WesternNext = Entry.WesternHome == "Sheriff" and "Lantern" or "Bottle"
         end
     elseif Id == "Fill1" then
-        if Entry.WesternEvent == "Water" then Entry.WesternNext = "Rest" end
+        if Entry.WesternEvent == "Water" and Town.Facilities.Rest then Entry.WesternNext = "Rest" end
         Entry.WesternQueueAtFront = nil
     elseif Town.Pair and Town.Pair.Kind == "Pass" then
         if Id == "PassExit" then Town.Pair.Passed = true end
@@ -849,21 +945,17 @@ function Town.Advance(Entry, DeltaTime)
         if Id == "PassB" and not StartedAt("PassA") then return false end
         if Id == "PassAside" and not Town.Pair.Passed then return false end
     end
-    if Kind == "Shooting" and Town.Shooting then
+    if (Kind == "Shooting" or Kind == "Gunfight") and Town.Shooting then
         Town.Shooting.Advance(Entry, Job, DeltaTime)
         Job.LeaseUntil = Town.Clock + 8
         return false
     end
     Job.Elapsed = Job.Elapsed + DeltaTime
     if Job.Facility.SeatTop then
-        local EnterDuration = Job.Facility.Phases[1].Duration
-        local IdleDuration = Job.Facility.Phases[2].Duration
-        if Job.FinishAfterSit and Job.Elapsed >= EnterDuration then
-            Job.Elapsed = EnterDuration + IdleDuration
-            Job.FinishAfterSit = nil
-        elseif Entry.Kind == "Player" and not Job.Finishing and Job.Elapsed >= EnterDuration + IdleDuration then
+        local IdleDuration = Job.Facility.Phases[1].Duration
+        if Entry.Kind == "Player" and not Job.Finishing and Job.Elapsed >= IdleDuration then
             -- Players stay seated until E or movement requests standing up.
-            Job.Elapsed = EnterDuration + IdleDuration / 2
+            Job.Elapsed = IdleDuration / 2
         end
         Job.LeaseUntil = Town.Clock + Job.Facility.Duration + 8
         ApplySeatPose(Entry, Job)
@@ -877,10 +969,6 @@ function Town.Cancel(Entry)
     local Job = Town.Jobs[Entry.Id]
     if not Job or Job.Finishing then return end
     local Phases = Job.Facility.Phases
-    if Job.Facility.SeatTop and Job.Started and Job.Elapsed < Phases[1].Duration then
-        Job.Finishing, Job.FinishAfterSit = true, true
-        return
-    end
     if Job.Started and not Job.Social and Phases and #Phases >= 2
         and Phases[#Phases].Animation:find("Sit To Stand", 1, true) then
         Job.Elapsed = math.max(Job.Elapsed, Job.Facility.Duration - Phases[#Phases].Duration)
@@ -894,17 +982,19 @@ function Town.WaterTarget(Entry)
     if Town.Social and Town.Clock < Town.Social.MaintenanceUntil then
         Entry.WesternEvent, Entry.WesternQueueAtFront = nil, nil
         return Town.Facilities[Entry.WesternIndex % 2 == 0 and "Rest" or "ReturnBucket"]
+            or Town.Facilities.ReturnBucket
     end
     local Rank = 0
-    local PumpUser = Town.Facilities.Fill1.User
+    local Fill1 = Town.Facilities.Fill1
+    local PumpUser = Fill1 and Fill1.User
     for _, Resident in ipairs(Town.Residents) do
         if Resident.WesternEvent == "Water" and Resident.Actor:IsValid()
             and not Shared.Game.IsDown(Resident) and Resident ~= PumpUser then
             Rank = Rank + 1
             if Resident == Entry then
                 if Rank == 1 then
-                    if Entry.WesternQueueAtFront and not Town.Facilities.Fill1.User then
-                        return Town.Facilities.Fill1
+                    if Entry.WesternQueueAtFront and Fill1 and not Fill1.User then
+                        return Fill1
                     end
                     return Town.Facilities.Queue1
                 end
@@ -919,16 +1009,27 @@ function Town.Choose(Entry, Home, Step)
         local Assigned = Town.Social.Select(Entry, nil)
         if Assigned then return Assigned end
     end
-    if Entry.WesternNext then return Town.Facilities[Entry.WesternNext] end
-    if Entry.WesternPlan then return Town.Facilities[Entry.WesternPlan[1]] end
-    if Entry.WesternEvent == "Notice" then return Town.Facilities.Notice end
-    if Entry.WesternEvent == "Water" then return Town.WaterTarget(Entry) end
-    if Entry.WesternEvent == "Shift" then return Town.Facilities.Supply end
+    if Entry.WesternNext and Town.Facilities[Entry.WesternNext] then return Town.Facilities[Entry.WesternNext] end
+    if Entry.WesternPlan and Town.Facilities[Entry.WesternPlan[1]] then return Town.Facilities[Entry.WesternPlan[1]] end
+    if Entry.WesternEvent == "Notice" and Town.Facilities.Notice then return Town.Facilities.Notice end
+    if Entry.WesternEvent == "Water" then
+        local Target = Town.WaterTarget(Entry)
+        if Target then return Target end
+    end
+    if Entry.WesternEvent == "Shift" and Town.Facilities.Supply then return Town.Facilities.Supply end
     local Routes = {
+        SaloonTapTender = {"SaloonTapNorth", "SaloonTapSouth", "SaloonTapEast", "SaloonTerraceDrinkNorth"},
+        SaloonTerracePatron = {"SaloonTerraceDrinkNorth", "TerraceStool12", "SaloonTerraceDrinkSouth", "TerraceStool17"},
+        RoadWoodsman = {"RoadWoodyard", "RoadCrateStack", "RoadNoticeRead", "RoadPorchRest"},
+        RoadCaretaker = {"RoadSackCheck", "RoadSouthPails", "RoadCrateStack", "RoadPorchRest"},
+        RailLoader = {"RailOreSort", "RailCrateCheck", "RailSideCrate", "RailOverlookRest"},
+        RailInspector = {"RailTunnelWatch", "RailTrackCheck", "RailOreSort", "RailOverlookRest"},
         MineMechanic = {"MineCrane", "MineTools", "MineRest"},
         MineInspector = {"MineCart", "MineRails", "MineRest"},
         MineLoader = {"MineCargo", "MineTools", "MineCart", "MineRest"},
         Gunslinger = {"RevolverRange", "QuickDraw"},
+        GunfightA = {"GunfightA"},
+        GunfightB = {"GunfightB"},
         SpeechSpeaker = {"SpeechPodium"},
         SpeechAudience1 = {"SpeechAudience1"},
         SpeechAudience2 = {"SpeechAudience2"},
@@ -944,7 +1045,13 @@ function Town.Choose(Entry, Home, Step)
         Sheriff = {"Notice", "Lantern", "PostNotice", "RepairNotice", "Map", "Letter", "Mail", "Clock", "Overlook", "Telegraph", "Stamp", "RouteClip"},
     }
     local Route = Routes[Home]
-    return Town.Facilities[Route[(Step - 1) % #Route + 1]]
+    if not Route then return nil end
+    local Available = {}
+    for _, Id in ipairs(Route) do
+        if Town.Facilities[Id] then Available[#Available + 1] = Town.Facilities[Id] end
+    end
+    if #Available == 0 then return nil end
+    return Available[(Step - 1) % #Available + 1]
 end
 
 local function Reset()
@@ -1040,10 +1147,14 @@ end
 local function PlacementsReady()
     if not Town.Shooting then return false, "서부 사격 구역을 준비하고 있습니다" end
     if not Town.Social then return false, "주민 공동 행동을 준비하고 있습니다" end
+    local FoundFacility = false
     for _, Definition in ipairs(Definitions) do
-        local Name = "WesternFacility_" .. Definition[1]
-        if not World.FindActor(Name) then return false, "씬에 시설이 없습니다: " .. Name end
+        if World.FindActor("WesternFacility_" .. Definition[1]) then
+            FoundFacility = true
+            break
+        end
     end
+    if not FoundFacility then return false, "씬에 시설이 없습니다" end
     local Names = {"WesternSpawn_Player"}
     for Index in ipairs(Homes) do table.insert(Names, "NPC_Western_" .. Index) end
     for _, Name in ipairs(Names) do
@@ -1102,11 +1213,16 @@ local function SetupTown()
     -- so the navigation surface does not acquire holes at their saved positions.
     local Player = World.FindActor("Player")
     if Player then table.insert(Residents, Player) end
-    Town.StartupPhase = "내비게이션 생성"
-    local Built, Failure = World.BuildNavigation(
-        Minimum - Vector.new(5, 5, 4), Maximum + Vector.new(5, 5, 4), Residents)
-    Town.NavigationReady = Built
-    assert(Built, Failure or "WesternDesertTown navigation could not be built")
+    Town.StartupPhase = "내비게이션 확인"
+    if World.FindActor("RecastNavMesh-Default") then
+        Town.NavigationReady = true
+    else
+        Town.StartupPhase = "내비게이션 생성"
+        local Built, Failure = World.BuildNavigation(
+            Minimum - Vector.new(5, 5, 4), Maximum + Vector.new(5, 5, 4), Residents)
+        Town.NavigationReady = Built
+        assert(Built, Failure or "WesternDesertTown navigation could not be built")
+    end
     Town.StartupPhase = "주민 행동 준비"
     Reset()
 end
