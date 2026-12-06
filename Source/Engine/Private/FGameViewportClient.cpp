@@ -106,24 +106,28 @@ namespace Engine {
      * @brief 게임 뷰포트가 연결된 월드에 프레임 입력을 전달합니다.
      */
     void Engine::FGameViewportClient::ProcessInput(const Core::FInput& Input, float DeltaTime) {
+        ProcessInput(Input, DeltaTime, mLastViewportSize);
+    }
+
+    void Engine::FGameViewportClient::ProcessInput(const Core::FInput& Input, float DeltaTime, const FVector2& ViewportSize) {
 		Engine::FWorldContext* Context{mEngine != nullptr ? mEngine->GetWorldContext(mWorld) : nullptr};
         Engine::UWorld* World{Context != nullptr ? Context->GetWorld() : nullptr};
 
         if (World != nullptr) {
 			Engine::AHUD* Hud{World->GetHUD()};
 			Engine::APlayerController* Controller{World->GetFirstPlayerController()};
-			const bool RouteUI{Hud != nullptr && mLastViewportSize.x > 0.0f && mLastViewportSize.y > 0.0f && (Controller == nullptr || Controller->ShouldShowMouseCursor() || Controller->GetInputMode() != Engine::EPlayerInputMode::GameOnly)};
+			const bool RouteUI{Hud != nullptr && ViewportSize.x > 0.0f && ViewportSize.y > 0.0f && (Controller == nullptr || Controller->ShouldShowMouseCursor() || Controller->GetInputMode() != Engine::EPlayerInputMode::GameOnly)};
 
 			if (RouteUI) {
 				const FVector2 Pointer{Input.GetMousePosition(Core::EInputRoute::Application)};
-				Hud->HandlePointerMove(Pointer, mLastViewportSize);
+				Hud->HandlePointerMove(Pointer, ViewportSize);
 
 				if (Input.WasPressed(Core::EKey::MouseLeft, Core::EInputRoute::Application)) {
-					Hud->HandlePointerDown(Pointer, mLastViewportSize);
+					Hud->HandlePointerDown(Pointer, ViewportSize);
 				}
 
 				if (Input.WasReleased(Core::EKey::MouseLeft, Core::EInputRoute::Application)) {
-					Hud->HandlePointerUp(Pointer, mLastViewportSize);
+					Hud->HandlePointerUp(Pointer, ViewportSize);
 				}
 			}
 

@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <fstream>
 #include <future>
@@ -329,6 +330,24 @@ namespace Asset {
             Archive.EndArray();
         }
 
+        void SerializeMeshLodGroup(Serialization::FMemoryArchive& Archive, std::optional<Asset::EMeshLodGroup>& Group) {
+            if (Archive.HasError() || (Archive.IsLoading() ? Archive.GetRemainingBytes() == 0 : !Group.has_value())) {
+                return;
+            }
+
+            Uint32 Version{1};
+            Core::FString Name{Group.has_value() ? Asset::GetMeshLodPreset(*Group).mName : ""};
+            Archive.Serialize("MeshLodGroupVersion", Version);
+            Archive.Serialize("MeshLodGroup", Name);
+
+            if (Archive.IsLoading() && !Archive.HasError()) {
+                Group = Asset::FindMeshLodGroup(Name);
+                if (Version != 1 || !Group.has_value()) {
+                    Archive.SetError("Invalid mesh LOD group");
+                }
+            }
+        }
+
         /**
          * @brief 정적 메시의 볼록 충돌 형상을 바이너리로 직렬화합니다.
          * @details 정적 메시 에셋에서 메시 데이터 뒤에 붙는 섹션입니다. 이 섹션이 없는 이전 에셋은 경계 상자를 사용합니다.
@@ -416,6 +435,31 @@ namespace Asset {
                 Archive.Serialize("Radius", Elem.mRadius);
                 Archive.Serialize("Length", Elem.mLength);
             });
+        }
+
+        struct FPreparedStaticMesh {
+            Asset::FMeshData mData{};
+            Core::TArray<PhysicsRuntime::FKConvexElem> mConvexElems{};
+            PhysicsRuntime::FKAggregateGeom mSimpleShapes{};
+            std::optional<Asset::EMeshLodGroup> mLodGroup{};
+        };
+
+        bool ReadStaticMesh(const Core::TArray<Uint8>& Payload, FPreparedStaticMesh& Mesh, Core::FString& Error) {
+            Serialization::FMemoryArchive Archive{Payload};
+            SerializeMesh(Archive, Mesh.mData);
+
+            // 충돌 섹션은 이후 버전에서 추가했으므로 없으면 경계 상자를 사용합니다.
+            if (!Archive.HasError() && Archive.GetRemainingBytes() != 0) {
+                SerializeCollision(Archive, Mesh.mConvexElems, Mesh.mSimpleShapes);
+            }
+
+            SerializeMeshLodGroup(Archive, Mesh.mLodGroup);
+            if (Archive.HasError() || Archive.GetRemainingBytes() != 0 || !Asset::IMeshImporter::ValidateMeshData(Mesh.mData)) {
+                Error = Archive.HasError() ? Archive.GetError() : "Invalid mesh asset data";
+                return false;
+            }
+
+            return true;
         }
 
         /**
@@ -904,6 +948,7 @@ namespace Asset {
             Core::FGuid mGuid{Core::FGuid::Null()};
             Core::TArray<Uint8> mPayload{};
             std::optional<Asset::FTextureAssetData::FPreparedTexture> mTexture{};
+            std::optional<FPreparedStaticMesh> mStaticMesh{};
             Core::FString mError{};
         };
 
@@ -1130,6 +1175,12 @@ namespace Asset {
             } else {
                 Texture.Prepare(Prepared.mTexture.emplace(), Linear, Prepared.mError);
             }
+        } else if (Prepared.mType == Asset::EAssetType::Mesh) {
+            const auto Payload{std::move(Prepared.mPayload)};
+            auto& Mesh{Prepared.mStaticMesh.emplace()};
+            if (ReadStaticMesh(Payload, Mesh, Prepared.mError)) {
+                Mesh.mData.BuildTriangleBVH();
+            }
         }
 
         return Prepared;
@@ -1142,6 +1193,59 @@ namespace Asset {
 		: mContentRoot{std::filesystem::absolute(ContentRoot).lexically_normal()},
 		  mEngineContentRoot{Core::FilePath::GetEngineContentRoot()},
 		  mEngineShaderRoot{Core::FilePath::GetEngineShaderRoot()} {
+        LoadProjectMeshLodGroups();
+    }
+
+    void Asset::FAssetManager::LoadProjectMeshLodGroups() {
+        const std::filesystem::path Path{mContentRoot / "MeshLODGroups.json"};
+        std::error_code Code{};
+        if (!std::filesystem::is_regular_file(Path, Code)) {
+            return;
+        }
+
+        Serialization::FJsonArchive Archive{Core::EArchiveMode::Loading};
+        Uint32 Count{};
+        if (Archive.Load(Path) && Archive.BeginArray("Assignments", Count)) {
+            for (Uint32 Index{}; Index < Count && Archive.BeginObject(std::to_string(Index)); ++Index) {
+                Core::FString AssetPath{};
+                Core::FString GroupName{};
+                Asset::FMeshFoliageDensity Density{};
+                Archive.Serialize("Path", AssetPath);
+                Archive.Serialize("Group", GroupName);
+
+                if (Archive.HasField("FoliageDensity") && Archive.BeginObject("FoliageDensity")) {
+                    Archive.Serialize("FullDistance", Density.mFullDistance);
+                    Archive.Serialize("HalfDistance", Density.mHalfDistance);
+                    Archive.Serialize("CullDistance", Density.mCullDistance);
+                    Archive.EndObject();
+
+                    if (!(Density.mFullDistance >= 0.0f && Density.mFullDistance < Density.mHalfDistance && Density.mHalfDistance < Density.mCullDistance && std::isfinite(Density.mCullDistance * Density.mCullDistance))) {
+                        Archive.SetError("Invalid foliage density distances: " + AssetPath);
+                    }
+                }
+
+                Archive.EndObject();
+
+                const auto Group{Asset::FindMeshLodGroup(GroupName)};
+                const Core::FString Key{GetAssetLookupKey(Core::FilePath::FromUtf8(AssetPath))};
+                if (!Group.has_value() || Key.empty() || !Key.ends_with(".masset") || !mProjectMeshSettings.emplace(Key, FProjectMeshSettings{*Group, Density}).second) {
+                    Archive.SetError("Invalid or duplicate LOD group assignment: " + AssetPath);
+                }
+            }
+
+            Archive.EndArray();
+        }
+
+        if (Archive.HasError()) {
+            mProjectMeshSettings.clear();
+            Core::ErrorHandler::Report("Asset", "MeshLODGroups.json: " + Archive.GetError(), Core::ErrorHandler::EErrorLevel::Warning);
+        }
+    }
+
+    Asset::FAssetManager::FProjectMeshSettings Asset::FAssetManager::FindProjectMeshSettings(const Core::FString& Key) const {
+        const auto Found{mProjectMeshSettings.find(Key)};
+
+        return Found != mProjectMeshSettings.end() ? Found->second : FProjectMeshSettings{Asset::EMeshLodGroup::Auto};
     }
 
     /**
@@ -2191,29 +2295,24 @@ namespace Asset {
             return Existing->second.get();
         }
 
-        Core::TArray<Uint8> Payload{};
-
-        if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::Mesh, Payload, Error)) {
-            return nullptr;
-        }
-
-        Serialization::FMemoryArchive Archive{static_cast<const Core::TArray<Uint8>&>(Payload)};
-        Asset::FMeshData Data{};
-        Core::TArray<PhysicsRuntime::FKConvexElem> ConvexElems{};
-        PhysicsRuntime::FKAggregateGeom SimpleShapes{};
-
-        SerializeMesh(Archive, Data);
-
-        // 충돌 섹션은 이후 버전에서 추가했으므로 없으면 경계 상자를 사용합니다.
-        if (!Archive.HasError() && Archive.GetRemainingBytes() != 0) {
-            SerializeCollision(Archive, ConvexElems, SimpleShapes);
+        FPreparedStaticMesh Data{};
+        auto* Prepared{mAsyncLoading != nullptr ? mAsyncLoading->mApplying : nullptr};
+        if (Prepared != nullptr && Prepared->mPath == ResolvedPath && Prepared->mStaticMesh.has_value()) {
+            Data = std::move(*Prepared->mStaticMesh);
+            Prepared->mStaticMesh.reset();
+        } else {
+            Core::TArray<Uint8> Payload{};
+            if (!ReadAssetPayload(ResolvedPath, Asset::EAssetType::Mesh, Payload, Error) || !ReadStaticMesh(Payload, Data, Error)) {
+                return nullptr;
+            }
+            Data.mData.BuildTriangleBVH();
         }
 
         auto Mesh{CoreUObject::NewObject<Asset::UStaticMesh>()};
-
         // 메시 데이터를 설정하면 충돌 형상이 지워지므로 충돌 형상은 그 뒤에 설정합니다.
-        if (Archive.HasError() || Archive.GetRemainingBytes() != 0 || !Mesh->SetMeshData(std::move(Data)) || !Mesh->SetConvexElems(std::move(ConvexElems)) || !Mesh->SetSimpleShapes(std::move(SimpleShapes))) {
-            Error = Archive.HasError() ? Archive.GetError() : "Invalid mesh asset data";
+        Mesh->ApplyMeshData(std::move(Data.mData));
+        if (!Mesh->SetConvexElems(std::move(Data.mConvexElems)) || !Mesh->SetSimpleShapes(std::move(Data.mSimpleShapes))) {
+            Error = "Invalid mesh asset data";
 
             return nullptr;
         }
@@ -2222,6 +2321,9 @@ namespace Asset {
             return nullptr;
         }
 
+        const FProjectMeshSettings Settings{FindProjectMeshSettings(Key)};
+        Mesh->ConfigureLodGroup(Settings.mGroup, Data.mLodGroup);
+        Mesh->SetFoliageDensity(Settings.mFoliageDensity);
         Asset::UStaticMesh* Result{Mesh.get()};
 
         Mesh->SetName(Core::FilePath::ToUtf8(ResolvedPath.stem()));
@@ -2280,6 +2382,8 @@ namespace Asset {
             Mesh->SerializeClothingData(Archive);
         }
 
+        std::optional<Asset::EMeshLodGroup> LodGroup{};
+        SerializeMeshLodGroup(Archive, LodGroup);
         if (Archive.HasError() || Archive.GetRemainingBytes() != 0) {
             Error = Archive.HasError() ? Archive.GetError() : "Invalid skeletal mesh asset data";
 
@@ -2307,6 +2411,7 @@ namespace Asset {
             return nullptr;
         }
 
+        Mesh->GetGeometry()->ConfigureLodGroup(FindProjectMeshSettings(Key).mGroup, LodGroup);
         Asset::USkeletalMesh* Result{Mesh.get()};
 
         Mesh->SetName(Core::FilePath::ToUtf8(ResolvedPath.stem()));
@@ -2595,6 +2700,8 @@ namespace Asset {
 
         SerializeMesh(Archive, Data);
         SerializeCollision(Archive, ConvexElems, SimpleShapes);
+        auto LodGroup{Mesh.GetLodGroupOverride()};
+        SerializeMeshLodGroup(Archive, LodGroup);
 
         if (Archive.HasError()) {
             Error = Archive.GetError();
@@ -2641,6 +2748,8 @@ namespace Asset {
 
         // 저장은 메시를 바꾸지 않지만 직렬화 함수가 읽기와 쓰기를 함께 하므로 const를 풉니다.
         const_cast<Asset::USkeletalMesh&>(Mesh).SerializeClothingData(Archive);
+        auto LodGroup{Mesh.GetGeometry()->GetLodGroupOverride()};
+        SerializeMeshLodGroup(Archive, LodGroup);
 
         if (Archive.HasError()) {
             Error = Archive.GetError();

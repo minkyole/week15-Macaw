@@ -64,7 +64,8 @@ namespace Editor {
         const bool MissingDedicatedClient{Options.mMultiplayer && !Options.mListenServer && Options.mClientCount == 0};
         const bool InvalidRoomMode{Options.mRoomServer && (!Options.mMultiplayer || Options.mConnectToServer || Options.mListenServer)};
         const bool InvalidRemoteOptions{Options.mRemoteServerPort == 0 || Options.mRemoteServerPort > 65535 || Options.mRemoteClientCount == 0 || Options.mRemoteClientCount > Editor::MaxMultiplayerPlayClients};
-        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || MissingDedicatedClient || Options.mClientCount > Editor::MaxMultiplayerPlayClients || InvalidRemoteOptions || InvalidRoomMode) {
+        const bool InvalidViewportResolution{Options.mViewportResolution > EViewportResolution::ScreenPercentage || Options.mViewportWidth < 320 || Options.mViewportWidth > 7680 || Options.mViewportHeight < 180 || Options.mViewportHeight > 4320 || Options.mScreenPercentage < 25 || Options.mScreenPercentage > 200};
+        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || MissingDedicatedClient || Options.mClientCount > Editor::MaxMultiplayerPlayClients || InvalidRemoteOptions || InvalidRoomMode || InvalidViewportResolution) {
             return false;
         }
 
@@ -78,10 +79,17 @@ namespace Editor {
     }
 
     void FPlayInEditorSession::DrawPlayWindow() {
-        if (mPlayWindow != nullptr && !mPlayWindow->Draw()) {
+        if (mPlayWindow != nullptr && !mPlayWindow->Draw(*mViewport->GetStatistics())) {
             mContext->AddLog("PIE window could not present its frame");
             mStopRequested = true;
         }
+    }
+
+    void Editor::FPlayInEditorSession::AttachPlayViewport() {
+        const EViewportResolution Resolution{mOptions.mViewportResolution};
+        const FVector2 FixedSize{Resolution == EViewportResolution::Fixed ? FVector2{static_cast<float>(mOptions.mViewportWidth), static_cast<float>(mOptions.mViewportHeight)} : FVector2{}};
+        const Uint32 ScreenPercentage{Resolution == EViewportResolution::ScreenPercentage ? mOptions.mScreenPercentage : 100u};
+        mViewport->SetPlayClient(&mGameClient, FixedSize, ScreenPercentage);
     }
 
     /**
@@ -294,7 +302,7 @@ namespace Editor {
             }
 
             if (Playing && mPlayWindow == nullptr) {
-                mViewport->SetPlayClient(&mGameClient);
+                AttachPlayViewport();
 
                 if (mOptions.mCaptureInput && (Listening || !mOptions.mStartPaused)) {
                     mViewport->CapturePlayInput();
@@ -533,8 +541,12 @@ namespace Editor {
 
         mInput->SetGameInputEnabled(Playing && (mPlayWindow != nullptr || AllowInput) && Captured);
 
-        if (Playing) {
+        if (Playing && mPlayWindow != nullptr) {
             mGameClient.ProcessInput(*mInput, DeltaTime);
+        } else if (Playing) {
+            Core::FInput ViewportInput{*mInput};
+            ViewportInput.SetMousePosition(mViewport->GetPlayMousePosition(), false);
+            mGameClient.ProcessInput(ViewportInput, DeltaTime, mViewport->GetPlayRenderSize());
         }
     }
 
@@ -747,7 +759,7 @@ namespace Editor {
 		}
 
 		mMode = EMode::Play;
-		mViewport->SetPlayClient(&mGameClient);
+		AttachPlayViewport();
 
 		if (mOptions.mCaptureInput && !IsPaused()) {
 			mViewport->CapturePlayInput();

@@ -86,6 +86,7 @@ namespace Engine {
 		float mWorldPartitionCellSize{128.0f};
 
         Engine::FLandscapeBrushPreview mLandscapeBrush{};
+        Index_t mForcedMeshLod{InvalidIndex};
     };
 
 }

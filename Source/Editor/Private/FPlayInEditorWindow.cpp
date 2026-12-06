@@ -5,9 +5,11 @@
  */
 
 #include "FPlayInEditorWindow.h"
+#include "Editor/FViewportStatistics.h"
 #include "Engine/FGameViewportClient.h"
 #include "Engine/FSceneViewport.h"
 #include "Engine/FRenderTarget.h"
+#include "Engine/UI/FWidgetDrawList.h"
 #include "RenderCore/IRendererModule.h"
 
 namespace Editor {
@@ -91,7 +93,7 @@ namespace Editor {
         mInputCaptured = false;
     }
 
-    bool FPlayInEditorWindow::Draw() {
+    bool FPlayInEditorWindow::Draw(const Editor::FViewportStatistics& Statistics) {
         const Uint32 Width{mPlatform.GetWidth()};
         const Uint32 Height{mPlatform.GetHeight()};
 
@@ -123,6 +125,11 @@ namespace Editor {
         }
 
         mViewport->Draw();
+
+        const FVector2 ViewportSize{static_cast<float>(Width), static_cast<float>(Height)};
+        Engine::FWidgetDrawList Overlay{};
+        Statistics.BuildOverlay(Overlay, ViewportSize);
+        mRenderer->RenderViewportUI(mViewport->GetRenderTarget(), Overlay, ViewportSize);
         Context->OMSetRenderTargets(0, nullptr, nullptr);
 
         auto* Texture{static_cast<ID3D11ShaderResourceView*>(mViewport->GetRenderTarget()->GetNativeTexture())};

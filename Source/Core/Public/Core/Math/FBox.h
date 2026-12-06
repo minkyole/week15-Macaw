@@ -94,3 +94,19 @@ public:
     UPROPERTY(Edit, Serialize)
     FVector mMaximum{};
 };
+
+class FRayBoxIntersection {
+public:
+    explicit FRayBoxIntersection(const FRay& Ray);
+
+public:
+    bool Intersects(const FBox& Bounds, float MaximumDistance) const;
+    bool Intersects(const FVector& Minimum, const FVector& Maximum, float MaximumDistance, float& Entry) const;
+
+private:
+    __m128 mOrigin{};
+    __m128 mDirection{};
+    __m128 mParallel{};
+    __m128 mInverseDirection{};
+    bool mUseDivision{};
+};

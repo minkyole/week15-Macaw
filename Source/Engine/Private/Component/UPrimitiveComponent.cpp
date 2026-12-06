@@ -257,6 +257,7 @@ namespace Engine {
             return false;
         }
 
+        Engine::UWorld::MarkRaycastStructureChanged();
         MarkRenderStateDirty();
         return true;
     }

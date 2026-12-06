@@ -22,7 +22,16 @@ namespace Engine {
      * @return 최근접 교차를 찾으면 true이며 Distance에 월드 거리를 기록합니다.
      */
     bool RaycastMesh(const Asset::FMeshData* Mesh, const FMatrix& World, const FRay& Ray, float& Distance) {
-        if (Mesh == nullptr || !Mesh->GetBounds().Transformed(World).Intersects(Ray, Distance)) {
+        if (Mesh == nullptr || Mesh->GetIndices().empty()) {
+            return false;
+        }
+
+        const FRayBoxIntersection Intersection{Ray};
+        return Intersection.Intersects(Mesh->GetBounds().Transformed(World), Distance) && RaycastMeshTriangles(Mesh, World, Ray, Distance, false);
+    }
+
+    bool RaycastMeshTriangles(const Asset::FMeshData* Mesh, const FMatrix& World, const FRay& Ray, float& Distance, bool IncludeEnd) {
+        if (Mesh == nullptr || Mesh->GetIndices().empty()) {
             return false;
         }
 
@@ -33,21 +42,12 @@ namespace Engine {
         }
 
         const FRay Local{Inverse.TransformPosition(Ray.mOrigin), Inverse.TransformVector(Ray.mDirection)};
-        bool Found{};
-
-        for (Index_t Index{}; Index + 2 < Mesh->GetIndices().size(); Index += 3) {
-            const FVector A{Mesh->GetPositions()[Mesh->GetIndices()[Index]]};
-            const FVector B{Mesh->GetPositions()[Mesh->GetIndices()[Index + 1]]};
-            const FVector C{Mesh->GetPositions()[Mesh->GetIndices()[Index + 2]]};
-            float HitDistance{};
-
-            if (Core::Math::IntersectTriangle(Local, A, B, C, HitDistance) && HitDistance < Distance) {
-                Distance = HitDistance;
-                Found = true;
-            }
+        if (!Local.mOrigin.IsFinite() || !Local.mDirection.IsFinite()) {
+            return false;
         }
 
-        return Found;
+        const FRayBoxIntersection Intersection{Local};
+        return Intersection.Intersects(Mesh->GetBounds(), Distance) && Mesh->RaycastTriangles(Local, Intersection, Distance, IncludeEnd);
     }
 
 }

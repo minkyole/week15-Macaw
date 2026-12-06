@@ -90,8 +90,10 @@ namespace Engine {
 
         // GPU와 같은 가중합으로 위치를 계산하여 실제 변형된 표면을 선택할 수 있게 합니다.
         // 렌더링 자체는 GPU가 맡으므로 CPU 사본에서는 피킹과 경계 계산에 필요한 위치만 갱신합니다.
-        for (Index_t Vertex{}; Vertex < Deformed.GetPositions().size(); ++Vertex) {
-            const FVector Position{Mesh.GetMeshData().GetPositions()[Vertex]};
+        const auto& BindPositions{Mesh.GetMeshData().GetPositions()};
+        auto& Positions{Deformed.GetPositions()};
+        for (Index_t Vertex{}; Vertex < Positions.size(); ++Vertex) {
+            const FVector& Position{BindPositions[Vertex]};
             const Asset::FMeshImportSkinWeight& Influence{Mesh.GetSkinWeights()[Vertex]};
             FVector Result{};
             float Total{};
@@ -105,15 +107,15 @@ namespace Engine {
             }
 
             // 본 영향이 없는 정점은 원래 형상을 유지합니다.
-            Deformed.GetPositions()[Vertex] = Total > 0.0f ? Result / Total : Position;
+            Positions[Vertex] = Total > 0.0f ? Result / Total : Position;
 
-            if (!Deformed.GetPositions()[Vertex].IsFinite()) {
+            if (!Positions[Vertex].IsFinite()) {
                 return false;
             }
         }
 
         // 모든 검증을 통과한 뒤에만 멤버를 교체하므로, 실패하면 이전 포즈가 그대로 유지됩니다.
-        Deformed.ComputeBounds();
+        Deformed.ComputeBounds(true);
 
         mLocalTransforms = LocalTransforms;
         mGlobalTransforms = std::move(Globals);
