@@ -26,6 +26,7 @@ Shared.Config = {
     Anim = Anim,
 
     -- 라운드
+    SkipIntroCinematic = true, -- 임시: 시작 연출 없이 플레이. 복원하려면 false.
     TimeLimit = 300,          -- 초
     RestartDelay = 10,        -- 결과 표시 후 다음 라운드까지
     PlayerRole = "Hunter",    -- 로컬 테스트용 시작 역할. 플레이 중 P로 바꿉니다.
@@ -966,7 +967,7 @@ function Game.StartRound(PlayerRole)
     Round.TimeLeft = Config.TimeLimit
     -- 첫 라운드는 각자 화면에서 인트로 시네마틱이 도는 동안 조작을 못 하므로 그만큼 시간을 더 줍니다.
     -- IntroLeft는 스냅숏 "R" 줄로 클라이언트에 가서, 클라이언트가 인트로를 같은 시각에 시작하고 끝냅니다.
-    Round.IntroLeft = not Config.WesternPractice and Round.Number == 1
+    Round.IntroLeft = not Config.SkipIntroCinematic and not Config.WesternPractice and Round.Number == 1
         and Shared.Cinematics.Length(Shared.Cinematics.Intro) or 0
     Round.TimeLeft = Round.TimeLeft + Round.IntroLeft
     Round.Winner = nil

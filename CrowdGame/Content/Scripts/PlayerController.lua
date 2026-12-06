@@ -351,12 +351,14 @@ end
 
 local function UseGraph()
     if State.mAnimMode ~= "Graph" then
+        if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.2) end
         State.mMesh:UseAnimGraph()
         State.mAnimMode = "Graph"
     end
 end
 
 local function PlayAction(Path, Looping)
+    if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.18) end
     State.mMesh:PlayAnimation(Path, Looping, 1)
     State.mAnimMode = Looping and "Loop" or "Once"
 end
@@ -440,6 +442,7 @@ local function StopAction()
         Game.SetAction(State.mEntry, nil)
     end
     State.mAction = nil
+    State.mWesternAnimation, State.mWesternJob, State.mWesternPhase = nil, nil, nil
     UseGraph()
 end
 
@@ -1599,7 +1602,7 @@ local function UpdateCinematicTriggers(Entry)
     local Previous=State.mCineRoundState
     State.mCineRoundState=R.State
     if not Shared.Cinematics or Config.IsLobby or Config.WesternPractice then StopCinematic();return end
-    if R.State=="Playing" and (R.IntroLeft or 0)>0.3 and not State.mIntroDone then
+    if not Config.SkipIntroCinematic and R.State=="Playing" and (R.IntroLeft or 0)>0.3 and not State.mIntroDone then
         State.mIntroDone=true
         StartCinematic(Shared.Cinematics.Intro,Entry and (Entry.PendingRole or Entry.Role))
         Cine.Clock=math.max(0,Cine.Length-R.IntroLeft)
@@ -2350,24 +2353,38 @@ function Tick(DeltaTime, Snapshot, Replicas)
     end
 
     -- 한 번 재생하는 동작이 끝나면 이동 애니메이션으로 돌아갑니다.
-    if State.mAnimMode == "Once" and not State.mMesh:IsAnimationPlaying() then
+    if State.mAnimMode == "Once" and State.mAction ~= "Facility"
+        and not State.mMesh:IsAnimationPlaying() then
         UseGraph()
     end
 
     -- 움직이면 시설 이용과 동작이 끝납니다.
     local WantsMove = Axis(Key.W, Key.S) ~= 0 or Axis(Key.D, Key.A) ~= 0
-    if WantsMove and State.mAction ~= nil then
+    if WantsMove and State.mAction ~= nil and not (Shared.Western and State.mAction == "Facility") then
         StopAction()
     end
 
     if Shared.Western then
-        local Animation = Shared.Western.PlayerTick(Entry, Step,
+        local TickWestern = Shared.Western.SafePlayerTick or Shared.Western.PlayerTick
+        local Animation, Loop, Phase = TickWestern(Entry, Step,
             WantsMove or not Playing or MenuOpen or State.mGunOut)
         if Animation then
             State.mAction = "Facility"
-            if State.mWesternAnimation ~= Animation then PlayAction(Animation, true) end
-        elseif State.mWesternAnimation then
+            local Job = Shared.Western.Jobs and Shared.Western.Jobs[Entry.Id]
+            if Loop == nil and Shared.Western.JobAnimation then
+                _, Loop, Phase = Shared.Western.JobAnimation(Entry)
+            end
+            if State.mWesternAnimation ~= Animation or State.mWesternJob ~= Job or State.mWesternPhase ~= Phase then
+                PlayAction(Animation, Loop ~= false)
+            end
+            State.mWesternPhase = Phase
+            State.mWesternJob = Job
+        elseif State.mWesternAnimation or State.mWesternJob or State.mAction == "Facility" then
+            State.mWesternJob = nil
+            State.mWesternPhase = nil
+            State.mWesternAnimation = nil
             State.mAction = nil
+            Game.SetAction(Entry, nil)
             if not Down then UseGraph() end
         end
         State.mWesternAnimation = Animation
