@@ -33,8 +33,124 @@ local FollowStop = 1.6     -- 헌터와 이 거리(m)까지만 다가갑니다.
 local WorkRange = 0.5  -- 맵에서 시설 자리 위에 놓인 NPC는 그 자리를 잡고 시설 동작(농사일 등)을 반복합니다.
 local Patrol
 local PatrolWalking = false
+local PendingWesternRoam = false
+local WesternRoam = false
+local RoamActionStarted = false
+local RoamNextAttempt = 0
+local RoamLastFacilityId = nil
+local RoamFailedUntil = {}
+local RoamLastAnim, RoamLastPhase, RoamLastLoop
 local WalkAnimation = "Animations/ActionAdventure/walking.masset"
 local Working = false  -- 시설 동작을 반복 애니메이션으로 쓰는 중인지
+
+local function PlayWestern(Town, Path, Looping, Phase)
+    local Resolved = Town.AnimationFor(Entry, Path)
+    local LoopFlag = Looping ~= false
+    if RoamLastAnim == Resolved and RoamLastPhase == Phase and RoamLastLoop == LoopFlag then return end
+    if Mesh.BeginAnimationBlend then Mesh:BeginAnimationBlend(0.18) end
+    local Played = Mesh:PlayAnimation(Resolved, LoopFlag, 1)
+    if not Played and Resolved ~= Path then
+        Resolved = Path
+        Played = Mesh:PlayAnimation(Resolved, LoopFlag, 1)
+    end
+    if not Played then
+        Resolved = IdleAnimation
+        LoopFlag = true
+        Mesh:PlayAnimation(Resolved, true, 1)
+    end
+    RoamLastAnim, RoamLastPhase, RoamLastLoop = Resolved, Phase, LoopFlag
+    Entry.Animation, Entry.AnimationLoop, Entry.AnimationRate = Resolved, LoopFlag, 1
+    Entry.AnimationId = (Entry.AnimationId or 0) + 1
+end
+
+local function UpdateWesternRoam(DeltaTime)
+    local Town = Shared.Western
+    if not Town or not Town.Ready or not Patrol then return end
+    local Keys, State = Town.Keys, Patrol:GetStateTreeState()
+    if State == 7 then
+        local Job = Town.Jobs[Entry.Id]
+        if Job and Job.Facility then
+            RoamFailedUntil[Job.Facility.Id] = Town.Clock + 20
+        end
+    end
+    Patrol:SetBlackboardBoolean(Keys.Carrying, false)
+    Patrol:SetBlackboardBoolean(Keys.EventPending, false)
+    local ActiveJob = Town.Jobs[Entry.Id]
+    if ActiveJob and not RoamActionStarted and ActiveJob.Facility.User and ActiveJob.Facility.User ~= Entry then
+        Town.Release(Entry)
+        Patrol:SetBlackboardBoolean(Keys.Interrupted, true)
+        ActiveJob = nil
+    end
+    local HasPendingWaypoints = ActiveJob ~= nil and Entry.WesternWaypoints ~= nil and #Entry.WesternWaypoints > 0
+    if State == 7 or State == 8 then
+        Town.Release(Entry)
+        RoamActionStarted = false
+        Patrol:SetBlackboardBoolean(Keys.SlotReserved, false)
+    elseif (State == 5 or State == 6) and not HasPendingWaypoints then
+        Town.Release(Entry)
+        RoamActionStarted = false
+        Patrol:SetBlackboardBoolean(Keys.SlotReserved, false)
+    end
+    if State == 1 and not Patrol:GetBlackboardBoolean(Keys.HasDestination) then
+        ActiveJob = Town.Jobs[Entry.Id]
+        if ActiveJob and Entry.WesternWaypoints and #Entry.WesternWaypoints > 0
+            and (not ActiveJob.Facility.User or ActiveJob.Facility.User == Entry) then
+            Patrol:SetBlackboardBoolean(Keys.Interrupted, false)
+            Patrol:SetBlackboardVector(Keys.Destination, Entry.WesternWaypoints[1])
+            Patrol:SetBlackboardBoolean(Keys.ActionComplete, false)
+            Patrol:SetBlackboardBoolean(Keys.HasDestination, true)
+            Patrol:SetBlackboardBoolean(Keys.SlotReserved, true)
+        elseif Town.Clock >= RoamNextAttempt then
+            Patrol:SetBlackboardBoolean(Keys.Interrupted, false)
+            RoamNextAttempt = Town.Clock + 0.5
+            local Exclude = {}
+            if RoamLastFacilityId then Exclude[RoamLastFacilityId] = true end
+            for Id, Until in pairs(RoamFailedUntil) do
+                if Until > Town.Clock then Exclude[Id] = true end
+            end
+            local Target, Waypoints = Town.ReserveRandom(Entry, Exclude, 12)
+            if Target and Waypoints and #Waypoints > 0 then
+                Patrol:SetBlackboardVector(Keys.Destination, Waypoints[1])
+                Patrol:SetBlackboardBoolean(Keys.ActionComplete, false)
+                Patrol:SetBlackboardBoolean(Keys.HasDestination, true)
+                Patrol:SetBlackboardBoolean(Keys.SlotReserved, true)
+            end
+        end
+    end
+    if Patrol:GetBlackboardBoolean(Keys.UseFacility) then
+        if Entry.WesternWaypoints and #Entry.WesternWaypoints > 1 then
+            table.remove(Entry.WesternWaypoints, 1)
+            Patrol:SetBlackboardBoolean(Keys.ActionComplete, true)
+            PlayWestern(Town, WalkAnimation, true)
+        else
+            Entry.WesternWaypoints = nil
+            if not RoamActionStarted then
+                local Job = Town.Jobs[Entry.Id]
+                local Animation, Looping, Phase = Town.Start(Entry)
+                RoamActionStarted = Animation ~= nil
+                if Animation then
+                    if Job then RoamLastFacilityId = Job.Facility.Id end
+                    PlayWestern(Town, Animation, Looping, Phase)
+                else
+                    Patrol:SetBlackboardBoolean(Keys.ActionComplete, true)
+                end
+            end
+            if RoamActionStarted then
+                local Finished = Town.Advance(Entry, DeltaTime)
+                if Finished == nil or Finished then
+                    Patrol:SetBlackboardBoolean(Keys.ActionComplete, true)
+                else
+                    local Animation, Looping, Phase = Town.JobAnimation(Entry)
+                    if Animation then PlayWestern(Town, Animation, Looping, Phase) end
+                end
+            end
+        end
+    elseif Patrol:IsPatrolMoving() or (Entry.WesternWaypoints and #Entry.WesternWaypoints > 0 and not RoamActionStarted) then
+        PlayWestern(Town, WalkAnimation, true)
+    else
+        PlayWestern(Town, IdleAnimation, true)
+    end
+end
 
 -- 지금 서 있는 시설 자리를 잡으면 그 시설 동작을 반복 애니메이션으로 씁니다.
 -- 자리를 못 잡았는데(쓰러지거나 헌터를 따라가 자리를 벗어남) 시설 동작이 남아 있으면 기본 대기 동작으로 바꿉니다.
@@ -89,6 +205,12 @@ function BeginPlay()
     Entry = Shared.Game.Register(Actor, "NPC")
 
     Entry.OnDown = function()
+        if WesternRoam and Shared.Western then
+            Patrol:SetBlackboardBoolean(Shared.Western.Keys.Interrupted, true)
+            Shared.Western.Release(Entry)
+            RoamActionStarted = false
+            RoamLastAnim = nil
+        end
         if Patrol then Patrol:SetPatrolPaused(true) end
         OneShot = false
         PlayAnimation(Config.Anim.Down, false, 1)
@@ -101,24 +223,34 @@ function BeginPlay()
         PlayOnce(Config.Anim.Slap)
     end
     Entry.OnGetUp = function()
+        RoamLastAnim = nil
         if not Patrol then TakeWorkSlot() end
         PlayOnce(Config.Anim.GetUp)
     end
     Entry.OnSlapped = function()
+        if WesternRoam and Shared.Western then
+            Patrol:SetBlackboardBoolean(Shared.Western.Keys.Interrupted, true)
+            Shared.Western.Release(Entry)
+            RoamActionStarted = false
+            RoamLastAnim = nil
+        end
         if not Shared.Game.IsDown(Entry) then
             PlayOnce(Config.Anim.SlapReact)
         end
     end
 
     local MapName = World.GetName()
-    if Actor:GetName() == "NPC_01" and (MapName == "Village120" or MapName == "WesternDesertTown") then
+    if MapName == "WesternDesertTown" then
+        Loop = IdleAnimation
+        PendingWesternRoam = true
+    elseif Actor:GetName() == "NPC_01" and MapName == "Village120" then
         Loop = IdleAnimation
         Patrol = Actor:StartPatrolStateTree(
             Vector.new(-2, 0, 0),
             Vector.new(-2, -2, 0),
             Vector.new(0, 0, 0))
     end
-    if not Patrol then TakeWorkSlot() end
+    if not Patrol and not PendingWesternRoam then TakeWorkSlot() end
     PlayLoop()
 end
 
@@ -137,6 +269,12 @@ local function UpdateFollow(DeltaTime)
     if not Following then
         Following = true
         Shared.Game.LeaveFacility(Entry)
+        if WesternRoam and Shared.Western then
+            Shared.Western.Release(Entry)
+            RoamActionStarted = false
+            RoamLastAnim = nil
+            Patrol:SetBlackboardBoolean(Shared.Western.Keys.Interrupted, true)
+        end
         if Patrol then Patrol:SetPatrolPaused(true) end
     end
     local Here = Actor:GetActorLocation()
@@ -161,16 +299,40 @@ function Tick(DeltaTime)
     if Removed or Entry == nil then
         return
     end
+    if PendingWesternRoam and Shared.Western and Shared.Western.Ready then
+        PendingWesternRoam = false
+        Patrol = Actor:StartPatrolStateTree(
+            Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0))
+        if Patrol and Patrol:StartResidentRoutine() then
+            WesternRoam = true
+            Entry.WesternRoamer = true
+            Entry.WesternTree = Patrol
+            RoamNextAttempt = Shared.Western.Clock + math.random() * 1.5
+        else
+            Patrol = nil
+            TakeWorkSlot()
+        end
+    end
     if Shared.Game.IsDown(Entry) then return end
     if not OneShot and Shared.Game.TryNpcAttack(Entry) then return end
     if OneShot then
         OneShotLeft = OneShotLeft - DeltaTime
         if not Mesh:IsAnimationPlaying() or OneShotLeft <= 0 then
+            RoamLastAnim = nil
             PlayLoop()
             if Patrol then Patrol:SetPatrolPaused(false) end
         end
     end
     if not OneShot and UpdateFollow(DeltaTime) then return end
+    if WesternRoam and not OneShot then
+        local Ok, Err = pcall(UpdateWesternRoam, DeltaTime)
+        if not Ok and Shared.Western then
+            RoamActionStarted, RoamLastAnim = false, nil
+            pcall(Shared.Western.Release, Entry)
+            RoamNextAttempt = Shared.Western.Clock + 1.0
+        end
+        return
+    end
     if Patrol and not OneShot then
         local Moving = Patrol:IsPatrolMoving()
         if Moving and not PatrolWalking then
@@ -179,5 +341,11 @@ function Tick(DeltaTime)
         elseif not Moving and PatrolWalking then
             PlayLoop()
         end
+    end
+end
+
+function EndPlay()
+    if WesternRoam and Shared.Western and Entry then
+        Shared.Western.Release(Entry)
     end
 end
