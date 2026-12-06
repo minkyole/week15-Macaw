@@ -6,6 +6,7 @@ local Town = {Facilities = {}, Residents = {}, Jobs = {}, Clock = 0, WaterUntil 
 local Idle = "Animations/ActionAdventure/idle.masset"
 local Inspect = "Animations/Mixamo/Inspecting.masset"
 local Pick = "Animations/Mixamo/Picking Up Object.masset"
+local InteractionLoop = "Animations/Mixamo/Pulling Lever.masset"
 local Ready = false
 local PlayerAttempted = false
 local PlacementRetry = 0
@@ -926,15 +927,24 @@ end
 function Town.JobAnimation(Entry)
     local Job = Town.Jobs[Entry.Id]
     if not Job then return nil end
-    if Job.Facility.Kind == "SpeechSpeaker" or Job.Facility.Kind == "SpeechAudience" then
+    local Facility = Job.Facility
+    local Kind = Facility.Kind
+    if Kind == "SpeechSpeaker" or Kind == "SpeechAudience" then
         return SpeechAnimation(Entry, Job)
     end
     if Town.Social and Job.Social then return Town.Social.Animation(Entry, Job) end
+    local Phases = Facility.Phases
+    local Exit = Phases and Phases[#Phases]
+    local Seated = Facility.SeatTop or Kind == "Rest"
+        or (Exit and Exit.Animation:find("Sit To Stand", 1, true))
+    if Entry.Kind == "Player" and not Seated and Kind ~= "Shooting" and Kind ~= "Gunfight" then
+        return Town.AnimationFor(Entry, InteractionLoop), true
+    end
+
     local Elapsed = Job.Elapsed
-    if Job.Facility.Kind == "Talk" and not (Town.Pair and Town.Pair.TalkStart) then
+    if Kind == "Talk" and not (Town.Pair and Town.Pair.TalkStart) then
         return Town.AnimationFor(Entry, Idle), true
     end
-    local Phases = Job.Facility.Phases
     if Phases then
         for Index, Phase in ipairs(Phases) do
             if Elapsed < Phase.Duration or Index == #Phases then
@@ -944,7 +954,7 @@ function Town.JobAnimation(Entry)
             Elapsed = Elapsed - Phase.Duration
         end
     end
-    return Town.AnimationFor(Entry, Job.Facility.Animation), true
+    return Town.AnimationFor(Entry, Facility.Animation), true
 end
 
 function Town.Start(Entry)
