@@ -22,6 +22,7 @@
 #include "Core/Base/ErrorHandler.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Renderer {
 
@@ -31,6 +32,15 @@ namespace Renderer {
 		  mParticles{Proxy.mParticles != nullptr},
 		  mCastShadow{mMesh && Proxy.mCastShadow},
 		  mReceiveShadow{mMesh && Proxy.mReceiveShadow} {
+        if (Proxy.mMesh != nullptr && Proxy.GetVertexFactoryType() == Engine::EVertexFactoryType::Static) {
+            const auto& Density{Proxy.mMesh->GetFoliageDensity()};
+            if (Density.mCullDistance > 0.0f) {
+                constexpr std::size_t Range{1u << 24};
+                const float Rank{static_cast<float>(Core::FGuidHash{}(Proxy.mId) & (Range - 1)) / static_cast<float>(Range)};
+                const float DrawDistance{Rank < 0.5f ? std::lerp(Density.mCullDistance, Density.mHalfDistance, Rank * 2.0f) : std::lerp(Density.mHalfDistance, Density.mFullDistance, Rank * 2.0f - 1.0f)};
+                mDrawDistanceSquared = DrawDistance * DrawDistance;
+            }
+        }
     }
 
     const FBox& FScene::FPrimitiveVisibilityData::GetBounds() const {
@@ -55,6 +65,10 @@ namespace Renderer {
 
     bool FScene::FPrimitiveVisibilityData::ReceivesShadow() const {
         return mReceiveShadow;
+    }
+
+    bool FScene::FPrimitiveVisibilityData::IsWithinDrawDistance(const FVector& ViewLocation) const {
+        return mDrawDistanceSquared == 0.0f || ((mBounds.mMinimum + mBounds.mMaximum) * 0.5f).DistanceSquared(ViewLocation) < mDrawDistanceSquared;
     }
 
     /**

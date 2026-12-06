@@ -369,6 +369,14 @@ namespace Asset {
         }
     }
 
+    const Asset::FMeshFoliageDensity& Asset::UStaticMesh::GetFoliageDensity() const {
+        return mFoliageDensity;
+    }
+
+    void Asset::UStaticMesh::SetFoliageDensity(const Asset::FMeshFoliageDensity& Density) {
+        mFoliageDensity = Density;
+    }
+
     /**
      * @brief LOD가 원래 표면에서 가장 멀리 벗어난 거리를 반환합니다.
      */

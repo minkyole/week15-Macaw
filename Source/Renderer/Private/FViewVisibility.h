@@ -14,6 +14,10 @@
 
 struct FBox;
 
+namespace Engine {
+    struct FSceneViewFamily;
+}
+
 namespace Renderer {
 
     class FScene;
@@ -51,9 +55,9 @@ namespace Renderer {
         /**
          * @brief 장면의 모든 프리미티브를 판정합니다.
          * @param[in] Scene 판정할 장면입니다.
-         * @param[in] ViewProjection 카메라 뷰·투영입니다.
+         * @param[in] Family 카메라 뷰와 표시 설정입니다.
          */
-        void Build(const Renderer::FScene& Scene, const FMatrix& ViewProjection);
+        void Build(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family);
 
         /**
          * @brief 판정 결과를 버립니다.
