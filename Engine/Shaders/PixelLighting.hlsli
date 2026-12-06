@@ -11,7 +11,7 @@ StructuredBuffer<uint2> TileRanges : register(t3);
 StructuredBuffer<uint> TileLightIndices : register(t4);
 
 FLighting AccumulatePixelLighting(float2 Pixel, float3 Position, float3 Normal, float3 AmbientTint, float2 SpecularParameters, bool ReceiveShadows, float DirectionalShadow, float StaticVisibility, float Roughness = 0.0f, float3 Reflectance = 0.0f) {
-    FLighting Total = {(FLighting)0};
+    FLighting Total = {SceneAmbientRadiance.rgb * AmbientTint, float3(0.0f, 0.0f, 0.0f), SceneAmbientRadiance.rgb};
     const bool Tiled = {(TileDimensions.w & 0x80000000u) == 0};
     uint2 Range = {uint2(0, TileDimensions.w & 0x7fffffffu)};
 

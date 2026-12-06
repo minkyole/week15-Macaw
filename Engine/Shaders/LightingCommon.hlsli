@@ -71,6 +71,7 @@ cbuffer LightingConstants : register(b3) {
      * @brief 타일 열·행 개수, 한 변의 픽셀 수와 광원 개수이며 마지막 값의 최상위 비트는 전체 광원 순회 여부입니다.
      */
     uint4 TileDimensions;
+    float4 SceneAmbientRadiance;
 };
 
 /**

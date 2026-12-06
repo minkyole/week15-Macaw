@@ -157,6 +157,25 @@ FSurfaceMaterial ReadSurfaceMaterial(FPixelInput Input, bool IsFrontFace) {
         Surface.mEmissive *= EmissiveTexture.Sample(MaterialSampler, UV).rgb;
     }
 
+#if defined(MACAW_PBR_REFLECTION_TEXTURE) && !defined(LIGHTING_MODEL_LAMBERT)
+    [branch]
+    if (TextureFlags.z > 0.0f && SurfaceParameters.w > 0.0f) {
+        const float3 ViewDirection = {SafeNormal(CameraAndLightCount.xyz - Input.mWorldPosition)};
+        const float3 Reflected = {reflect(-ViewDirection, Surface.mNormal)};
+        const float OneMinusNoV = {1.0f - saturate(dot(ViewDirection, Surface.mNormal))};
+        const float FresnelPower = {OneMinusNoV * OneMinusNoV * OneMinusNoV * OneMinusNoV * OneMinusNoV};
+        const float3 Fresnel = {lerp(Surface.mSpecularTint, max(Surface.mSpecularTint, 1.0f - Surface.mRoughness), FresnelPower)};
+        uint Width = {0u};
+        uint Height = {0u};
+        uint Levels = {0u};
+        ReflectionTexture.GetDimensions(0, Width, Height, Levels);
+        const float Mip = {Surface.mRoughness * (float)(max(Levels, 1u) - 1u)};
+        const float PoleMargin = {0.5f / max((float)Height * exp2(-ceil(Mip)), 1.0f)};
+        const float2 ReflectionUV = {float2(atan2(Reflected.y, Reflected.x) * 0.159154943f + 0.5f, clamp(acos(clamp(Reflected.z, -1.0f, 1.0f)) * 0.318309886f, PoleMargin, 1.0f - PoleMargin))};
+        Surface.mEmissive += ReflectionTexture.SampleLevel(MaterialSampler, ReflectionUV, Mip).rgb * Fresnel * ReflectionColor.rgb * SurfaceParameters.w * Surface.mOcclusion;
+    }
+#endif
+
 #if (defined(LIGHTING_MODEL_PHONG) || defined(LIGHTING_MODEL_GOURAUD)) && !defined(MACAW_PHYSICALLY_BASED)
     Surface.mReflectionTint = ReflectionColor.rgb * SurfaceParameters.w;
 

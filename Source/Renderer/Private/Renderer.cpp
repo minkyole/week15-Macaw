@@ -1859,7 +1859,7 @@ namespace Renderer {
             static_cast<Uint8>(Mode),
             static_cast<Uint8>(FactoryType),
             static_cast<Uint8>(Material.GetBlendMode()),
-            static_cast<Uint8>((ReceiveShadows ? 1u : 0u) | (Cloth ? 2u : 0u) | (LandscapeHoles ? 4u : 0u) | (Material.IsTwoSided() ? 8u : 0u) | (Surface.mEnabled ? 16u : 0u) | (!Surface.mLayer.mMaskTexturePath.empty() ? 32u : 0u)),
+            static_cast<Uint8>((ReceiveShadows ? 1u : 0u) | (Cloth ? 2u : 0u) | (LandscapeHoles ? 4u : 0u) | (Material.IsTwoSided() ? 8u : 0u) | (Surface.mEnabled ? 16u : 0u) | (!Surface.mLayer.mMaskTexturePath.empty() ? 32u : 0u) | (Surface.mEnabled && !Material.GetReflectionTexturePath().empty() ? 64u : 0u)),
         };
 
         if (const auto Existing{mPipelineLookup.find(Key)}; Existing != mPipelineLookup.end()) {
@@ -1921,6 +1921,7 @@ namespace Renderer {
         const bool NormalMap{!Graph && Material.GetNormalMapTexture() != nullptr};
         const bool PhysicallyBased{!Graph && Material.GetPhysicallyBasedSurface().mEnabled};
         const bool WorldAlignedLayer{PhysicallyBased && !Material.GetPhysicallyBasedSurface().mLayer.mMaskTexturePath.empty()};
+        const bool EnvironmentReflection{PhysicallyBased && !Material.GetReflectionTexturePath().empty()};
         const bool Translucent{Material.GetBlendMode() != Asset::EBlendMode::Opaque};
         const bool OverridePixel{!Graph && (Mode == Engine::EViewMode::Unlit || Mode == Engine::EViewMode::WorldNormal)};
         const Renderer::EMeshPass Pass{Translucent ? Renderer::EMeshPass::TranslucencyMeshPass : Renderer::EMeshPass::OpaqueMeshPass};
@@ -1941,7 +1942,7 @@ namespace Renderer {
             (NormalMap ? "|NormalMap" : "|VertexNormal") + "|" + VertexFactory.GetSurfaceShader() +
             (Cloth ? "|Cloth" : "") + (Shadowed ? "|Shadowed" : "|Unshadowed") +
             (Translucent ? "|Translucent" : "|Opaque") + (LandscapeHoles ? "|LandscapeHoles" : "") +
-            (LandscapeSplat ? "|LandscapeSplat" : "") + (PhysicallyBased ? "|PhysicallyBased" : "") + (WorldAlignedLayer ? "|WorldAlignedLayer" : ""),
+            (LandscapeSplat ? "|LandscapeSplat" : "") + (PhysicallyBased ? "|PhysicallyBased" : "") + (WorldAlignedLayer ? "|WorldAlignedLayer" : "") + (EnvironmentReflection ? "|EnvironmentReflection" : ""),
         };
         const auto Existing{mMaterialPipelines.find(Key)};
 
@@ -2036,6 +2037,10 @@ namespace Renderer {
 
         if (WorldAlignedLayer) {
             PixelDescription.mMacros.push_back({"MACAW_WORLD_ALIGNED_LAYER", "1"});
+        }
+
+        if (EnvironmentReflection) {
+            PixelDescription.mMacros.push_back({"MACAW_PBR_REFLECTION_TEXTURE", "1"});
         }
 
         if (Shadowed) {
