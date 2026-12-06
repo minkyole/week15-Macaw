@@ -902,6 +902,31 @@ namespace Engine {
 		return true;
 	}
 
+    bool Engine::UEngine::AdoptPreloadedScene(std::unique_ptr<Engine::FWorldContext> LoadedContext, const Core::FString& ScenePath, Core::FString& Error) {
+        Engine::FWorldContext* Context{FindContext(mCurrentWorld)};
+
+        if (!mInitialized || mShutdownRequested || IsDispatching() || Context == nullptr || Context->IsLoadingScene()) {
+            Error = "The current world cannot accept a preloaded scene now";
+
+            return false;
+        }
+
+        const Engine::EWorldType WorldType{Context->GetWorldType()};
+        const Core::FString PreviousScenePath{Context->GetTransitionState().mCurrentScenePath};
+
+        if (!CompleteLoadedSceneContext(*Context, std::move(LoadedContext), ScenePath, {}, true, false, Error)) {
+            if (Context->GetWorld() == nullptr) {
+                TryRestorePreviousScene(*Context, WorldType, PreviousScenePath);
+            }
+
+            return false;
+        }
+
+        MACAW_LOG(LogEngine, Log, "[SceneTransition] Preloaded scene '{}' adopted", ScenePath);
+
+        return true;
+    }
+
     bool Engine::UEngine::ProcessSceneTransition(Engine::FWorldHandle Source, Engine::FWorldHandle& Replacement, Core::FString& Error, bool RequireActiveCamera) {
         Replacement = {};
         Error.clear();

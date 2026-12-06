@@ -7,6 +7,7 @@ local FailedUntil, LastFacilityId = {}, nil
 local Initialized, NextAttempt = false, 0
 local SpeechFacilityId, GunfightFacilityId
 local AngryLeft, AngryStarted = 0, false
+local GetUpLeft, GetUpStarted = 0, false
 local Idle = "Animations/ActionAdventure/idle.masset"
 local Walk = "Animations/ActionAdventure/walking.masset"
 
@@ -59,7 +60,7 @@ local function Initialize()
         Play(Shared.Config.Anim.Angry, false, "MistakenShot")
     end
     Entry.OnDown = function()
-        AngryLeft = 0
+        AngryLeft, GetUpLeft = 0, 0
         if Tree then
             Tree:SetBlackboardBoolean(Town.Keys.Interrupted, true)
             Tree:SetPatrolPaused(true)
@@ -68,6 +69,14 @@ local function Initialize()
         Play(Shared.Config.Anim.Down, false)
     end
     Entry.OnGetUp = function()
+        if Entry.AngryAfterRecovery then
+            Entry.AngryAfterRecovery = nil
+            GetUpLeft, GetUpStarted = 3, false
+            LastAnimation = nil
+            Play(Shared.Config.Anim.GetUp, false, "RecoverFromHit")
+            return
+        end
+        GetUpLeft = 0
         if Tree then Tree:SetPatrolPaused(false) end
         LastAnimation = nil
     end
@@ -93,6 +102,15 @@ local function UpdateResident(DeltaTime)
         if not Initialize() then return end
     end
     if Shared.Game.IsDown(Entry) then return end
+    if GetUpLeft > 0 then
+        GetUpLeft = math.max(0, GetUpLeft - DeltaTime)
+        local Playing = Mesh:IsAnimationPlaying()
+        if Playing then GetUpStarted = true end
+        if GetUpLeft > 0 and (Playing or not GetUpStarted) then return end
+        GetUpLeft = 0
+        Entry.OnMistakenShot()
+        return
+    end
     if AngryLeft > 0 then
         AngryLeft = math.max(0, AngryLeft - DeltaTime)
         local Playing = Mesh:IsAnimationPlaying()

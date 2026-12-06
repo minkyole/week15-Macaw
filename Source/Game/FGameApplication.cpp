@@ -35,6 +35,7 @@
 #include <initializer_list>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 namespace Game {
 
@@ -70,6 +71,24 @@ namespace Game {
                         }
                     }
                 }
+            }
+        }
+
+        // 시네마틱 씬과 앱이 주고받는 세션 값입니다. 시네마틱 스크립트(CinematicDirector.lua)가 같은 이름을 씁니다.
+        constexpr const char* IntroScene{"Maps/Cinematic.masset"};
+        constexpr const char* PreloadSceneKey{"Macaw.Preload.Scene"};       // 스크립트 → 앱: 뒤에서 읽을 게임 맵
+        constexpr const char* PreloadProgressKey{"Macaw.Preload.Progress"}; // 앱 → 스크립트: 0~1
+        constexpr const char* PreloadReadyKey{"Macaw.Preload.Ready"};       // 앱 → 스크립트: "1"이면 다 읽음
+        constexpr const char* PreloadErrorKey{"Macaw.Preload.Error"};       // 앱 → 스크립트: 읽기 실패 사유
+        constexpr const char* PreloadCommitKey{"Macaw.Preload.Commit"};     // 스크립트 → 앱: "1"이면 게임 맵으로 넘어감
+        constexpr const char* PreloadNetworkKey{"Macaw.Preload.Network"};   // 앱 → 스크립트: 멀티플레이 입장 대기 중이면 "1"
+        constexpr const char* CinematicReadyKey{"Macaw.Cinematic.Ready"};  // 스크립트 → 앱: "1"이면 에셋을 다 읽어 로딩 화면을 걷음
+        constexpr const char* EndingKey{"Macaw.Ending"};                    // 스크립트 → 앱: 마지막 라운드 승리 팀("Hunter"/"Hider")이면 엔딩을 재생
+        constexpr float PreloadBudgetMilliseconds{6.0f};
+
+        void ClearPreloadValues(Engine::UGameInstance& Instance) {
+            for (const char* Key : {PreloadSceneKey, PreloadProgressKey, PreloadReadyKey, PreloadErrorKey, PreloadCommitKey, PreloadNetworkKey, CinematicReadyKey}) {
+                Instance.RemoveSessionValue(Key);
             }
         }
 
@@ -139,7 +158,13 @@ namespace Game {
                 }
                 continue;
             }
-            if (mServerConnection != nullptr) {
+            if (mServerConnection != nullptr && !mPreloadMap.empty()) {
+                // 인트로를 보는 동안에는 아직 서버 월드에 들어가지 않았으므로 연결만 살펴봅니다.
+                if (!mServerConnection->Poll()) {
+                    this->LeaveRoom("서버 연결이 끊겼습니다.");
+                    continue;
+                }
+            } else if (mServerConnection != nullptr) {
                 auto* World{mEngine.GetWorld()};
                 const bool LeaveRoom{mIsRoomConnection && !Minimized && Input.WasPressed(Core::EKey::Escape, Core::EInputRoute::Game)};
                 Core::FString TravelOffer{};
@@ -155,9 +180,20 @@ namespace Game {
                     continue;
                 }
                 if (!TravelOffer.empty()) {
+                    // 마지막 라운드가 끝났으면 PlayerController가 남긴 승리 팀으로 엔딩을 재생합니다(월드를 비우기 전에 읽음).
+                    Core::FString Ending{};
+                    if (auto* Instance{World->GetGameInstance()}; Instance != nullptr && Instance->TryGetSessionValue(EndingKey, Ending)) {
+                        Instance->RemoveSessionValue(EndingKey);
+                    }
                     ShowLoadingFrame("다음 장면을 불러오는 중");
+                    CancelPreload();
                     ClearGameWorld();
-                    if (!LoadNetworkScene(TravelOffer, Error)) {
+                    Error.clear();
+                    bool Entered{StartNetworkIntro(TravelOffer, Ending, Error)};
+                    if (!Entered && Error.empty()) {
+                        Entered = LoadNetworkScene(TravelOffer, Error);
+                    }
+                    if (!Entered) {
                         this->LeaveRoom(Error);
                     }
                     mTimer.Tick();
@@ -207,6 +243,15 @@ namespace Game {
                 Core::ErrorHandler::Report("Scene transition", TransitionError, Core::ErrorHandler::EErrorLevel::Warning);
             }
 
+            if (Core::FString PreloadError{}; !UpdatePreload(PreloadError)) {
+                if (mServerConnection == nullptr) {
+                    return ReportFailure(PreloadError);
+                }
+                this->LeaveRoom(PreloadError);
+                mTimer.Tick();
+                continue;
+            }
+
 			const Engine::FWorldContext* ActiveContext{mEngine.GetWorldContext(mEngine.GetWorldHandle())};
 			const bool LoadingScene{ActiveContext != nullptr && ActiveContext->IsLoadingScene()};
             Engine::UWorld* World{ActiveContext != nullptr ? ActiveContext->GetWorld() : nullptr};
@@ -221,6 +266,12 @@ namespace Game {
 					break;
 				}
 			}
+
+            // 시네마틱 씬은 연출 스크립트가 에셋을 다 읽었다고 알릴 때까지 로딩 화면을 보여 줍니다(첫 컷이 하얗게 보이지 않게).
+            if (!LoadingScene && IsCinematicLoading(*World)) {
+                ShowLoadingFrame("장면을 불러오는 중");
+                continue;
+            }
 
             if (ActiveContext != nullptr && mEditorChannel.IsDebugDrawingEnabled()) {
                 mEditorChannel.ReadWorld(mServerWorld);
@@ -239,7 +290,7 @@ namespace Game {
 
             mEngine.SynchronizeWorld();
             mViewport->Draw();
-            if (mIsRoomConnection && mClientSession.GetLobbyState()) {
+            if (mIsRoomConnection && mPreloadMap.empty() && mClientSession.GetLobbyState()) {
                 mMenuDrawList.Clear();
                 mRoomBrowser.DrawLobby(mMenuDrawList, mViewport->GetSize(), mClientSession.GetLobbyState(), mClientSession.GetRoomNotice());
                 mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, mViewport->GetSize());
@@ -594,8 +645,17 @@ namespace Game {
     }
 
     bool Game::FGameApplication::LoadNetworkScene(std::string_view Offer, Core::FString& Error) {
-        const Core::FString Scene{Offer.substr(0, Offer.find('\n'))};
-        const auto LocalMap{Game::DescribeNetMap(mProject, Scene, Error)};
+        Core::FString Scene{};
+        Core::FString LocalMap{};
+        if (!PrepareNetworkScene(Offer, Scene, LocalMap, Error) || !Game::LoadRuntimeWorld(mEngine, mProject, Scene, Engine::ENetMode::Client, Error)) {
+            return false;
+        }
+        return JoinNetworkScene(Scene, LocalMap, Error);
+    }
+
+    bool Game::FGameApplication::PrepareNetworkScene(std::string_view Offer, Core::FString& Scene, Core::FString& LocalMap, Core::FString& Error) {
+        Scene = Offer.substr(0, Offer.find('\n'));
+        LocalMap = Game::DescribeNetMap(mProject, Scene, Error);
         if (LocalMap.empty()) {
             return false;
         }
@@ -613,10 +673,10 @@ namespace Game {
                 LoadAnimationGraphAssets(Assets, *Graph);
             }
         }
+        return true;
+    }
 
-        if (!Game::LoadRuntimeWorld(mEngine, mProject, Scene, Engine::ENetMode::Client, Error)) {
-            return false;
-        }
+    bool Game::FGameApplication::JoinNetworkScene(const Core::FString& Scene, const Core::FString& LocalMap, Core::FString& Error) {
         Game::FNetMessage Joined{};
         if (!mServerConnection->Queue(Game::ENetMessage::Ready, LocalMap)) {
             Error = "Cannot confirm the server map.";
@@ -649,6 +709,155 @@ namespace Game {
         return true;
     }
 
+    bool Game::FGameApplication::StartNetworkIntro(std::string_view Offer, const Core::FString& Ending, Core::FString& Error) {
+        const Core::FString Target{Offer.substr(0, Offer.find('\n'))};
+        Core::FString Missing{};
+        // 게임 맵으로 갈 때는 인트로를, 경기가 끝나 로비로 돌아갈 때는(Ending이 있으면) 엔딩을 재생합니다.
+        const bool PlayEnding{Ending == "Hunter" || Ending == "Hider"};
+        if ((!PlayEnding && Target == mProject.GetMultiplayerLobbyScene()) ||mProject.GetAssets()->ResolvePath(Core::FilePath::FromUtf8(IntroScene), Missing).empty()) {
+            return false;
+        }
+
+        Core::FString Scene{};
+        Core::FString LocalMap{};
+        if (!PrepareNetworkScene(Offer, Scene, LocalMap, Error) || !Game::LoadRuntimeWorld(mEngine, mProject, IntroScene, Engine::ENetMode::Standalone, Error)) {
+            return false;
+        }
+        if (auto* Instance{mEngine.GetWorld()->GetGameInstance()}) {
+            ClearPreloadValues(*Instance);
+            Instance->SetSessionValue("CrowdGame.Nickname", mRoomBrowser.GetNickname());
+            Instance->SetSessionValue(PreloadSceneKey, Scene);
+            Instance->SetSessionValue(PreloadNetworkKey, "1");
+            if (PlayEnding) {
+                Instance->SetSessionValue(EndingKey, Ending);
+            }
+        }
+        mPreloadMap = LocalMap;
+        if (!mGameClient.SetWorld(mEngine.GetWorldHandle()) || !mEngine.GetWorld()->BeginPlay()) {
+            mPreloadMap.clear();
+            Error = "Cannot start the cinematic scene.";
+            return false;
+        }
+        mRoomBrowser.Close();
+        MACAW_LOG(LogGame, Log, "Playing the {} cinematic while '{}' loads.", PlayEnding ? "ending" : "intro", Scene);
+        return true;
+    }
+
+    bool Game::FGameApplication::UpdatePreload(Core::FString& Error) {
+        const Engine::FWorldContext* Context{mEngine.GetWorldContext(mEngine.GetWorldHandle())};
+        if (Context != nullptr && Context->IsLoadingScene() && mPreload != nullptr) {
+            // 장면 전환은 에셋 캐시를 비우므로 읽던 맵은 버립니다(시네마틱 도중 다른 씬으로 나간 경우).
+            CancelPreload();
+        }
+        Engine::UWorld* World{Context != nullptr && !Context->IsLoadingScene() ? Context->GetWorld() : nullptr};
+        Engine::UGameInstance* Instance{World != nullptr ? World->GetGameInstance() : nullptr};
+        if (Instance == nullptr) {
+            return true;
+        }
+
+        if (mPreload == nullptr) {
+            Core::FString Scene{};
+            if (!Instance->TryGetSessionValue(PreloadSceneKey, Scene) || Scene.empty()) {
+                return true;
+            }
+            Instance->RemoveSessionValue(PreloadSceneKey);
+            Instance->RemoveSessionValue(PreloadReadyKey);
+            Instance->RemoveSessionValue(PreloadErrorKey);
+
+            Asset::FAssetManager* Assets{mProject.GetAssets()};
+            Core::FString StartError{};
+            const std::filesystem::path Path{Assets->ResolvePath(Core::FilePath::FromUtf8(Scene), StartError)};
+            auto Job{std::make_unique<Engine::FSceneLoadJob>()};
+            if (Path.empty() || !Job->Start(Path, &mProject, Assets, &mEngine.GetPhysicsRuntime(), &mEngine.GetClothingSystem(), Engine::EWorldType::Game)) {
+                Error = Path.empty() ? StartError : Job->GetError();
+                Instance->SetSessionValue(PreloadErrorKey, Error);
+                MACAW_LOG(LogGame, Warning, "Cannot preload '{}'. {}", Scene, Error);
+                return mPreloadMap.empty();
+            }
+            mPreload = std::move(Job);
+            mPreloadScene = Scene;
+            MACAW_LOG(LogGame, Log, "Preloading '{}' behind the cinematic.", Scene);
+        }
+
+        mPreload->Step(PreloadBudgetMilliseconds);
+        Instance->SetSessionValue(PreloadProgressKey, std::format("{:.3f}", mPreload->GetProgress()));
+        if (mPreload->HasFailed()) {
+            Error = mPreload->GetError();
+            Instance->SetSessionValue(PreloadErrorKey, Error);
+            MACAW_LOG(LogGame, Warning, "Cannot preload '{}'. {}", mPreloadScene, Error);
+            mPreload.reset();
+            return mPreloadMap.empty();
+        }
+        if (!mPreload->IsReady()) {
+            return true;
+        }
+        Instance->SetSessionValue(PreloadReadyKey, "1");
+        if (Core::FString Commit{}; !Instance->TryGetSessionValue(PreloadCommitKey, Commit) || Commit != "1") {
+            return true;
+        }
+
+        std::unique_ptr<Engine::FWorldContext> Loaded{mPreload->TakeContext()};
+        mPreload.reset();
+        const Core::FString Scene{std::exchange(mPreloadScene, {})};
+        const Core::FString LocalMap{std::exchange(mPreloadMap, {})};
+        ClearPreloadValues(*Instance);
+        mPlatform.ReleaseMouseCapture();
+
+        if (LocalMap.empty()) {
+            // 싱글: 같은 게임 인스턴스에 장착하므로 로비에서 고른 설정(세션 값)이 그대로 남습니다.
+            if (!mEngine.AdoptPreloadedScene(std::move(Loaded), Scene, Error) || !mGameClient.SetWorld(mEngine.GetWorldHandle())) {
+                if (Error.empty()) {
+                    Error = "Cannot connect the new game scene.";
+                }
+                return false;
+            }
+            MACAW_LOG(LogGame, Log, "Game world started from preloaded '{}'.", Scene);
+            return true;
+        }
+
+        // 멀티: 시네마틱 월드를 지우고 다 읽은 맵을 클라이언트 월드로 붙인 뒤 서버에 Ready를 보냅니다.
+        if (Loaded == nullptr || !Loaded->SetNetMode(Engine::ENetMode::Client)) {
+            Error = "Cannot initialize the preloaded world network mode.";
+            return false;
+        }
+        Loaded->GetTransitionState().mCurrentScenePath = Scene;
+        ClearGameWorld();
+        if (!mEngine.ReplaceWorld(std::move(Loaded))) {
+            Error = "Cannot start the preloaded game world.";
+            return false;
+        }
+        return JoinNetworkScene(Scene, LocalMap, Error);
+    }
+
+    bool Game::FGameApplication::IsCinematicLoading(Engine::UWorld& World) {
+        // 시네마틱 씬은 연출 액터로 알아봅니다. 다른 월드는 바뀔 때만 찾고, 시네마틱 월드는 작아서 매번 다시 확인합니다.
+        if (mCheckedWorld != &World || mIsCinematicWorld) {
+            mCheckedWorld = &World;
+            mIsCinematicWorld = World.FindActor("Cinematic Director") != nullptr;
+        }
+        Core::FString Ready{};
+        const auto* Instance{World.GetGameInstance()};
+        if (Instance == nullptr || !mIsCinematicWorld || (Instance->TryGetSessionValue(CinematicReadyKey, Ready) && Ready == "1")) {
+            mCinematicWaitStart.reset();
+            return false;
+        }
+        const auto Now{std::chrono::steady_clock::now()};
+        if (!mCinematicWaitStart) {
+            mCinematicWaitStart = Now;
+        }
+        // 월드는 메시 충돌 데이터를 다 읽을 때까지 진행하지 않아 스크립트도 늦게 시작합니다. 그래도 알리지 못하면(오류 등) 1분 뒤에는 그대로 보여 줍니다.
+        return Now - *mCinematicWaitStart < std::chrono::seconds{60};
+    }
+
+    void Game::FGameApplication::CancelPreload() {
+        if (mPreload != nullptr) {
+            mPreload->Cancel();
+            mPreload.reset();
+        }
+        mPreloadScene.clear();
+        mPreloadMap.clear();
+    }
+
     void Game::FGameApplication::ClearGameWorld() {
         mPlatform.ReleaseMouseCapture();
         mGameClient.SetWorld({});
@@ -659,6 +868,7 @@ namespace Game {
     }
 
     void Game::FGameApplication::LeaveRoom(Core::FString Reason) {
+        CancelPreload();
         ResetRoomConnection();
         ClearGameWorld();
         mRoomBrowser.ShowServer();
@@ -838,6 +1048,7 @@ namespace Game {
      * @brief 메시지 처리기, 뷰포트, 엔진, 렌더러와 창을 역순으로 정리합니다.
      */
     void Game::FGameApplication::Shutdown() {
+        CancelPreload();
         mServerConnection.reset();
         mPlatform.GetInput().SetGameInputEnabled(false);
         mViewport.reset();

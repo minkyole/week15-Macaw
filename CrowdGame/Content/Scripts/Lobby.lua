@@ -33,6 +33,9 @@ for Bots = 0, 6 do
     table.insert(Options[6].Values, {Value = tostring(Bots), Text = Bots .. "명"})
 end
 
+-- 게임 시작 전에 재생할 인트로 시네마틱 씬입니다. nil이면 바로 게임 맵을 엽니다.
+local IntroScene = "Maps/Cinematic.masset"
+
 local Gold = {0.86, 0.71, 0.40, 1}
 local Cream = {0.97, 0.92, 0.82, 1}
 local Dim = {0.72, 0.66, 0.56, 1}
@@ -315,6 +318,7 @@ local function NearestStation()
 end
 
 function BeginPlay()
+    World.SetSessionValue("Macaw.Intro.Played", "") -- 새 게임마다 인트로를 다시 봅니다(CinematicDirector.lua).
     if IsClient then
         if not World.FindActor("Lobby_Settings") then return end  -- 로비 맵이 아니면 아무것도 하지 않습니다.
         -- 멀티에서는 역할과 봇 하이더를 고르지 않습니다(서버가 역할을 나눔). 앞의 네 항목은 서버 설정과 순서가 같습니다.
@@ -351,7 +355,21 @@ function Tick(DeltaTime)
         Starting = Starting - DeltaTime
         if Starting <= 0 then
             Starting = math.huge
-            if not World.OpenScene(Options[1].Values[Options[1].Index].Value) then
+            local Target = Options[1].Values[Options[1].Index].Value
+            -- 싱글은 인트로 시네마틱 씬을 먼저 띄우고, 그동안 앱이 게임 맵을 뒤에서 읽습니다(CinematicDirector.lua).
+            -- 멀티는 서버가 맵을 옮길 때 앱이 같은 씬을 띄웁니다.
+            local Opened = false
+            if World.GetNetMode() == "Standalone" and IntroScene then
+                World.SetSessionValue("Macaw.Preload.Scene", Target)
+                World.SetSessionValue("Macaw.Cinematic.Target", Target)
+                World.SetSessionValue("Macaw.Cinematic.Ready", "") -- 시네마틱 씬이 에셋을 다 읽을 때까지 앱이 로딩 화면을 보여 줌
+                Opened = (World.RequestLevelTransitionWithLoadingScreen and World.RequestLevelTransitionWithLoadingScreen(IntroScene)) or World.OpenScene(IntroScene) -- 로딩창부터 띄우고 씬을 읽음
+                if not Opened then
+                    World.SetSessionValue("Macaw.Preload.Scene", "")
+                    World.SetSessionValue("Macaw.Cinematic.Target", "")
+                end
+            end
+            if not Opened and not World.OpenScene(Target) then
                 Starting = nil
                 ErrorMessage = "맵을 불러오지 못했어요. 설정을 확인하고 다시 시도하세요."
             end
