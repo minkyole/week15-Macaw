@@ -718,6 +718,18 @@ namespace Engine {
 		return mStreamingLevels;
 	}
 
+	void Engine::UWorld::RegisterCapsule(Engine::UCapsuleComponent& Capsule) {
+		mRegisteredCapsules.push_back(&Capsule);
+	}
+
+	void Engine::UWorld::UnregisterCapsule(Engine::UCapsuleComponent& Capsule) {
+		std::erase(mRegisteredCapsules, &Capsule);
+	}
+
+	std::span<Engine::UCapsuleComponent* const> Engine::UWorld::GetRegisteredCapsules() const {
+		return mRegisteredCapsules;
+	}
+
 	Core::TArray<Engine::ULevel*> Engine::UWorld::GetActiveLevels() const {
 		Core::TArray<Engine::ULevel*> Levels{};
 		Levels.reserve((mPersistentLevel != nullptr ? 1u : 0u) + mStreamingLevels.size());

@@ -65,6 +65,8 @@ namespace Engine {
     class AStaticMeshActor;
     class UCameraComponent;
     class UPrimitiveComponent;
+    class UCapsuleComponent;
+    class UPathFollowingComponent;
     class APlayerCameraManager;
     class AGameMode;
     class APlayerController;
@@ -561,11 +563,17 @@ namespace Engine {
          * @brief 프리미티브가 렌더 상태 등록과 해제를 전달 범위로 보호하도록 허용합니다.
          */
         friend class UPrimitiveComponent;
+        friend class UCapsuleComponent;
+        friend class UPathFollowingComponent;
 
         /**
          * @brief 레벨이 액터 추가와 제거를 월드 생명주기에 연결하도록 허용합니다.
          */
         friend class ULevel;
+
+        void RegisterCapsule(Engine::UCapsuleComponent& Capsule);
+        void UnregisterCapsule(Engine::UCapsuleComponent& Capsule);
+        std::span<Engine::UCapsuleComponent* const> GetRegisteredCapsules() const;
 
         void BuildRaycastNode(Uint32 NodeIndex, Uint32 Parent, Uint32 First, Uint32 Count) const;
         void RefitRaycastLeaf(Uint32 NodeIndex) const;
@@ -717,6 +725,8 @@ namespace Engine {
         bool mSkipStartupCollisionWait{};
 
         std::unique_ptr<Engine::FLuaRuntime> mLuaRuntime{};
+
+        Core::TArray<Engine::UCapsuleComponent*> mRegisteredCapsules{};
 
         /**
          * @brief 월드가 소유한 영속 레벨입니다.
