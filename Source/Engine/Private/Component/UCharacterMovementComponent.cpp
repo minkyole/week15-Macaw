@@ -91,6 +91,13 @@ namespace Engine {
 		}
 
 		Engine::UWorld::FDispatchScope Scope{World};
+
+		// 폰이 아닌 액터(EnableActorRootMovement)는 폰 입력 버퍼가 없어 AddInputVector가 입력을 버리므로 그대로 씁니다.
+		if (GetPawnOwner() == nullptr) {
+			SimulateMove(StepTime, InputVector);
+			return;
+		}
+
 		AddInputVector(InputVector);
 		SimulateMove(StepTime, ConsumeInputVector());
 	}
