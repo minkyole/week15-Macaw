@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <fstream>
 #include <future>
@@ -1176,13 +1177,26 @@ namespace Asset {
             for (Uint32 Index{}; Index < Count && Archive.BeginObject(std::to_string(Index)); ++Index) {
                 Core::FString AssetPath{};
                 Core::FString GroupName{};
+                Asset::FMeshFoliageDensity Density{};
                 Archive.Serialize("Path", AssetPath);
                 Archive.Serialize("Group", GroupName);
+
+                if (Archive.HasField("FoliageDensity") && Archive.BeginObject("FoliageDensity")) {
+                    Archive.Serialize("FullDistance", Density.mFullDistance);
+                    Archive.Serialize("HalfDistance", Density.mHalfDistance);
+                    Archive.Serialize("CullDistance", Density.mCullDistance);
+                    Archive.EndObject();
+
+                    if (!(Density.mFullDistance >= 0.0f && Density.mFullDistance < Density.mHalfDistance && Density.mHalfDistance < Density.mCullDistance && std::isfinite(Density.mCullDistance * Density.mCullDistance))) {
+                        Archive.SetError("Invalid foliage density distances: " + AssetPath);
+                    }
+                }
+
                 Archive.EndObject();
 
                 const auto Group{Asset::FindMeshLodGroup(GroupName)};
                 const Core::FString Key{GetAssetLookupKey(Core::FilePath::FromUtf8(AssetPath))};
-                if (!Group.has_value() || Key.empty() || !Key.ends_with(".masset") || !mProjectMeshLodGroups.emplace(Key, *Group).second) {
+                if (!Group.has_value() || Key.empty() || !Key.ends_with(".masset") || !mProjectMeshSettings.emplace(Key, FProjectMeshSettings{*Group, Density}).second) {
                     Archive.SetError("Invalid or duplicate LOD group assignment: " + AssetPath);
                 }
             }
@@ -1191,15 +1205,15 @@ namespace Asset {
         }
 
         if (Archive.HasError()) {
-            mProjectMeshLodGroups.clear();
+            mProjectMeshSettings.clear();
             Core::ErrorHandler::Report("Asset", "MeshLODGroups.json: " + Archive.GetError(), Core::ErrorHandler::EErrorLevel::Warning);
         }
     }
 
-    Asset::EMeshLodGroup Asset::FAssetManager::FindProjectMeshLodGroup(const Core::FString& Key) const {
-        const auto Found{mProjectMeshLodGroups.find(Key)};
+    Asset::FAssetManager::FProjectMeshSettings Asset::FAssetManager::FindProjectMeshSettings(const Core::FString& Key) const {
+        const auto Found{mProjectMeshSettings.find(Key)};
 
-        return Found != mProjectMeshLodGroups.end() ? Found->second : Asset::EMeshLodGroup::Auto;
+        return Found != mProjectMeshSettings.end() ? Found->second : FProjectMeshSettings{Asset::EMeshLodGroup::Auto};
     }
 
     /**
@@ -2282,7 +2296,9 @@ namespace Asset {
             return nullptr;
         }
 
-        Mesh->ConfigureLodGroup(FindProjectMeshLodGroup(Key), LodGroup);
+        const FProjectMeshSettings Settings{FindProjectMeshSettings(Key)};
+        Mesh->ConfigureLodGroup(Settings.mGroup, LodGroup);
+        Mesh->SetFoliageDensity(Settings.mFoliageDensity);
         Asset::UStaticMesh* Result{Mesh.get()};
 
         Mesh->SetName(Core::FilePath::ToUtf8(ResolvedPath.stem()));
@@ -2370,7 +2386,7 @@ namespace Asset {
             return nullptr;
         }
 
-        Mesh->GetGeometry()->ConfigureLodGroup(FindProjectMeshLodGroup(Key), LodGroup);
+        Mesh->GetGeometry()->ConfigureLodGroup(FindProjectMeshSettings(Key).mGroup, LodGroup);
         Asset::USkeletalMesh* Result{Mesh.get()};
 
         Mesh->SetName(Core::FilePath::ToUtf8(ResolvedPath.stem()));

@@ -540,7 +540,7 @@ namespace Renderer {
         mActiveVisibility = nullptr;
 
         if (!PhysicsBodies && mViewVisibility != nullptr) {
-            mViewVisibility->Build(*Scene, Family.mView.mViewProjection);
+            mViewVisibility->Build(*Scene, Family);
             mActiveVisibility = mViewVisibility.get();
         }
 

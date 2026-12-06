@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Asset/FAssetFile.h"
+#include "Asset/FMeshFoliageDensity.h"
 #include "Asset/Import/FAssetImportOption.h"
 #include "Core/Types.h"
 #include "Core/GuidHash.h"
@@ -123,6 +124,11 @@ namespace Asset {
         struct FResolvedLoadPath {
             std::filesystem::path mPath{};
             Core::FString mKey{};
+        };
+
+        struct FProjectMeshSettings {
+            Asset::EMeshLodGroup mGroup{};
+            Asset::FMeshFoliageDensity mFoliageDensity{};
         };
 
     public:
@@ -585,7 +591,7 @@ namespace Asset {
 
         Core::FString GetAssetLookupKey(const std::filesystem::path& Path) const;
         void LoadProjectMeshLodGroups();
-        Asset::EMeshLodGroup FindProjectMeshLodGroup(const Core::FString& Key) const;
+        Asset::FAssetManager::FProjectMeshSettings FindProjectMeshSettings(const Core::FString& Key) const;
         CoreUObject::UObject* FindLoadedAsset(const Core::FString& Path, const CoreUObject::UClass* ExpectedClass) const;
         CoreUObject::UObject* FindLoadedAsset(const std::filesystem::path& Path, const CoreUObject::UClass* ExpectedClass) const;
         CoreUObject::UObject* FindLoadedAssetByKey(const Core::FString& Key, const CoreUObject::UClass* ExpectedClass) const;
@@ -633,7 +639,7 @@ namespace Asset {
          * @brief 에셋 접근을 제한하는 프로젝트 콘텐츠 폴더의 절대 경로입니다.
          */
         std::filesystem::path mContentRoot{};
-        Core::TMap<Core::FString, Asset::EMeshLodGroup> mProjectMeshLodGroups{};
+        Core::TMap<Core::FString, Asset::FAssetManager::FProjectMeshSettings> mProjectMeshSettings{};
         std::filesystem::path mEngineContentRoot{};
         std::filesystem::path mEngineShaderRoot{};
         std::function<void(const std::filesystem::path&, Asset::EAssetType)> mAssetSaved{};

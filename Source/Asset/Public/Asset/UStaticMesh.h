@@ -10,6 +10,7 @@
 #include "Core/FRevision.h"
 #include "CoreUObject/UObject.h"
 #include "Asset/FMeshData.h"
+#include "Asset/FMeshFoliageDensity.h"
 #include "Asset/FMeshSimplifier.h"
 #include "RenderCore/TIndexBuffer.h"
 #include "RenderCore/TShaderVertexBuffer.h"
@@ -209,6 +210,9 @@ namespace Asset {
         std::optional<Asset::EMeshLodGroup> GetLodGroupOverride() const;
         void ConfigureLodGroup(Asset::EMeshLodGroup DefaultGroup, std::optional<Asset::EMeshLodGroup> Override);
         void SetLodGroupOverride(std::optional<Asset::EMeshLodGroup> Override);
+
+        const Asset::FMeshFoliageDensity& GetFoliageDensity() const;
+        void SetFoliageDensity(const Asset::FMeshFoliageDensity& Density);
 
         /**
          * @brief LOD가 원래 표면에서 가장 멀리 벗어난 거리를 반환합니다.
@@ -410,6 +414,7 @@ namespace Asset {
         bool mGeneratedLodsEnabled{true};
         Asset::EMeshLodGroup mDefaultLodGroup{Asset::EMeshLodGroup::Auto};
         std::optional<Asset::EMeshLodGroup> mLodGroupOverride{};
+        Asset::FMeshFoliageDensity mFoliageDensity{};
         Core::FRevision mLodGroupRevision{};
 
         /**
