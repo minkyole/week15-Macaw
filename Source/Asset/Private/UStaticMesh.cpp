@@ -342,8 +342,8 @@ namespace Asset {
         }
 
         Uint32 IndexCount{};
-        for (const auto& Range : mLods[Lod].mSubMeshRanges) {
-            IndexCount += Range[1];
+        for (const Asset::FStaticMeshLodSection& Section : mLods[Lod].mSections) {
+            IndexCount += Section.mIndexCount;
         }
 
         return IndexCount / 3;
@@ -404,13 +404,19 @@ namespace Asset {
      * @brief LOD에서 서브메시가 그릴 인덱스 구간을 반환합니다.
      */
     Core::TStaticArray<Uint32, 2> Asset::UStaticMesh::GetLodSubMeshRange(Index_t Lod, Index_t SubMeshIndex) const {
-        if (Lod < mLods.size() && SubMeshIndex < mLods[Lod].mSubMeshRanges.size()) {
-            return mLods[Lod].mSubMeshRanges[SubMeshIndex];
+        const std::span<const Asset::FStaticMeshLodSection> Sections{GetLodSections(Lod)};
+        if (SubMeshIndex < Sections.size()) {
+            const Asset::FStaticMeshLodSection& Section{Sections[SubMeshIndex]};
+            return {Section.mFirstIndex, Section.mIndexCount};
         }
 
         const Asset::FSubMesh& SubMesh{mMeshData.GetSubMeshes()[SubMeshIndex]};
 
         return {static_cast<Uint32>(SubMesh.GetFirstIndex()), SubMesh.GetIndexCount()};
+    }
+
+    std::span<const Asset::FStaticMeshLodSection> Asset::UStaticMesh::GetLodSections(Index_t Lod) const {
+        return Lod < mLods.size() ? std::span<const Asset::FStaticMeshLodSection>{mLods[Lod].mSections} : std::span<const Asset::FStaticMeshLodSection>{};
     }
 
     /**
@@ -449,10 +455,12 @@ namespace Asset {
         const auto Start{std::chrono::steady_clock::now()};
 
         const auto& SubMeshes{mMeshData.GetSubMeshes()};
-        Core::TArray<FMeshLod> Lods(1);
+        Core::TArray<FMeshLod> Lods{};
+        Lods.emplace_back();
+        Lods.front().mSections.reserve(SubMeshes.size());
 
         for (const Asset::FSubMesh& SubMesh : SubMeshes) {
-            Lods[0].mSubMeshRanges.push_back({static_cast<Uint32>(SubMesh.GetFirstIndex()), SubMesh.GetIndexCount()});
+            Lods.front().mSections.push_back({SubMesh.GetMaterialIndex(), static_cast<Uint32>(SubMesh.GetFirstIndex()), SubMesh.GetIndexCount()});
         }
 
         const std::size_t OriginalTriangles{mMeshData.GetIndices().size() / 3};
@@ -483,9 +491,10 @@ namespace Asset {
             FMeshLod Lod{};
             float LevelError{};
             std::size_t PreviousIndices{};
+            Lod.mSections.reserve(Previous.mSections.size());
 
-            for (const Core::TStaticArray<Uint32, 2>& Range : Previous.mSubMeshRanges) {
-                const Core::TArray<Uint32> Source(Indices.begin() + Range[0], Indices.begin() + Range[0] + Range[1]);
+            for (const Asset::FStaticMeshLodSection& Section : Previous.mSections) {
+                const Core::TArray<Uint32> Source{Indices.begin() + Section.mFirstIndex, Indices.begin() + Section.mFirstIndex + Section.mIndexCount};
                 PreviousIndices += Source.size();
 
                 Asset::FMeshSimplifyResult Simplified{};
@@ -497,7 +506,7 @@ namespace Asset {
                     Simplified.mIndices = Source;
                 }
 
-                Lod.mSubMeshRanges.push_back({static_cast<Uint32>(Indices.size()), static_cast<Uint32>(Simplified.mIndices.size())});
+                Lod.mSections.push_back({Section.mMaterialIndex, static_cast<Uint32>(Indices.size()), static_cast<Uint32>(Simplified.mIndices.size())});
                 Indices.insert(Indices.end(), Simplified.mIndices.begin(), Simplified.mIndices.end());
                 LevelError = std::max(LevelError, Simplified.mError);
             }

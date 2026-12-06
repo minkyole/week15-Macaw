@@ -9,6 +9,7 @@
 #include "CoreUObject/TObjectRef.h"
 
 #include "Core/Types.h"
+#include "Core/Math/FRay.h"
 #include "Engine/Component/UMeshComponent.h"
 #include "Engine/Animation/UAnimInstance.h"
 #include "Engine/FSkeletalMeshPose.h"
@@ -97,10 +98,28 @@ namespace Engine {
 
         /**
          * @brief 현재 변형 위치와 경계를 가진 CPU 형상을 반환합니다.
+         * @details 애니메이션·랙돌 포즈가 바뀐 뒤 처음 부를 때 모든 정점을 다시 스키닝하므로 비쌉니다. 광선 검사는 RaycastPose를 씁니다.
          * @return 피킹용 형상입니다.
          */
         const Asset::FMeshData& GetMeshData() const override;
         FBox GetWorldBounds() const override;
+
+        /**
+         * @brief 현재 포즈의 정점과 물리 에셋 바디를 모두 감싸는 월드 경계를 정점 스키닝 없이 구합니다.
+         * @details 포즈와 월드 행렬이 그대로면 이전 값을 쓰므로 한 프레임 안의 반복 호출이 싸며, 렌더 경계와 레이캐스트 후보 선별이 함께 씁니다.
+         * @return RaycastPose가 맞힐 수 있는 모든 곳을 포함하는 월드 경계입니다.
+         */
+        FBox GetPoseWorldBounds() const;
+
+        /**
+         * @brief 월드 광선이 현재 포즈와 처음 만나는 거리를 찾습니다.
+         * @details 언리얼처럼 물리 에셋 바디를 현재 본 위치에 두고 검사하며, 물리 에셋이 없으면 현재 포즈로 스키닝한 삼각형을 검사합니다.
+         * @param[in] Ray 정규화한 방향을 가진 월드 광선입니다.
+         * @param[in,out] Distance 검사할 최대 거리이며, 더 가까운 교차를 찾으면 그 거리로 바뀝니다.
+         * @param[in] IncludeEnd 최대 거리와 정확히 같은 교차도 인정할지 여부입니다.
+         * @return Distance보다 가까운 교차를 찾았으면 true입니다.
+         */
+        bool RaycastPose(const FRay& Ray, float& Distance, bool IncludeEnd) const;
 
         /**
          * @brief 프로젝트 상대 에셋 경로를 반환합니다.
@@ -811,6 +830,14 @@ namespace Engine {
          */
         UPROPERTY(Serialize, SerializeLate, Name = "BoneLocalTransforms", Getter = GetSerializedPose, Setter = SetSerializedPose, Array)
         Engine::FSkeletalMeshPose mPose{};
+
+        /**
+         * @brief GetPoseWorldBounds가 마지막으로 계산한 경계와 그때의 포즈 개정·월드 행렬·물리 에셋입니다.
+         */
+        mutable FBox mPoseWorldBounds{};
+        mutable Core::FRevision mPoseWorldBoundsRevision{};
+        mutable FMatrix mPoseWorldBoundsMatrix{};
+        mutable const PhysicsRuntime::UPhysicsAsset* mPoseWorldBoundsPhysicsAsset{};
 
         bool mRagdollEnabled{};
         Uint32 mArticulatedCollisionGroup{};

@@ -575,6 +575,21 @@ local function MoveHorizontal(Delta)
     SlideMove(Delta, Hit)
 end
 
+-- 캡슐 반 높이입니다. 캡슐이 없으면 기본 캐릭터 크기 0.9m를 씁니다.
+local function CapsuleHalfHeight()
+    if State.mCapsuleHalfHeight == nil then
+        local Capsule = Actor:GetComponentByClass("UCapsuleComponent")
+        State.mCapsuleHalfHeight = Capsule and Capsule:GetCapsuleHalfHeight() or 0.9
+    end
+    return State.mCapsuleHalfHeight
+end
+
+-- 캡슐 중심에서 아래로 쏴서 발밑 StepHeight 안에 바닥이 있는지 봅니다.
+-- 언리얼 CharacterMovementComponent::ComputeFloorDist도 바닥 스윕이 걷기 불가 면에 맞으면 같은 라인 트레이스로 한 번 더 확인합니다.
+local function HasFloorBelow()
+    return World.Raycast(Actor:GetActorLocation(), UnitZ * -1, Actor, CapsuleHalfHeight() + Settings.StepHeight).IsHit
+end
+
 local function MoveVertical(VerticalDistance)
     if VerticalDistance > 0 then
         local _, Ceiling = Actor:AddActorWorldOffset(UnitZ * VerticalDistance, true)
@@ -591,6 +606,13 @@ local function MoveVertical(VerticalDistance)
 
     if Floor.BlockingHit and Floor.Normal.z >= Settings.WalkableFloorZ then
         State.mGrounded = true
+        State.mVerticalSpeed = 0
+        return
+    end
+
+    -- 걷던 중 바닥 스윕이 턱 옆면·모서리처럼 가파른 면에 먼저 닿으면, 발밑에 바닥이 있는 한 계속 걷는 것으로 봅니다.
+    -- 그러지 않으면 평지를 걷다가 턱을 스칠 때마다 높이 변화 없이 공중 판정이 되어 점프 애니메이션이 켜집니다.
+    if State.mGrounded and Floor.BlockingHit and HasFloorBelow() then
         State.mVerticalSpeed = 0
         return
     end
@@ -1040,7 +1062,7 @@ local function HunterInput()
             Flash("탄약이 없어요")
         else
             local Origin, Direction = Aim()
-            local Hit = World.Raycast(Origin, Direction, Actor)
+            local Hit = Game.TraceShot(State.mEntry, Origin, Direction)
             local Target = Game.RequestShoot(State.mEntry, Origin, Direction)
             FireShot(Origin, Direction, Hit.IsHit and Hit.Distance or nil)
             if Target and Target.Role == "Hider" then

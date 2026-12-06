@@ -10,7 +10,10 @@
 
 #include "FMeshPass.h"
 
+#include <span>
+
 namespace Asset {
+    struct FStaticMeshLodSection;
     class UMaterial;
 }
 
@@ -25,6 +28,12 @@ namespace Renderer {
     class FOpaqueMeshPass final : public Renderer::FMeshPass {
     public:
         using Renderer::FMeshPass::FMeshPass;
+
+    private:
+        struct FPreparedMaterial {
+            float mPixels{};
+            Core::TStaticArray<Renderer::FMaterialPipeline*, 2> mStaticPipelines{};
+        };
 
     public:
         /**
@@ -58,14 +67,15 @@ namespace Renderer {
          */
         void AddCommands(const Renderer::FScenePrimitive& Primitive, Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family, Core::TArray<Renderer::FMeshDrawCommand>& Commands, const Engine::FParticleMeshBatch* ParticleBatch) override;
 
-        bool PrepareMaterial(Asset::UMaterial& Material, float TexturePixels);
+        void AddStaticCommands(const Renderer::FScenePrimitive& Primitive, Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family, Core::TArray<Renderer::FMeshDrawCommand>& Commands, std::span<const Asset::FStaticMeshLodSection> Sections, bool ReceiveShadows, float TexturePixels);
+        FPreparedMaterial* PrepareMaterial(Asset::UMaterial& Material, float TexturePixels);
 
     private:
         /**
          * @brief 머티리얼이 없거나 준비에 실패한 SubMesh가 쓰는 기본 머티리얼입니다.
          */
         CoreUObject::TObjectRef<Asset::UMaterial> mDefaultMaterial{};
-        Core::TMap<const Asset::UMaterial*, float> mPreparedMaterialPixels{};
+        Core::TMap<const Asset::UMaterial*, FPreparedMaterial> mPreparedMaterials{};
     };
 
 }
