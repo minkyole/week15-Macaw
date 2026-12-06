@@ -9,10 +9,10 @@ local GetUpLeft, GetUpStarted = 0, false
 local Idle = "Animations/ActionAdventure/idle.masset"
 local Walk = "Animations/ActionAdventure/walking.masset"
 
-local function Play(Path, Loop, Phase)
+local function Play(Path, Loop, Phase, Immediate)
     Path = Town.AnimationFor(Entry, Path)
     if LastAnimation == Path and LastPhase == Phase and LastLoop == Loop then return end
-    if Mesh.BeginAnimationBlend then Mesh:BeginAnimationBlend(0.18) end
+    if not Immediate and Mesh.BeginAnimationBlend then Mesh:BeginAnimationBlend(0.18) end
     assert(Mesh:PlayAnimation(Path, Loop ~= false, 1), "Cannot play test animation: " .. Path)
     LastAnimation = Path
     LastPhase, LastLoop = Phase, Loop
@@ -36,6 +36,10 @@ local function Initialize()
     Tree = Tree or assert(Actor:StartPatrolStateTree(Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0)))
     assert(Tree:StartResidentRoutine(), "Cannot start resident StateTree")
     Entry.WesternTree = Tree
+    Entry.OnFacilityTaken = function()
+        ActionStarted = false
+        Play(Idle, true, nil, true)
+    end
     Entry.OnMistakenShot = function()
         if AngryLeft > 0 then return end
         AngryLeft, AngryStarted = Shared.Config.NpcAngryTime, false

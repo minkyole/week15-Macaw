@@ -8,15 +8,13 @@ local Initialized, NextAttempt = false, 0
 local SpeechFacilityId, GunfightFacilityId
 local AngryLeft, AngryStarted = 0, false
 local GetUpLeft, GetUpStarted = 0, false
--- 경로를 다시 찾으며 멈춰 있는 동안 쓰는 대기 동작입니다. idle.masset은 머리를 최대 159° 돌리며 두리번거리므로,
--- 머리 회전 3° 이내로 가만히 서 있는 idle (2)를 씁니다(발 높이는 같습니다).
-local Idle = "Animations/ActionAdventure/idle (2).masset"
+local Idle = "Animations/ActionAdventure/idle.masset"
 local Walk = "Animations/ActionAdventure/walking.masset"
 
-local function Play(Path, Loop, Phase)
+local function Play(Path, Loop, Phase, Immediate)
     Path = Town.AnimationFor(Entry, Path)
     if LastAnimation == Path and LastPhase == Phase and LastLoop == Loop then return end
-    if Mesh.BeginAnimationBlend then Mesh:BeginAnimationBlend(0.18) end
+    if not Immediate and Mesh.BeginAnimationBlend then Mesh:BeginAnimationBlend(0.18) end
     assert(Mesh:PlayAnimation(Path, Loop ~= false, 1), "Cannot play western animation: " .. Path)
     LastAnimation = Path
     LastPhase, LastLoop = Phase, Loop
@@ -52,6 +50,10 @@ local function Initialize()
         if Movement then Movement:ConfigureCharacterMovement(Shared.Config.CharacterMovement) end
     end
     Entry.WesternTree = Tree
+    Entry.OnFacilityTaken = function()
+        ActionStarted = false
+        Play(Idle, true, nil, true)
+    end
     Entry.OnMistakenShot = function()
         if AngryLeft > 0 then return end
         AngryLeft, AngryStarted = Shared.Config.NpcAngryTime, false

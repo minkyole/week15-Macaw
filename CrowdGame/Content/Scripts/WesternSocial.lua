@@ -287,10 +287,13 @@ local function Free(Entry)
         and not (Job and Job.Started)
 end
 
-local function NearestPartners(Leader, Position, Count)
+local function NearestPartners(Leader, Position, Count, ReplacedSession)
     local Candidates = {}
     for _, Entry in ipairs(Town.Residents) do
-        if Entry ~= Leader and Free(Entry) then
+        local Member = Entry.WesternSocial
+        local CanRejoin = ReplacedSession and Member and Member.Session == ReplacedSession
+            and not Member.Detached and Entry.Kind == "NPC" and Alive(Entry)
+        if Entry ~= Leader and (Free(Entry) or CanRejoin) then
             Candidates[#Candidates + 1] = Entry
         end
     end
@@ -375,14 +378,31 @@ local function EndSession(Session, Cancelled, Reason)
     if not Cancelled then After(Session) end
 end
 
-local function Invite(Leader, Base, Config, Dispatched)
+local function Invite(Leader, Base, Config, Dispatched, PlayerRequested)
     local Status = Town.FacilityStatus(Base)
-    if Base.User and Base.User ~= Leader or Base.ReservedFor and Base.ReservedFor ~= Leader then
+    local CanTake = PlayerRequested and Town.CanPlayerTakeFacility(Leader, Base)
+    if not CanTake and (Base.User and Base.User ~= Leader or Base.ReservedFor and Base.ReservedFor ~= Leader) then
         return nil, Status
     end
-    if Config.Table and Social.TableSession then return nil, "TableBusy" end
-    local Partners = NearestPartners(Leader, Base.Position, #Config.Roles - 1)
+    local Holder = Base.ReservedFor or Base.User
+    local Member = CanTake and Holder and Holder.WesternSocial
+    local ReplacedSession = Member and Member.Session
+    if Config.Table and Social.TableSession and Social.TableSession ~= ReplacedSession then
+        return nil, "TableBusy"
+    end
+    local Partners = NearestPartners(Leader, Base.Position, #Config.Roles - 1, ReplacedSession)
     if #Partners < #Config.Roles - 1 then return nil, "PartnerUnavailable" end
+    if CanTake then
+        local ReturningPartners = {}
+        for _, Partner in ipairs(Partners) do
+            local Assignment = Partner.WesternSocial
+            if Assignment and Assignment.Session == ReplacedSession then
+                ReturningPartners[#ReturningPartners + 1] = Partner
+            end
+        end
+        Town.YieldFacilityToPlayer(Leader, Base)
+        for _, Partner in ipairs(ReturningPartners) do Partner.WesternRecovery = nil end
+    end
     Serial = Serial + 1
     local Session = {Id = Base.Id .. "_" .. Serial, Serial = Serial, Base = Base,
         Config = Config, Members = {}, Duration = 0, ArrivalDeadline = Town.Clock + 12,
@@ -439,15 +459,16 @@ function BeginPlay()
     Social = {TableDirty = true}
     Town.Social = Social
 
-    function Social.Select(Entry, Target)
+    function Social.Select(Entry, Target, PlayerRequested)
         if Entry.WesternRecovery then return Entry.WesternRecovery end
         if Entry.WesternSocial then return Entry.WesternSocial.Slot end
         local Route = Entry.WesternSocialRoute
         if Route and Route[1] then return Route[1] end
         if not Target then return nil end
         local Config = Configurations[Target.Id]
-        if Config then return Invite(Entry, Target, Config) end
-        if Target.Id == "Rest" and Target.User and Target.User ~= Entry then
+        if Config then return Invite(Entry, Target, Config, false, PlayerRequested) end
+        if Target.Id == "Rest" and Target.User and Target.User ~= Entry
+            and not (PlayerRequested and Town.CanPlayerTakeFacility(Entry, Target)) then
             Social.RestSpots = Social.RestSpots or {}
             for Index, Offset in ipairs({{0, 2}, {0, -2}, {-1.6, 0}}) do
                 local Spot = Social.RestSpots[Index]

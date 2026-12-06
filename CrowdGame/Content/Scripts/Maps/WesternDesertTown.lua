@@ -620,18 +620,7 @@ local AnimationCopies = {
         ["Animations/Farming/kneeling idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/kneeling idle.masset",
     },
 }
--- 리타깃 사본 중 다리가 펴진 채 저장된 앉기 클립(허벅지가 아래에서 약 18°, 정상 앉기는 약 96°)은
--- 골반 높이(0.515)가 같은 정상 앉기 클립으로 바꿔 재생합니다. 의자 높이 보정(SeatPelvis)은 그대로 맞습니다.
--- 기본 대기 idle.masset은 머리를 최대 159° 돌리며 두리번거리므로, 발 높이가 같고 머리 회전이 3° 이내인 idle (2)로 바꿉니다.
--- 경로 재탐색·통로 대기·줄 서기·대화 대기처럼 멈춰 있는 모든 대기가 이 함수를 거칩니다.
-local BrokenSeatClips = {
-    ["Animations/Mixamo/Sitting Idle.masset"] = "Animations/Mixamo/Sitting Talking.masset",
-    ["Animations/Mixamo/Cards.masset"] = "Animations/Mixamo/Sitting Talking.masset",
-    ["Animations/ActionAdventure/idle.masset"] = "Animations/ActionAdventure/idle (2).masset",
-}
-
 function Town.AnimationFor(Entry, Animation)
-    Animation = BrokenSeatClips[Animation] or Animation
     local Model = Entry and Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
     if Animation == "Animations/Mixamo/Shooting Pistol.masset" then
         return "TestScenes/WesternInteractionTest/ShootingAnimationsV1/" .. Model
@@ -839,17 +828,51 @@ function Town.FacilityStatus(Target)
     return Target.ReservedFor and "Approaching" or "Available"
 end
 
-function Town.Reserve(Entry, Target)
+local function CanYieldToPlayer(Owner, Entry)
+    if not Owner or Owner == Entry then return true end
+    local Member = Owner.WesternSocial
+    return Owner.Kind == "NPC" and not (Member and Member.Session.PlayerLed)
+end
+
+function Town.CanPlayerTakeFacility(Entry, Target)
+    return Entry.Kind == "Player" and CanYieldToPlayer(Target.User, Entry)
+        and CanYieldToPlayer(Target.ReservedFor, Entry)
+end
+
+function Town.YieldFacilityToPlayer(Entry, Target)
+    if not Town.CanPlayerTakeFacility(Entry, Target) then return end
+
+    for _, Owner in pairs({Target.User, Target.ReservedFor}) do
+        if Owner ~= Entry and (Owner == Target.User or Owner == Target.ReservedFor) then
+            local Job = Town.Jobs[Owner.Id]
+            local WasUsing = Owner == Target.User and Job and Job.Started
+            if Town.Social then Town.Social.CancelEntry(Owner, "플레이어 사용") end
+            -- A resident approaching a social slot may still be doing another job.
+            if Target.User == Owner then Town.Release(Owner) end
+            if Owner.WesternTree then
+                Owner.WesternTree:SetBlackboardBoolean(Town.Keys.ActionComplete, true)
+                Owner.WesternTree:SetBlackboardBoolean(Town.Keys.Interrupted, true)
+            end
+            if WasUsing then
+                Owner.WesternRecovery = nil
+                Shared.Game.YieldNpcFacility(Owner, Target.Position, Entry)
+            end
+        end
+    end
+end
+
+function Town.Reserve(Entry, Target, PlayerRequested)
     if Target and not Allowed(Entry, Target) then return false, "NotAllowed" end
     Town.FacilityStatus(Target)
     if Town.Social and not Entry.WesternRoamer then
-        local Selected, Reason = Town.Social.Select(Entry, Target)
+        local Selected, Reason = Town.Social.Select(Entry, Target, PlayerRequested)
         if not Selected then return false, Reason or "NoFacility" end
         Target = Selected
     end
     if not Target then return false, "NoFacility" end
     if not Allowed(Entry, Target) then return false, "NotAllowed" end
     local Status = Town.FacilityStatus(Target)
+    if PlayerRequested then Town.YieldFacilityToPlayer(Entry, Target) end
     if Target.ReservedFor and Target.ReservedFor ~= Entry then return false, "Approaching" end
     if Target.User and Target.User ~= Entry then return false, Status end
     local Current = Town.Jobs[Entry.Id]
@@ -1507,7 +1530,7 @@ function Town.PlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
     if WantsMove or BlockInput then return nil end
     if Input.WasPressed(Key.E) then
         local Target = Town.Nearest(Entry)
-        local Reserved, Reason = Town.Reserve(Entry, Target)
+        local Reserved, Reason = Town.Reserve(Entry, Target, true)
         if Reserved then return Town.Start(Entry) end
         local Reasons = {
             Occupied = "다른 주민이 동작 중입니다",
@@ -1685,7 +1708,9 @@ local function UpdateTown(DeltaTime)
         Prompt = ActiveJob.Facility.Kind == "SpeechAudience" and "[E] 청중에서 나오기" or "[E] 동작 취소"
     elseif Target then
         local Status = Town.FacilityStatus(Target)
-        if Status == "Occupied" then
+        if Town.CanPlayerTakeFacility(Entry, Target) then
+            Prompt = "[E] " .. Target.Label
+        elseif Status == "Occupied" then
             Prompt = Target.Label .. " · 동작 중"
         elseif Status == "Approaching" then
             Prompt = Target.Label .. " · 주민 접근 중"

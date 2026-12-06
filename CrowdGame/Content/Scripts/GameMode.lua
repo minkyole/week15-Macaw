@@ -650,13 +650,17 @@ end
 local function FindFacilitySlot(Entry, Location, Range)
     local Here = Location or Entry.Actor:GetActorLocation()
     local Best, BestFacility, BestDistance = nil, nil, Range or Config.FacilityRange
+    local BestFree = false
     for _, Facility in ipairs(Facilities) do
         for _, Slot in ipairs(Facility.Slots) do
             local Free = Slot.User == nil or Slot.User == Entry
                 or not IsAlive(Slot.User) or Slot.User.Facility ~= Slot
+            local CanTake = not Free and Entry.Kind == "Player" and Slot.User.Kind == "NPC"
             local D = Vector.new(Slot.Location.x - Here.x, Slot.Location.y - Here.y, 0):Length()
-            if Free and D < BestDistance then
+            local PreferFree = D == BestDistance and Best and Free and not BestFree
+            if (Free or CanTake) and (D < BestDistance or PreferFree) then
                 Best, BestFacility, BestDistance = Slot, Facility, D
+                BestFree = Free
             end
         end
     end
@@ -664,13 +668,57 @@ local function FindFacilitySlot(Entry, Location, Range)
     return Best, BestFacility
 end
 
--- 플레이어와 NPC 모두 빈자리를 점유하고, 시설에 저장된 위치·방향으로 정렬합니다.
+function Game.YieldNpcFacility(Npc, Position, Player)
+    local Actor = Npc.Actor
+    local Movement = Actor:GetComponentByClass("UCharacterMovementComponent")
+    if Movement then Movement:StopCharacterMovement() end
+    if Npc.OnFacilityTaken then Npc.OnFacilityTaken() end
+
+    local Start = Actor:GetActorLocation()
+    local PlayerLocation = Player.Actor:GetActorLocation()
+    local TowardPlayer = Vector.new(PlayerLocation.x - Position.x, PlayerLocation.y - Position.y, 0)
+    local DistanceToPlayer = TowardPlayer:Length()
+    local Forward = DistanceToPlayer > 0.05 and TowardPlayer * (1 / DistanceToPlayer) or Vector.new(1, 0, 0)
+    local Side = Vector.new(-Forward.y, Forward.x, 0)
+    local Center = Vector.new(Position.x, Position.y, Start.z)
+    for _, Direction in ipairs({Side, Side * -1, Forward * -1, Forward}) do
+        local Destination = Center + Direction * 0.95
+        local Offset = Destination - PlayerLocation
+        if Vector.new(Offset.x, Offset.y, 0):Length() >= 0.65 then
+            local Moved, Hit = Actor:SetActorLocation(Destination, true)
+            if Moved and not Hit.BlockingHit then return end
+            if Hit.StartPenetrating and World.TraceNavigation then
+                -- Seated poses can start with the capsule inside the furniture.
+                local Feet = Vector.new(Destination.x, Destination.y, Position.z)
+                local PlayerFeet = Vector.new(PlayerLocation.x, PlayerLocation.y, Position.z)
+                if World.TraceNavigation(PlayerFeet, Feet, 0.45) == 1 then
+                    Actor:SetActorLocation(Destination)
+                    local _, Probe = Actor:AddActorWorldOffset(Vector.new(0, 0, 0.03), true)
+                    if not Probe.BlockingHit then
+                        Actor:SetActorLocation(Destination)
+                        return
+                    end
+                end
+            end
+            Actor:SetActorLocation(Start)
+        end
+    end
+end
+
+-- 가장 가까운 자리를 선택하며, 플레이어는 주민이 사용 중인 자리도 넘겨받을 수 있습니다.
 -- Location.z는 발 위치이며 캐릭터 원점은 캡슐 중심입니다.
 function Game.TryUseFacility(Entry, Range)
     if IsDown(Entry) then return nil end
     local Best, BestFacility = FindFacilitySlot(Entry, nil, Range)
     if Best == nil then return nil end
 
+    local Previous = Best.User
+    local Displaced = Previous and Previous.Kind == "NPC" and Previous.Facility == Best
+        and Entry.Kind == "Player" and IsAlive(Previous)
+    if Displaced then
+        Game.LeaveFacility(Previous)
+        Game.YieldNpcFacility(Previous, Best.Location, Entry)
+    end
     Game.LeaveFacility(Entry)
     Best.User = Entry
     Entry.Facility = Best
@@ -687,7 +735,7 @@ function Game.TryUseFacility(Entry, Range)
         Kind = BestFacility.Kind, Label = BestFacility.Label}
 end
 
--- 안내 UI도 실제 이용과 같은 빈자리 판정을 사용합니다. 상태나 위치는 바꾸지 않습니다.
+-- 안내 UI도 실제 이용과 같은 자리 판정을 사용합니다. 상태나 위치는 바꾸지 않습니다.
 function Game.NearbyFacility(Entry, Location)
     local Best, BestFacility = FindFacilitySlot(Entry, Location)
     if Best == nil then
