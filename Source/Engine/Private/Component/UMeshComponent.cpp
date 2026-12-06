@@ -14,6 +14,7 @@
 #include "Core/FilePath.h"
 #include "Engine/FPrimitiveSceneProxy.h"
 #include "Engine/UWorld.h"
+#include <algorithm>
 
 namespace Engine {
 
@@ -74,6 +75,10 @@ namespace Engine {
         }
 
         return mMaterialPath.empty() || mMaterial != nullptr;
+    }
+
+    bool Engine::UMeshComponent::IsVisualAssetPending() const {
+        return std::ranges::any_of(mMaterialLoads, [](const auto& Pair) { return Pair.second.IsPending(); });
     }
 
     bool Engine::UMeshComponent::IsCollisionAssetPending() const {

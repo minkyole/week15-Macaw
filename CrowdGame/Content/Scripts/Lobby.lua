@@ -136,6 +136,7 @@ local function Start()
         return
     end
     SaveChoices()
+    World.SetSessionValue("Macaw.Loading.Request", "1")
     Starting = 0.4
 end
 
@@ -370,6 +371,7 @@ function Tick(DeltaTime)
                 end
             end
             if not Opened and not World.OpenScene(Target) then
+                World.SetSessionValue("Macaw.Loading.Request", "")
                 Starting = nil
                 ErrorMessage = "맵을 불러오지 못했어요. 설정을 확인하고 다시 시도하세요."
             end

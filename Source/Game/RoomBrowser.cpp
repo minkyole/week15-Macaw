@@ -199,20 +199,20 @@ namespace Game {
 
     void FRoomBrowser::DrawLobby(Engine::FWidgetDrawList& DrawList, const FVector2& Size, std::optional<Uint8> LobbyState, const Core::FString& Notice) {
         SetLayout(Size);
-        DrawPanel(DrawList, {53.0f, 36.0f, 475.0f, 104.0f});
-        DrawLabel(DrawList, {74.0f, 43.0f, 433.0f, 42.0f}, mRoomName.empty() ? "멀티플레이 로비" : FitLabel(mRoomName, 15), 27.0f, Gold);
+        DrawPanel(DrawList, {20.0f, 20.0f, 330.0f, 61.0f});
+        DrawLabel(DrawList, {32.0f, 25.0f, 306.0f, 24.0f}, mRoomName.empty() ? "멀티플레이 로비" : FitLabel(mRoomName, 15), 17.0f, Gold);
 
         Core::FString Status{"플레이어 연결 중"};
         if (!Notice.empty()) {
             Status = Notice;
         } else if (LobbyState) {
             if (*LobbyState & Game::LobbyHostFlag) {
-                Status = *LobbyState & Game::LobbyCanStartFlag ? "Enter 또는 출발대에서 E로 게임 시작" : "두 명 이상이 입장하면 방장이 시작할 수 있습니다";
+                Status = *LobbyState & Game::LobbyCanStartFlag ? "Enter / 출발대 E : 게임 시작" : "두 명 이상 입장하면 시작할 수 있습니다";
             } else {
                 Status = "방장이 게임을 시작할 때까지 기다려 주세요";
             }
         }
-        DrawLabel(DrawList, {74.0f, 87.0f, 433.0f, 33.0f}, Status, 17.0f, Cream);
+        DrawLabel(DrawList, {32.0f, 50.0f, 306.0f, 23.0f}, Status, 12.0f, Cream);
     }
 
     void FRoomBrowser::SetLayout(const FVector2& Size) {

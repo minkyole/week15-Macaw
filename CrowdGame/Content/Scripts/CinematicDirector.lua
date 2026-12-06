@@ -18,26 +18,26 @@ Scenes.Intro = {
     Title = "코치님, 잠깐만요!", Chapter = "레퍼런스 체크하고 오겠습니다", TitleTime = 2.5, LineTime = 3.0,
     Names = Names,
     Lines = {
-        {Who="교육생 A", Text="이번 주 과제 얼마나 진행했지?", Speaker="A", Shot="Desk"},
-        {Who="교육생 B", Text="필수과제는 다 했는데 선택과제는 남았어.", Speaker="B", Shot="Desk", Time=3.4},
-        {Who="교육생 A", Text="필수과제만 다 하면 되는 거 아니야?", Speaker="A", Shot="Close"},
-        {Who="교육생 B", Text="근데 전 기수 선배들은 다 했대.", Speaker="B", Shot="Close"},
+        {Who="교육생 A", Text="이번 주 과제 얼마나 진행했지?", Speaker="A", Voice="Intro_01_A", Shot="Desk"},
+        {Who="교육생 B", Text="필수과제는 다 했는데 선택과제는 남았어.", Speaker="B", Voice="Intro_02_B", Shot="Desk", Time=3.4},
+        {Who="교육생 A", Text="필수과제만 다 하면 되는 거 아니야?", Speaker="A", Voice="Intro_03_A", Shot="Close"},
+        {Who="교육생 B", Text="근데 전 기수 선배들은 다 했대.", Speaker="B", Voice="Intro_04_B", Shot="Close"},
         {Text="GTA6 - 출시 카운트다운", Shot="Screen", Card="Countdown", Action="Alert", Time=3},
         {Text="GTA6 - 지금 플레이 가능", Shot="Wide", Card="Launch", Action="Alert", Time=1.8},
-        {Who="교육생 B", Text="GTA6는 해야 되는데...", Speaker="B", Shot="Close"},
-        {Who="교육생 A", Text="하면 하지.", Speaker="A", Shot="Close", Time=1.8},
-        {Who="교육생 C", Text="코치님 오시면?", Speaker="C", Shot="Close", Time=2},
-        {Who="교육생 D", Text="이번 주 과제 내용이 GTA6에 다 들어 있대.", Speaker="D", Shot="Desk", Time=3.4},
-        {Who="교육생 A", Text="그러면 우리 잠깐 레퍼런스 체크하고 돌아올까?", Speaker="A", Shot="Wide", Time=3.6},
-        {Who="교육생 D", Text="그래. 궁금해해야 된다니까.", Speaker="D", Shot="Close", Time=2.6},
+        {Who="교육생 B", Text="GTA6는 해야 되는데...", Speaker="B", Voice="Intro_05_B", Shot="Close"},
+        {Who="교육생 A", Text="하면 하지.", Speaker="A", Voice="Intro_06_A", Shot="Close", Time=1.8},
+        {Who="교육생 C", Text="코치님 오시면?", Speaker="C", Voice="Intro_07_C", Shot="Close", Time=2},
+        {Who="교육생 D", Text="이번 주 과제 내용이 GTA6에 다 들어 있대.", Speaker="D", Voice="Intro_08_D", Shot="Desk", Time=3.4},
+        {Who="교육생 A", Text="그러면 우리 잠깐 레퍼런스 체크하고 돌아올까?", Speaker="A", Voice="Intro_09_A", Shot="Wide", Time=3.6},
+        {Who="교육생 B", Text="그래. 궁금해해야 된다니까.", Speaker="B", Voice="Intro_10_B", Shot="Close", Time=2.6},
         {Text="레퍼런스 체크하고 오겠습니다.", Shot="Screen", Card="Note", Action="Portal", Time=2.2},
         {Text="미국 서부 마을 / 레퍼런스 체크 중", Stage="West", Shot="Arrival", Action="Escape", Time=3.2},
-        {Who="코치님", Text="레퍼런스 테스트를 하러 갔다고?", Stage="Lab", Speaker="CoachA", Shot="Empty", Action="Inspect", Time=3},
+        {Who="코치님 A", Text="레퍼런스 테스트를 하러 갔다고?", Stage="Lab", Speaker="CoachA", Voice="Intro_11_CoachA", Shot="Empty", Action="Inspect", Time=3},
         {Text="위치 추적 완료", Shot="Screen", Card="Identity", Time=4.5},
-        {Who="코치님 A", Text="취업하실 생각이 없으신 건가요?", Speaker="CoachA", Shot="Coach", Time=3},
-        {Who="코치님 B", Text="걸리면 남은 기간은 주말 없이 코딩할 준비 하시길 바랍니다.", Speaker="CoachB", Shot="Coach", Time=4.2},
+        {Who="코치님 A", Text="취업하실 생각이 없으신 건가요?", Speaker="CoachA", Voice="Intro_12_CoachA", Shot="Coach", Time=3},
+        {Who="코치님 B", Text="걸리면 남은 기간은 주말 없이 코딩할 준비 하시길 바랍니다.", Speaker="CoachB", Voice="Intro_13_CoachB", Shot="Coach", Time=4.2},
         {Text="코치님 접속", Stage="West", Shot="Boots", Action="CoachArrival", Time=2.4},
-        {Who="교육생", Text="코치님 접속하셨다. NPC인 척해!", Speaker="A", Shot="Street", Action="Blend", Time=2.6},
+        {Who="교육생", Text="코치님 접속하셨다. NPC인 척해!", Speaker="A", Voice="Intro_14_A", Shot="Street", Action="Blend", Time=2.6},
         {Text="", Shot="Crane", Action="Blend", Time=2.6},
     },
     Goals = {"하이더: 군중에 섞여 코치님을 피하세요!", "헌터: 도망친 교육생을 찾아 테크랩으로 복귀시키세요!"}, GoalTime = 3,
@@ -47,9 +47,10 @@ Scenes.HunterWin = {
     Title = "코치님, 잠깐만요!", Chapter = "강제 테크랩 복귀", TitleTime = 2.5, LineTime = 3.0, Stage = "Lab",
     Lines = {
         {Text="토요일 오후 / 테크랩 교육실", Shot="Wide", Card="Weekend", Time=2.5},
-        {Who="교육생", Text="게임하고 싶다... GTA 하고 싶어... 증바람 하고 싶어...", Speaker="A", Shot="Desk", Action="Exhausted", Time=4.5},
+        {Who="교육생", Text="게임하고 싶다... GTA 하고 싶어... 증바람 하고 싶어...", Speaker="A", Voice="HunterWin_01_A", Shot="Desk", Action="Exhausted", Time=4.5},
         {Text="", Speaker="CoachA", Shot="CoachReveal", Action="Guard", Time=2},
-        {Who="코치님", Text="AI에 잡아먹히면 안 됩니다. 열심히 공부하세요.", Speaker="CoachA", Shot="Coach", Time=4},
+        {Who="코치님 A", Text="AI에 잡아먹히면 안 됩니다. 열심히 공부하세요.", Speaker="CoachA", Voice="HunterWin_02_CoachA", Shot="Coach", Time=4},
+        {Who="코치님 B", Text="게임은 취업하고 하시길 바랍니다.", Speaker="CoachB", Voice="HunterWin_03_CoachB", Shot="Coach", Time=2.4},
         {Text="타닥타닥...", Shot="Wide", Action="Typing", Time=2},
     },
     Banner = "강제 테크랩 복귀",
@@ -59,17 +60,17 @@ Scenes.HiderWin = {
     Title = "코치님, 잠깐만요!", Chapter = "딱 한 판만 더", TitleTime = 2.5, LineTime = 3.0, Stage = "Studio",
     Lines = {
         {Text="GTA 개발 회사 / 첫 출근", Shot="Wide", Card="Studio", Action="Celebrate", Time=2.2},
-        {Who="교육생 A", Text="우리가 GTA 만드는 회사에 취업할 줄은 꿈에도 몰랐어.", Speaker="A", Shot="Close", Time=4},
-        {Who="교육생 B", Text="그러니까. 게임 좀 했을 뿐인데 이렇게 될 줄이야.", Speaker="B", Shot="Close", Time=3.5},
-        {Who="교육생 C", Text="취업 어렵다는 거 다 호들갑이었네. 역시 놀아도 된다니까!", Speaker="C", Shot="Close", Time=4.2},
+        {Who="교육생 A", Text="우리가 GTA 만드는 회사에 취업할 줄은 꿈에도 몰랐어.", Speaker="A", Voice="HiderWin_01_A", Shot="Close", Time=4},
+        {Who="교육생 B", Text="그러니까. 게임 좀 플레이해도 취업하는 데 문제가 없었던 거야.", Speaker="B", Voice="HiderWin_02_B", Shot="Close", Time=3.5},
+        {Who="교육생 C", Text="취업 어렵다는 거 다 호들갑이었네. 역시 놀아도 된다니까!", Speaker="C", Voice="HiderWin_03_C", Shot="Close", Time=4.2},
         {Text="입사를 축하합니다!", Shot="Wide", Action="Celebrate", Time=3},
         {Text="", Speaker="A", Shot="DreamBlur", Action="Dream", Time=2},
-        {Who="코치님", Text="지금 주무시는 건가요?", Stage="Lab", Speaker="CoachA", Shot="Wake", Action="Wake", Time=2.8},
-        {Who="코치님", Text="잠은 외출 사용하고 주무시길 바랍니다.", Speaker="CoachA", Shot="Coach", Time=3.4},
-        {Who="교육생 A", Text="꿈이었다니... 이럴 수가.", Speaker="A", Shot="Close", Action="Disbelief", Time=2.2},
-        {Who="교육생 B", Text="이럴 수가.", Speaker="B", Shot="Close", Time=1.1},
-        {Who="교육생 C", Text="이럴 수가.", Speaker="C", Shot="Close", Time=1.1},
-        {Who="교육생 D", Text="이럴 수가.", Speaker="D", Shot="Close", Time=2.2},
+        {Who="코치님 A", Text="지금 주무시는 건가요?", Stage="Lab", Speaker="CoachA", Voice="HiderWin_04_CoachA", Shot="Wake", Action="Wake", Time=2.8},
+        {Who="코치님 B", Text="잠은 외출 사용하고 주무시길 바랍니다.", Speaker="CoachB", Voice="HiderWin_05_CoachB", Shot="Coach", Time=3.4},
+        {Who="교육생 A", Text="꿈이었다니... 이럴 수가.", Speaker="A", Voice="HiderWin_06_A", Shot="Close", Action="Disbelief", Time=2.2},
+        {Who="교육생 B", Text="이럴 수가.", Speaker="B", Voice="HiderWin_07_B", Shot="Close", Time=1.1},
+        {Who="교육생 C", Text="이럴 수가.", Speaker="C", Voice="HiderWin_08_C", Shot="Close", Time=1.1},
+        {Who="교육생 D", Text="이럴 수가.", Speaker="D", Voice="HiderWin_09_D", Shot="Close", Time=2.2},
     },
     Banner = "꿈에서도 레퍼런스 체크 중",
 }
@@ -102,8 +103,10 @@ local Screen = {From = {5.95, -3.45, 1.72}, To = {5.35, -4.8, 1.25}}
 local West = {Street = {-212.5, 109.8}, Run = 148, Camera = {-207.8, 106.8, 3.6}}
 -- 엔딩: 코치님은 교육생 뒤에 서서 모니터 쪽(-Y)을 봅니다. 하이더 엔딩의 꿈은 박물관(게임 회사, 교육실 +Y 40m)입니다.
 local EndCoach = {At = {4.05, -1.6}, Face = -90}
+local EndCoachB = {At = {5.45, -1.75}, Face = -100} -- 엔딩에서 코치님 A 옆(교육생 B 뒤)에 섭니다.
 local Studio = {A = {-17.4, 34.0}, B = {-17.8, 34.9}, C = {-17.8, 35.9}, D = {-17.4, 36.8}, Face = 0, Floor = 0.02,
     Camera = {-12.9, 35.4, 1.8}, Look = {-17.6, 35.4, 1.1}}
+local GuardAim = "Animations/Pistol/pistol idle.masset"
 local GunMesh = "Meshes/RayGun/Ray Gun/Ray Gun.masset" -- PlayerController Settings.Gun과 같은 모델·회전·크기
 
 ------------------------------------------------------------------ 공용
@@ -169,11 +172,27 @@ local Network = false
 local Gun, Confetti = nil, {}
 
 -- 마지막 장(인트로는 목표 안내, 엔딩은 제목·제작진)의 길이입니다.
+-- 대사 음성(Content/Audio/Voice/VO_<이름>.wav)의 길이(초)입니다. 음성이 자막 시간보다 길면 그 줄을 늘립니다.
+local VoiceLength = {
+    Intro_01_A = 1.99, Intro_02_B = 2.85, Intro_03_A = 2.29, Intro_04_B = 1.89, Intro_05_B = 1.83, Intro_06_A = 0.97,
+    Intro_07_C = 0.9, Intro_08_D = 2.83, Intro_09_A = 2.98, Intro_10_B = 1.78, Intro_11_CoachA = 2.38, Intro_12_CoachA = 2.61,
+    Intro_13_CoachB = 3.44, Intro_14_A = 3.14,
+    HunterWin_01_A = 5.12, HunterWin_02_CoachA = 4.08, HunterWin_03_CoachB = 1.92,
+    HiderWin_01_A = 3.96, HiderWin_02_B = 3.65, HiderWin_03_C = 4.09, HiderWin_04_CoachA = 1.89, HiderWin_05_CoachB = 2.44,
+    HiderWin_06_A = 1.98, HiderWin_07_B = 1.05, HiderWin_08_C = 0.79, HiderWin_09_D = 0.72,
+}
+local VoiceTail = 0.4 -- 음성이 끝나고 다음 줄까지 쉬는 시간
+
+local function LineLength(L)
+    local Voice = L.Voice and VoiceLength[L.Voice]
+    return math.max(L.Time or Script.LineTime, Voice and Voice + VoiceTail or 0)
+end
+
 local function TailTime() return Script.Goals and Script.GoalTime or BannerTime end
 
 local function Total()
     local T = Script.TitleTime
-    for _, L in ipairs(Script.Lines) do T = T + (L.Time or Script.LineTime) end
+    for _, L in ipairs(Script.Lines) do T = T + LineLength(L) end
     return T + TailTime()
 end
 
@@ -184,7 +203,7 @@ local function Sample(At)
     if At < 0 then return nil, 0, 0, Place end
     for I, L in ipairs(Script.Lines) do
         Place = L.Stage or Place
-        local D = L.Time or Script.LineTime
+        local D = LineLength(L)
         if At < D then return L, I, At / D, Place end
         At = At - D
     end
@@ -212,7 +231,8 @@ end
 
 local function Play(Person, Animation)
     if Person and Person.Mesh and Person.Animation ~= Animation then
-        Person.Mesh:PlayAnimation("Animations/Mixamo/" .. Animation .. ".masset", true, 1)
+        local Path = Animation:find("/", 1, true) and Animation or ("Animations/Mixamo/" .. Animation .. ".masset")
+        Person.Mesh:PlayAnimation(Path, true, 1)
         Person.Animation = Animation
     end
 end
@@ -239,17 +259,11 @@ local function Ground(X, Y, Z)
 end
 
 local function Build()
+    if World.PreloadAnimation then World.PreloadAnimation(GuardAim) end
     for _, Name in ipairs({"Typing", "Sitting Talking", "Gaming", "Cheering While Sitting", "Standing Idle", "Running",
         "Walking", "Talking", "Clapping", "Looking Around", "Pointing Gesture", "Inspecting", "Texting While Standing",
         "Sitting Dazed", "Standing Aim Idle 01", "Cheering", "Sitting Disbelief"}) do
         if World.PreloadAnimation then World.PreloadAnimation("Animations/Mixamo/" .. Name .. ".masset") end
-    end
-    -- 교육실 카펫(밝은 회색)은 조명에 하얗게 날아가 보여서 어두운 카펫으로 바꿉니다.
-    if World.FindActorsByPrefix then
-        for _, A in ipairs(World.FindActorsByPrefix("Lab_SM_Carpet_01_")) do
-            local M = A:GetComponentByClass("UStaticMeshComponent")
-            if M and M.SetMaterial then M:SetMaterial("Meshes/ConferenceRoom/Materials/MI_Carpet_04.masset") end
-        end
     end
     for _, P in ipairs(ExtraProps) do
         if World.SpawnStaticMesh then World.SpawnStaticMesh("Cine_Prop_" .. _, P[1], Pose(V(P[2]), math.rad(P[3])), false) end
@@ -280,6 +294,8 @@ local function UpdateGun(Show)
     if not Hand then Gun:SetActorTransform(Pose(Vector.new(0, 0, -1000), 0)); return end
     local P = Transform.new()
     P.Location = Hand.Location
+    -- The pistol pose bends the elbow; forearm direction is not the barrel direction.
+    -- Match the gameplay pistol's forward-facing model correction at the right-hand grip.
     P.Rotation = (Quat.new(UnitZ, math.rad(Coach.Face or 0)) * Quat.new(UnitZ, math.pi / 2)):Normalized()
     P.Scale = Vector.new(0.08, 0.08, 0.08)
     Gun:SetActorTransform(P)
@@ -310,7 +326,7 @@ local function EnterEnding(Line, Index, Where)
     for ID, P in pairs(Cast) do
         local Talking = Line and Line.Speaker == ID
         if P.Coach then
-            Play(P, Hunter and Index >= 3 and "Standing Aim Idle 01" or Talking and "Pointing Gesture" or "Standing Idle")
+            Play(P, ID == "CoachA" and Hunter and Index >= 3 and GuardAim or Talking and "Pointing Gesture" or "Standing Idle")
         elseif Where == "Studio" then
             Play(P, (Action == "Celebrate" or Index == 0) and "Cheering" or Talking and "Talking" or Action == "Dream" and "Standing Idle"
                 or ({A = "Standing Idle", B = "Clapping", C = "Standing Idle", D = "Clapping"})[ID])
@@ -326,9 +342,35 @@ local function EnterEnding(Line, Index, Where)
 end
 
 -- 컷이 바뀔 때만 애니메이션을 고릅니다.
+local MusicVolume, DuckedVolume = 0.14, 0.05
+local VoiceHandle = nil
+
+local function StopVoice()
+    if VoiceHandle and Audio and Audio.StopSound then pcall(Audio.StopSound, VoiceHandle) end
+    VoiceHandle = nil
+end
+
+local function SpeakLine(Line)
+    StopVoice()
+    if not (Line and Line.Voice and Audio and Audio.PlaySound) then return end
+    local Ok, Handle = pcall(Audio.PlaySound, "Audio/Voice/VO_" .. Line.Voice .. ".wav", {Volume = 1.0})
+    VoiceHandle = Ok and Handle or nil
+    if VoiceHandle and Audio.SetMusicVolume then pcall(Audio.SetMusicVolume, DuckedVolume) end
+end
+
+-- 대사가 끝나면 음악을 원래 크기로 돌립니다.
+local function UpdateVoice()
+    if not VoiceHandle then return end
+    local Ok, Playing = pcall(Audio.IsSoundPlaying, VoiceHandle)
+    if Ok and Playing then return end
+    VoiceHandle = nil
+    if Audio.SetMusicVolume then pcall(Audio.SetMusicVolume, MusicVolume) end
+end
+
 local function Enter(Line, Index, Where)
     if LastCut == Index then return end
     LastCut = Index
+    SpeakLine(Line)
     if Ending then EnterEnding(Line, Index, Where); return end
     local Action = Line and Line.Action
     for ID, P in pairs(Cast) do
@@ -356,6 +398,10 @@ local function ActEnding(Line, Index, T, Where)
                 -- 헌터 엔딩: 교육생 뒤로 다가와 섭니다.
                 local Walk = Hunter and Index == 3 and (1 - Smooth(T * 1.4)) * 1.2 or 0
                 Place(P, V(EndCoach.At, Floor) + Vector.new(0, Walk, 0), EndCoach.Face)
+            elseif ID == "CoachB" and Where == "Lab" and (Hunter and Index >= 4 or not Hunter and Index >= 7) then
+                -- 코치님 B는 자기 대사 직전에 들어와 옆에 섭니다.
+                local Walk = (Hunter and Index == 4 or not Hunter and Index == 7) and (1 - Smooth(T * 1.4)) * 1.2 or 0
+                Place(P, V(EndCoachB.At, Floor) + Vector.new(Walk, 0, 0), EndCoachB.Face)
             else
                 Hide(P)
             end
@@ -609,17 +655,15 @@ local Regions = {
 }
 -- 무대 에셋 폴더(읽기 순서를 앞당길 때 씀). 서부 마을은 폴더가 여러 곳이라 나머지 순서대로 읽힙니다.
 local StageAssets = {Lab = "Meshes/ConferenceRoom/", Studio = "Meshes/MuseumGallery/"}
-local ReadyRegions = {}
--- 구역에 아직 덜 읽힌 메시·텍스처 수를 돌려줍니다(부를 때마다 읽기를 요청함). 한 번 0이 되면 다시 세지 않습니다.
+-- 구역의 메시·텍스처를 매번 다시 확인합니다. 뒤늦게 생성된 배우와 재질도 포함합니다.
 local function RegionLeft(Name)
-    if ReadyRegions[Name] or not Regions[Name] or not World.PrefetchTextures then return 0 end
+    if not Regions[Name] or not World.PrefetchTextures then return 0 end
     local R = Regions[Name]
     local Left = World.PrefetchTextures(V(R[1]), V(R[2])) or 0
-    if Left == 0 then ReadyRegions[Name] = true end
     return Left
 end
 
--- 무대가 나오는 순서입니다. 첫 무대만 다 읽고 시작하고, 나머지는 보는 동안 뒤에서 읽습니다.
+-- 무대가 나오는 순서입니다. 사용되는 무대 전체를 준비한 뒤 첫 컷을 보여 줍니다.
 local function StageOrder()
     return Script == Scenes.HiderWin and {"Studio", "Lab"} or Ending and {"Lab"} or {"Lab", "West"}
 end
@@ -636,29 +680,28 @@ local function Prefetch()
         World.PrioritizeLoads("Meshes/RayGun/")
         World.PrioritizeLoads("Characters/")
     end
-    local Left = RegionLeft("Cast") + RegionLeft(Order[1])
-    for I = 2, #Order do RegionLeft(Order[I]) end
+    local Left = RegionLeft("Cast")
+    for I = 1, #Order do Left = Left + RegionLeft(Order[I]) end
     return Left
 end
 
 -- 앱은 Macaw.Cinematic.Ready가 "1"이 될 때까지 로딩 화면을 보여 줍니다. 그동안 배우와 첫 무대를 다 읽고 시작합니다.
-local Ready, LoadWait, MaxLoadWait = false, 0, 12
+local Ready, LoadWait = false, 0
 local function UpdateLoading(DeltaTime)
     LoadWait = LoadWait + DeltaTime
     local Left = Prefetch()
-    -- 배우 메시가 생기기 전에 0이 되지 않도록 잠깐은 기다립니다. 너무 오래 걸리면 그냥 시작합니다.
-    if (Left == 0 and LoadWait > 0.5) or LoadWait > MaxLoadWait then
+    -- 배우 메시가 등록될 시간을 확보하고, 에셋 준비가 완료되었을 때만 시작합니다.
+    if Left == 0 and LoadWait > 0.5 then
         Ready = true
         World.SetSessionValue("Macaw.Cinematic.Ready", "1")
     end
 end
 
--- 다음 무대(예: 서부 마을)가 아직 덜 읽혔으면 그 앞에서 멈춰 기다립니다. 너무 오래 걸리면 그냥 넘어갑니다.
-local StageWait, MaxStageWait, BackgroundTick = 0, 15, 0
+-- 다음 무대가 아직 덜 읽혔으면 그 앞에서 기다립니다. 시간만으로 강제 노출하지 않습니다.
+local StageWait, BackgroundTick = 0, 0
 local function StageReady(Where, DeltaTime)
     if RegionLeft(Where) == 0 then StageWait = 0; return true end
     StageWait = StageWait + DeltaTime
-    if StageWait > MaxStageWait then ReadyRegions[Where] = true; StageWait = 0; return true end
     return false
 end
 
@@ -705,7 +748,7 @@ function BeginPlay()
     -- 대신 무대별로 필요할 때만 기다립니다(StageReady).
     if World.SkipStartupCollisionWait then World.SkipStartupCollisionWait() end
     Build()
-    if Audio and Audio.PlayMusic then pcall(Audio.PlayMusic, "Audio/Music/MUS_Saloon_Piano_InWorld_01.wav", 0.14, true, 1.5) end
+    if Audio and Audio.PlayMusic then pcall(Audio.PlayMusic, "Audio/Music/MUS_Loading_01.mp3", MusicVolume, true, 0) end -- 앞 로딩 화면에서 틀던 곡을 이어서 작게
 end
 
 function Tick(DeltaTime)
@@ -723,6 +766,7 @@ function Tick(DeltaTime)
     if not Holding then Clock = Next end
     local Line, Index, T, Where = Sample(Clock)
     Act(Line, Index, T, Where)
+    UpdateVoice()
     Shot(Line, Index, T, Where)
     local Done = Clock >= Length
     if Done then Finish() end

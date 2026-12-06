@@ -95,9 +95,15 @@ namespace Engine {
 
         /**
          * @brief 배경 음악 하나를 스트리밍으로 재생합니다. 이미 틀어 둔 음악은 멈춥니다.
+         * @details 같은 파일이 처음부터 반복 재생 중이면 다시 틀지 않고 음량만 바꿉니다(장면이 바뀌어도 곡이 이어짐).
          * @param[in] StartSeconds 이 시간(초)부터 재생합니다.
          */
         bool PlayMusic(const std::filesystem::path& Path, float Volume, bool Loop, float StartSeconds);
+
+        /**
+         * @brief 지금 재생 중인 배경 음악 파일입니다. 멈춰 있으면 빈 경로입니다.
+         */
+        std::filesystem::path GetMusicPath() const;
 
         /**
          * @brief 배경 음악 음량을 바꿉니다(0~1).

@@ -27,7 +27,8 @@ namespace Game {
         LobbyState,
         StartMatch,
         Travel,
-        SetNickname
+        SetNickname,
+        PrepareTravel
     };
 
     struct FNetMessage {

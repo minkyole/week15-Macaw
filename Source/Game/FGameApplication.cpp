@@ -17,9 +17,14 @@
 #include "CoreUObject/Reflection/Cast.h"
 #include "Engine/AActor.h"
 #include "Engine/APawn.h"
+#include "Engine/Audio/FAudioSystem.h"
 #include "Engine/APlayerCameraManager.h"
 #include "Engine/APlayerController.h"
 #include "Engine/Component/UCameraComponent.h"
+#include "Engine/Component/UMeshComponent.h"
+#include "Engine/ULevel.h"
+#include "Asset/UStaticMesh.h"
+#include "Asset/UMaterial.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/Landscape/ALandscape.h"
 #include "Engine/SceneSerializer.h"
@@ -42,6 +47,28 @@ namespace Game {
     DEFINE_LOG_CATEGORY_STATIC(LogGame, Log, All);
 
     namespace {
+        bool HasPendingVisualAssets(const Engine::UWorld& World) {
+            bool Pending{};
+            for (const auto* Level : World.GetActiveLevels()) {
+                if (Level == nullptr) continue;
+                for (const auto& Actor : Level->GetActors()) {
+                    if (Actor->IsPendingDestroy()) continue;
+                    for (const auto& Component : Actor->GetComponents()) {
+                        const auto* Mesh{CoreUObject::Cast<Engine::UMeshComponent>(Component.get())};
+                        if (Mesh == nullptr) continue;
+                        Pending |= Mesh->IsVisualAssetPending();
+                        if (const auto* Material{Mesh->GetMaterial()}) Pending |= !Material->AreTexturesReady();
+                        const auto* Asset{Mesh->GetStaticMesh()};
+                        if (Asset == nullptr) continue;
+                        for (Index_t Slot{}; Slot < Asset->GetMeshData().GetMaterialSlots().size(); ++Slot) {
+                            if (const auto* Material{Mesh->GetSlotMaterial(Slot)}) Pending |= !Material->AreTexturesReady();
+                        }
+                    }
+                }
+            }
+            return Pending;
+        }
+
         bool IsNearLobbyStart(const Engine::UWorld& World) {
             const auto* Controller{World.GetFirstPlayerController()};
             const auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
@@ -83,6 +110,8 @@ namespace Game {
         constexpr const char* PreloadCommitKey{"Macaw.Preload.Commit"};     // 스크립트 → 앱: "1"이면 게임 맵으로 넘어감
         constexpr const char* PreloadNetworkKey{"Macaw.Preload.Network"};   // 앱 → 스크립트: 멀티플레이 입장 대기 중이면 "1"
         constexpr const char* CinematicReadyKey{"Macaw.Cinematic.Ready"};  // 스크립트 → 앱: "1"이면 에셋을 다 읽어 로딩 화면을 걷음
+        constexpr const char* LoadingMusic{"Audio/Music/MUS_Loading_01.mp3"};   // 로딩 화면 배경 음악(시네마틱도 이어서 작게 틉니다)
+        constexpr float LoadingMusicVolume{0.25f};
         constexpr const char* EndingKey{"Macaw.Ending"};                    // 스크립트 → 앱: 마지막 라운드 승리 팀("Hunter"/"Hider")이면 엔딩을 재생
         constexpr float PreloadBudgetMilliseconds{6.0f};
 
@@ -202,7 +231,14 @@ namespace Game {
                 const auto LobbyState{mClientSession.GetLobbyState()};
                 constexpr Uint8 StartFlags{Game::LobbyHostFlag | Game::LobbyCanStartFlag};
                 if (!Minimized && LobbyState && (*LobbyState & StartFlags) == StartFlags && (Input.WasPressed(Core::EKey::Enter, Core::EInputRoute::Game) || (Input.WasPressed(Core::EKey::E, Core::EInputRoute::Game) && IsNearLobbyStart(*World)))) {
+                    ShowLoadingFrame("게임 시작을 준비하는 중");
+                    mClientSession.BeginTravel();
                     mServerConnection->Queue(Game::ENetMessage::StartMatch);
+                    mServerConnection->Flush();
+                }
+                if (mClientSession.IsTravelPending()) {
+                    ShowLoadingFrame("게임 시작을 준비하는 중");
+                    continue;
                 }
             }
             if (Minimized) {
@@ -226,11 +262,26 @@ namespace Game {
             }
 
             mEngine.Tick(DeltaTime, false);
+            if (auto* LoadingWorld{mEngine.GetWorld()}) {
+                if (auto* Instance{LoadingWorld->GetGameInstance()}) {
+                    Core::FString Request{};
+                    mLocalLoadingPending = Instance->TryGetSessionValue("Macaw.Loading.Request", Request) && Request == "1";
+                    if (mLocalLoadingPending) ShowLoadingFrame("장면을 불러오는 중");
+                }
+            }
 
             Engine::FWorldHandle Replacement{};
             Core::FString TransitionError{};
             const bool SceneChanged{mEngine.ProcessSceneTransition(mEngine.GetWorldHandle(), Replacement, TransitionError)};
 
+            if (SceneChanged) {
+                mLocalLoadingPending = false;
+                if (auto* NewWorld{mEngine.GetWorld()}) {
+                    if (auto* Instance{NewWorld->GetGameInstance()}) Instance->RemoveSessionValue("Macaw.Loading.Request");
+                }
+                mCheckedWorld = nullptr;
+                mVisualReadyWorld = nullptr;
+            }
             if (SceneChanged && !mGameClient.SetWorld(Replacement)) {
                 return ReportFailure("Cannot connect the new game scene");
             }
@@ -254,6 +305,9 @@ namespace Game {
 
 			const Engine::FWorldContext* ActiveContext{mEngine.GetWorldContext(mEngine.GetWorldHandle())};
 			const bool LoadingScene{ActiveContext != nullptr && ActiveContext->IsLoadingScene()};
+            if (LoadingScene) {
+                PlayAppMusic(LoadingMusic, LoadingMusicVolume);
+            }
             Engine::UWorld* World{ActiveContext != nullptr ? ActiveContext->GetWorld() : nullptr};
 
 			// 비동기 로딩 중에는 월드가 비어 있어도 로딩 UI 출력을 계속 진행
@@ -271,6 +325,26 @@ namespace Game {
             if (!LoadingScene && IsCinematicLoading(*World)) {
                 ShowLoadingFrame("장면을 불러오는 중");
                 continue;
+            }
+
+            if (mLocalLoadingPending) {
+                ShowLoadingFrame("장면을 불러오는 중");
+                continue;
+            }
+            if (!LoadingScene && !mIsCinematicWorld) {
+                if (mVisualReadyWorld != World) {
+                    mVisualReadyWorld = World;
+                    mVisualAssetsReady = false;
+                    mVisualStableFrames = 0;
+                }
+                if (!mVisualAssetsReady) {
+                    mVisualStableFrames = HasPendingVisualAssets(*World) ? 0 : mVisualStableFrames + 1;
+                    mVisualAssetsReady = mVisualStableFrames >= 3;
+                    if (!mVisualAssetsReady) {
+                        ShowLoadingFrame("메시와 텍스처를 준비하는 중");
+                        continue;
+                    }
+                }
             }
 
             if (ActiveContext != nullptr && mEditorChannel.IsDebugDrawingEnabled()) {
@@ -704,6 +778,7 @@ namespace Game {
             return false;
         }
 
+        mVisualReadyWorld = nullptr;
         mRoomBrowser.Close();
         MACAW_LOG(LogGame, Log, "Joined server scene '{}' with controller {} ({}).", Scene, ControllerState.mControllerId.ToString(), ControllerState.mClassName);
         return true;
@@ -845,8 +920,8 @@ namespace Game {
         if (!mCinematicWaitStart) {
             mCinematicWaitStart = Now;
         }
-        // 월드는 메시 충돌 데이터를 다 읽을 때까지 진행하지 않아 스크립트도 늦게 시작합니다. 그래도 알리지 못하면(오류 등) 1분 뒤에는 그대로 보여 줍니다.
-        return Now - *mCinematicWaitStart < std::chrono::seconds{60};
+        // Keep the cover until the cinematic explicitly reports visual readiness; elapsed time is not readiness.
+        return true;
     }
 
     void Game::FGameApplication::CancelPreload() {
@@ -889,6 +964,7 @@ namespace Game {
             mTimer.Tick();
             return true;
         }
+        PlayAppMusic("Audio/Music/MUS_MainMenu_01.mp3", 0.3f);
 
         const Core::FScopedStatFrame StatFrame{};
         mEngine.Tick(DeltaTime, false);
@@ -1012,7 +1088,22 @@ namespace Game {
         mIsRoomConnection = false;
     }
 
+    void Game::FGameApplication::PlayAppMusic(const char* Path, float Volume) {
+        auto* Assets{mProject.GetAssets()};
+        if (Assets == nullptr) {
+            return;
+        }
+        Core::FString Error{};
+        const auto Resolved{Assets->ResolvePath(Core::FilePath::FromUtf8(Path), Error)};
+        auto& Audio{Engine::FAudioSystem::Get()};
+        if (Resolved.empty() || Audio.GetMusicPath() == Resolved) {
+            return;
+        }
+        Audio.PlayMusic(Resolved, Volume, true, 0.0f);
+    }
+
     void Game::FGameApplication::ShowLoadingFrame(const Core::FString& Message) {
+        PlayAppMusic(LoadingMusic, LoadingMusicVolume);
         if (mPlatform.IsMinimized()) {
             return;
         }

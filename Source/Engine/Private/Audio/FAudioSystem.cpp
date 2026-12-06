@@ -62,6 +62,8 @@ namespace Engine {
         Uint64 NextHandle{1};
         std::unordered_map<Uint64, FSound> Sounds{};
         std::unique_ptr<ma_sound> Music{};
+        std::filesystem::path MusicPath{};
+        bool MusicLoops{};
 
         // 상태 기록: 몇 초마다 재생 수와 리스너 위치를 로그로 남겨, 소리가 끊길 때 원인을 볼 수 있게 합니다.
         Uint32 StartedSinceReport{};
@@ -251,6 +253,10 @@ namespace Engine {
     }
 
     bool FAudioSystem::PlayMusic(const std::filesystem::path& Path, float Volume, bool Loop, float StartSeconds) {
+        if (Loop && mImpl->MusicLoops && !(IsFinite(StartSeconds) && StartSeconds > 0.0f) && !GetMusicPath().empty() && GetMusicPath() == Path) {
+            SetMusicVolume(Volume);
+            return true;
+        }
         StopMusic();
 
         auto Music{mImpl->Load(Path, MA_SOUND_FLAG_STREAM | MA_SOUND_FLAG_NO_SPATIALIZATION)};
@@ -269,7 +275,13 @@ namespace Engine {
         }
 
         mImpl->Music = std::move(Music);
+        mImpl->MusicPath = Path;
+        mImpl->MusicLoops = Loop;
         return true;
+    }
+
+    std::filesystem::path FAudioSystem::GetMusicPath() const {
+        return mImpl->Music && ma_sound_is_playing(mImpl->Music.get()) ? mImpl->MusicPath : std::filesystem::path{};
     }
 
     void FAudioSystem::SetMusicVolume(float Volume) {
@@ -280,6 +292,7 @@ namespace Engine {
 
     void FAudioSystem::StopMusic() {
         Release(mImpl->Music);
+        mImpl->MusicPath.clear();
     }
 
     void FAudioSystem::SetListener(const FVector& Location, const FQuat& Rotation) {

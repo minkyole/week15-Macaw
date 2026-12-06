@@ -470,6 +470,11 @@ namespace Game {
         }
         if (Message.mType == Game::ENetMessage::StartMatch) {
             if (Message.mPayload.empty() && Peer.mState == EState::Joined && mIsLobby && Peer.mPlayerId == GetRoomHost() && CanStartMatch()) {
+                // Flush the loading notification before OpenScene can block on map preparation.
+                for (auto& Client : mPeers) {
+                    Client.mConnection->Queue(Game::ENetMessage::PrepareTravel);
+                    Client.mConnection->Flush();
+                }
                 // 로비 스크립트가 방장이 고른 맵을 "Macaw.MatchScene" 세션 값으로 남기면 그 맵으로 시작합니다.
                 Core::FString ChosenScene{};
                 const auto* Instance{World.GetGameInstance()};
@@ -483,9 +488,11 @@ namespace Game {
                     mMatchStarting = World.OpenScene(mMatchScene);
                 }
                 if (!mMatchStarting) {
-                    return Peer.mConnection->Queue(Game::ENetMessage::RoomError, "게임 맵을 열 수 없습니다.");
+                    for (auto& Client : mPeers) Client.mConnection->Queue(Game::ENetMessage::RoomError, "게임 맵을 열 수 없습니다.");
+                    return true;
                 }
             }
+            if (!mMatchStarting) return Peer.mConnection->Queue(Game::ENetMessage::RoomError, "두 명 이상 입장한 뒤 방장이 시작할 수 있습니다.");
             return true;
         }
         if (Peer.mState == EState::AwaitReady && Peer.mPlayerId != 0 && Message.mType != Game::ENetMessage::Ready) {

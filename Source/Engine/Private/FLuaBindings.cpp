@@ -1242,11 +1242,13 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
                     const Asset::UStaticMesh* Asset{Mesh->GetStaticMesh()};
                     if (Asset == nullptr) {
                         if (Mesh->ShouldCreateRenderState()) {
-                            continue; // 메시 경로가 비어 있는 컴포넌트입니다(기다릴 것이 없음).
+                            const auto* Material{Mesh->GetMaterial()};
+                            if (Material != nullptr && !Material->AreTexturesReady()) ++Count;
+                            continue;
                         }
                         const FVector At{Mesh->GetTransform().mLocation};
                         if (At.x >= Minimum.x && At.x <= Maximum.x && At.y >= Minimum.y && At.y <= Maximum.y && At.z >= Minimum.z && At.z <= Maximum.z) {
-                            ++Count; // 메시를 아직 읽는 중입니다.
+                            if (Mesh->IsVisualAssetPending()) ++Count; // 실패한 에셋을 영원히 기다리지 않습니다.
                         }
                         continue;
                     }
@@ -1255,9 +1257,10 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
                         || Bounds.mMaximum.z < Minimum.z || Bounds.mMinimum.z > Maximum.z) {
                         continue;
                     }
-                    if (Mesh->IsCollisionAssetPending()) {
+                    if (Mesh->IsVisualAssetPending() || Mesh->IsCollisionAssetPending()) {
                         ++Count; // 지면 높이(GroundPoint) 등에 쓰는 충돌 데이터를 아직 읽는 중입니다.
                     }
+                    if (const auto* Override{Mesh->GetMaterial()}; Override != nullptr && !Override->AreTexturesReady()) ++Count;
                     for (Index_t Slot{}; Slot < Asset->GetMeshData().GetMaterialSlots().size(); ++Slot) {
                         const Asset::UMaterial* Material{Mesh->GetSlotMaterial(Slot)};
                         if (Material != nullptr && !Material->AreTexturesReady()) { // 기본색·노멀 등 슬롯 텍스처를 한꺼번에 요청합니다.
