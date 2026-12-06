@@ -254,6 +254,7 @@ end
 
 local function UseGraph()
     if State.mAnimMode ~= "Graph" then
+        if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.2) end
         State.mMesh:UseAnimGraph()
         State.mAnimMode = "Graph"
     end
@@ -263,6 +264,7 @@ local function PlayAction(Path, Looping)
     if Shared.Western and Shared.Western.AnimationFor then
         Path = Shared.Western.AnimationFor(State.mEntry or {Kind = "Player", Model = Settings.StartModel}, Path)
     end
+    if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.18) end
     assert(State.mMesh:PlayAnimation(Path, Looping, 1),
         "Cannot play test player animation: " .. Path)
     State.mAnimMode = Looping and "Loop" or "Once"
@@ -1594,7 +1596,7 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
 
     -- 움직이면 시설 이용과 동작이 끝납니다.
     local WantsMove = Axis(Key.W, Key.S) ~= 0 or Axis(Key.D, Key.A) ~= 0
-    if WantsMove and State.mAction ~= nil then
+    if WantsMove and State.mAction ~= nil and State.mAction ~= "Facility" then
         StopAction()
     end
 
@@ -1604,10 +1606,11 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
         if Animation then
             State.mAction = "Facility"
             local Job = Shared.Western.Jobs[Entry.Id]
-            if State.mWesternAnimation ~= Animation or State.mWesternJob ~= Job then
-                local _, Loop = Shared.Western.JobAnimation(Entry)
+            local _, Loop, Phase = Shared.Western.JobAnimation(Entry)
+            if State.mWesternAnimation ~= Animation or State.mWesternJob ~= Job or State.mWesternPhase ~= Phase then
                 PlayAction(Animation, Loop)
             end
+            State.mWesternPhase = Phase
             State.mWesternJob = Job
         elseif State.mWesternAnimation or State.mWesternJob or State.mAction == "Facility" then
             State.mWesternJob = nil
