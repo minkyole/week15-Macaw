@@ -251,7 +251,6 @@ local ClipDurations = {
     ["Piano Playing"] = 22.833333333333332,
     ["Drawing Gun"] = 2,
     ["Pistol Aim"] = 7.1,
-    ["Shooting Pistol"] = 2.6666666666666665,
     ["Reloading"] = 3.6666666666666665,
     ["Lower Pistol"] = 5.366666666666666,
     ["Holding Idle"] = 6,
@@ -300,16 +299,19 @@ local function Clip(Name, Duration, Loop)
         Duration = (Loop or SustainedClips[Name]) and Duration or (ClipDurations[Name] or Duration),
         Loop = Loop == true or SustainedClips[Name] == true}
 end
+local ShootingProfile = {Clip("Shooting (1)", 35 / 30, true)}
 local ActionProfiles = {
     EastStoreFrontBench = {Clip("Wiping Sweat", 2.64), Clip("Looking Around", 3.5, true)},
-    EastStoreFrontCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    EastStoreFrontCart = {
+        Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6), LoopFirstForPlayer = true},
     EastStoreFrontPot = {Clip("Watering", 5.6)},
     EastStoreEndPost = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
     SaloonPlazaNotice = {Clip("Inspecting", 3.17), Clip("Looking Around", 3.5, true)},
     SaloonPlazaLantern = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Working On Device", 6.44)},
     SouthBarrelRack = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Inspecting", 3.17)},
     SouthYardStand = {Clip("Picking Up Object", 3.44), Clip("Working On Device", 6.44)},
-    SouthStreetCart = {Clip("Kneeling Inspecting", 4.94), Clip("Inspecting", 3.17)},
+    SouthStreetCart = {
+        Clip("Kneeling Inspecting", 4.94), Clip("Inspecting", 3.17), LoopFirstForPlayer = true},
     SouthPorchCrate = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
     SouthRoadWoodrack = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17), Clip("Head Nod Yes", 2.6)},
     LakeWaterFetch = {Clip("Kneeling Inspecting", 4.94), Clip("Picking Up Object", 3.44), Clip("Wiping Sweat", 2.64)},
@@ -319,17 +321,21 @@ local ActionProfiles = {
     MainStreetSackStack = {Clip("Kneeling Inspecting", 4.94), Clip("Picking Up Object", 3.44)},
     MainStreetNoticeWall = {Clip("Inspecting", 3.17), Clip("Looking Around", 3.5, true)},
     MainStreetLantern = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Working On Device", 6.44)},
-    MainStreetYardCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    MainStreetYardCart = {
+        Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6), LoopFirstForPlayer = true},
     WaterTowerCheck = {Clip("Pulling Lever", 6.27), Clip("Working On Device", 6.44)},
-    MainRoadCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    MainRoadCart = {
+        Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6), LoopFirstForPlayer = true},
     PorchBarrelCheck = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
     AwningCargoCheck = {Clip("Looking Through Files Low", 14.4), Clip("Inspecting", 3.17)},
     CornerBarrelCheck = {Clip("Working On Device", 6.44), Clip("Wiping Sweat", 2.64)},
-    CaveEntryCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    CaveEntryCart = {
+        Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6), LoopFirstForPlayer = true},
     CaveJunctionTools = {Clip("Working On Device", 6.44), Clip("Inspecting", 3.17)},
     CaveWestCart = {Clip("Push Start", 4.74), Clip("Pushing", 2.67), Clip("Push Stop", 2.6)},
     CaveWestTools = {Clip("Picking Up Object", 3.44), Clip("Working On Device", 6.44)},
-    EastWagonCheck = {Clip("Kneeling Inspecting", 4.94), Clip("Inspecting", 3.17)},
+    EastWagonCheck = {
+        Clip("Kneeling Inspecting", 4.94), Clip("Inspecting", 3.17), LoopFirstForPlayer = true},
     NorthWoodyardAxe = {Clip("Working On Device", 6.44), Clip("Wiping Sweat", 2.64)},
     EastCarpentrySaw = {Clip("Working On Device", 6.44), Clip("Inspecting", 3.17)},
     MidtownBootShop = {Clip("Check Shoe", 4.7), Clip("Inspecting", 3.17)},
@@ -338,7 +344,8 @@ local ActionProfiles = {
     EastWindmillPump = {Clip("Pulling Lever", 6.27), Clip("Working On Device", 6.44)},
     EastAwningRope = {Clip("Pulling A Rope", 14.74)},
     EastMarketFlour = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
-    EastMarketCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    EastMarketCart = {
+        Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6), LoopFirstForPlayer = true},
     EastPlazaHarrow = {Clip("Kneeling Inspecting", 4.94), Clip("Working On Device", 6.44)},
     EastPlazaPot = {Clip("Watering", 5.6)},
     ChurchBellPull = {Clip("Pulling A Rope", 14.74)},
@@ -362,20 +369,21 @@ local ActionProfiles = {
     RailSideCrate = {Clip("Working On Device", 6.44), Clip("Inspecting", 3.17)},
     RailOverlookRest = {Clip("Wiping Sweat", 2.64), Clip("Leaning", 3.34), Clip("Looking Around", 4, true)},
     MineCrane = {Clip("Inspecting", 3.17), Clip("Pulling Lever", 6.27)},
-    MineCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    MineCart = {
+        Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6), LoopFirstForPlayer = true},
     MineRails = {Clip("Kneeling Inspecting", 4.94), Clip("Looking Around", 3, true)},
     MineCargo = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
     MineTools = {Clip("Working On Device", 6.44), Clip("Inspecting", 3.17)},
     MineRest = {Clip("Wiping Sweat", 2.64), Clip("Arm Stretching", 8.87), Clip("Looking Around", 4, true)},
-    DesertRange = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
-    DesertRange2 = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
-    DesertRange3 = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
-    GunfightA = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
-    GunfightB = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
-    GunfightJoin = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
-    GunfightJoinB = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
-    RevolverRange = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
-    QuickDraw = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
+    DesertRange = ShootingProfile,
+    DesertRange2 = ShootingProfile,
+    DesertRange3 = ShootingProfile,
+    GunfightA = ShootingProfile,
+    GunfightB = ShootingProfile,
+    GunfightJoin = ShootingProfile,
+    GunfightJoinB = ShootingProfile,
+    RevolverRange = ShootingProfile,
+    QuickDraw = ShootingProfile,
     Chair01Rest = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
     Chair02Rest = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
     Bench01Left = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
@@ -451,7 +459,7 @@ local ActionProfiles = {
     Supply = {Clip("Picking Up Object", 3.44), Clip("Holding Idle", 6)},
     ReturnCrate = {Clip("Wiping Sweat", 2.64)},
     CrateInspect = {Clip("Inspecting", 3.17)},
-    Cart = {Clip("Kneeling Inspecting", 4.94)},
+    Cart = {Clip("Kneeling Inspecting", 4.94), LoopFirstForPlayer = true},
     Drink = {Clip("Drinking", 8.87)},
     SaloonRest = {Clip("Sitting Drinking", 15.2),
         Clip("Sit To Stand", 2.27)},
@@ -499,7 +507,6 @@ local AnimationCopies = {
         ["Animations/Mixamo/Piano Playing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Piano Playing.masset",
         ["Animations/Mixamo/Drawing Gun.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Drawing Gun.masset",
         ["Animations/Mixamo/Pistol Aim.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Pistol Aim.masset",
-        ["Animations/Mixamo/Shooting Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Shooting Pistol.masset",
         ["Animations/Mixamo/Reloading.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Reloading.masset",
         ["Animations/Mixamo/Lower Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Lower Pistol.masset",
         ["Animations/Mixamo/Holding Idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Holding Idle.masset",
@@ -572,7 +579,6 @@ local AnimationCopies = {
         ["Animations/Mixamo/Piano Playing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Piano Playing.masset",
         ["Animations/Mixamo/Drawing Gun.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Drawing Gun.masset",
         ["Animations/Mixamo/Pistol Aim.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Pistol Aim.masset",
-        ["Animations/Mixamo/Shooting Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Shooting Pistol.masset",
         ["Animations/Mixamo/Reloading.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Reloading.masset",
         ["Animations/Mixamo/Lower Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Lower Pistol.masset",
         ["Animations/Mixamo/Holding Idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Holding Idle.masset",
@@ -622,10 +628,6 @@ local AnimationCopies = {
 }
 function Town.AnimationFor(Entry, Animation)
     local Model = Entry and Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
-    if Animation == "Animations/Mixamo/Shooting Pistol.masset" then
-        return "TestScenes/WesternInteractionTest/ShootingAnimationsV1/" .. Model
-            .. "/Mixamo/Shooting Pistol.masset"
-    end
     local Copies = AnimationCopies[Model]
     return Copies and Copies[Animation] or Animation
 end
@@ -636,6 +638,7 @@ end
 -- Public IDs match the named Blackboard keys in StartResidentRoutine.
 Town.Keys = {Destination = 1, HasDestination = 2, UseFacility = 3, ActionComplete = 4,
              EventPending = 5, Interrupted = 6, Carrying = 7, SlotReserved = 8}
+Town.MinNpcInteractionDuration = 7
 
 local function Distance(A, B)
     return Vector.new(A.x - B.x, A.y - B.y, 0):Length()
@@ -694,7 +697,7 @@ local function ApplySeatPose(Entry, Job)
     local Model = Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
     local Offset = Target.SeatTop - Target.Position.z + (SeatContactDepth[Model] or 0.10)
         - (SeatPelvis[Model] or SeatPelvis.Ch38_nonPBR)
-    local IdleDuration = Target.Phases[1].Duration
+    local IdleDuration = Target.Phases[1].Duration + (Job.ExtendedPhase == 1 and Job.ExtraDuration or 0)
     local ExitDuration = Target.Phases[2].Duration
     local Weight = 1
     if Job.Elapsed > IdleDuration then
@@ -862,6 +865,35 @@ function Town.YieldFacilityToPlayer(Entry, Target)
     end
 end
 
+local function SetInteractionDuration(Entry, Job)
+    local Target = Job.Facility
+    local Duration = Target.Duration
+    Job.Duration = Duration
+    if Entry.Kind ~= "NPC" or Duration >= Town.MinNpcInteractionDuration
+        or Target.Kind == "Pass" or Target.Kind == "Queue"
+        or Target.Kind == "Shooting" or Target.Kind == "Gunfight"
+        or Entry.WesternRecovery == Target
+        or (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1] == Target) then return end
+
+    local Phases = Target.Phases
+    if Phases then
+        for Index = #Phases, 1, -1 do
+            if Phases[Index].Loop then
+                Job.ExtendedPhase = Index
+                Job.ExtraDuration = Town.MinNpcInteractionDuration - Duration
+                break
+            end
+        end
+        if not Job.ExtendedPhase then
+            -- Repeat a short sequence in full so its last gesture can finish.
+            Job.Duration = Duration * math.ceil(Town.MinNpcInteractionDuration / Duration)
+            Job.RepeatPhases = true
+            return
+        end
+    end
+    Job.Duration = Town.MinNpcInteractionDuration
+end
+
 function Town.Reserve(Entry, Target, PlayerRequested)
     if Target and not Allowed(Entry, Target) then return false, "NotAllowed" end
     Town.FacilityStatus(Target)
@@ -881,9 +913,11 @@ function Town.Reserve(Entry, Target, PlayerRequested)
     Town.Release(Entry)
     Target.User = Entry
     local TravelTime = Distance(Entry.Actor:GetActorLocation(), Target.Position) / 1.55
-    Town.Jobs[Entry.Id] = {Facility = Target, Owner = Entry, Elapsed = 0, Started = false,
-        LeaseUntil = Town.Clock + math.max(10, TravelTime + Target.Duration + 8)}
-    if Town.Social then Town.Social.OnReserved(Entry, Town.Jobs[Entry.Id]) end
+    local Job = {Facility = Target, Owner = Entry, Elapsed = 0, Started = false}
+    SetInteractionDuration(Entry, Job)
+    Job.LeaseUntil = Town.Clock + math.max(10, TravelTime + Job.Duration + 8)
+    Town.Jobs[Entry.Id] = Job
+    if Town.Social then Town.Social.OnReserved(Entry, Job) end
     return true
 end
 
@@ -903,7 +937,6 @@ end
 function Town.SpeechFacing(FacilityRef)
     local X, Y = 0, 0
     if FacilityRef.Kind == "Shooting" or FacilityRef.Kind == "Gunfight" then
-        -- The shooting clip aims along local +X; speech's -Y offset turns it away.
         return FacilityRef.Rotation
     elseif FacilityRef.Kind == "SpeechSpeaker" then
         local Count = 0
@@ -968,26 +1001,32 @@ function Town.JobAnimation(Entry)
         return SpeechAnimation(Entry, Job)
     end
     if Town.Social and Job.Social then return Town.Social.Animation(Entry, Job) end
-    local Phases = Facility.Phases
-    local Exit = Phases and Phases[#Phases]
-    local Seated = Facility.SeatTop or Kind == "Rest"
-        or (Exit and Exit.Animation:find("Sit To Stand", 1, true))
-    if Entry.Kind == "Player" and not Seated and Kind ~= "Shooting" and Kind ~= "Gunfight" then
-        return Town.AnimationFor(Entry, InteractionLoop), true
-    end
-
     local Elapsed = Job.Elapsed
     if Kind == "Talk" and not (Town.Pair and Town.Pair.TalkStart) then
         return Town.AnimationFor(Entry, Idle), true
     end
+    local Phases = Facility.Phases
     if Phases then
+        if Entry.Kind == "Player" and Phases.LoopFirstForPlayer then
+            return Town.AnimationFor(Entry, Phases[1].Animation), true
+        end
+        local Cycle = Job.Cycle or 0
+        if Job.RepeatPhases and not Job.Finishing then
+            Cycle = math.floor(Elapsed / Facility.Duration)
+            Elapsed = Elapsed % Facility.Duration
+        end
         for Index, Phase in ipairs(Phases) do
-            if Elapsed < Phase.Duration or Index == #Phases then
-                local PlaybackPhase = (Job.Cycle or 0) * #Phases + Index
+            local Duration = Phase.Duration + (Index == Job.ExtendedPhase and Job.ExtraDuration or 0)
+            if Elapsed < Duration or Index == #Phases then
+                local PlaybackPhase = Cycle * #Phases + Index
                 return Town.AnimationFor(Entry, Phase.Animation), Phase.Loop, PlaybackPhase
             end
-            Elapsed = Elapsed - Phase.Duration
+            Elapsed = Elapsed - Duration
         end
+    end
+    if Entry.Kind == "Player" and not Facility.SeatTop and Kind ~= "Rest"
+        and Kind ~= "Shooting" and Kind ~= "Gunfight" then
+        return Town.AnimationFor(Entry, InteractionLoop), true
     end
     return Town.AnimationFor(Entry, Facility.Animation), true
 end
@@ -1021,7 +1060,7 @@ function Town.Start(Entry)
     if Job.Facility.Id == "Queue1" and Entry.WesternEvent == "Water" then
         Entry.WesternQueueAtFront = true
     end
-    Job.LeaseUntil = Town.Clock + Job.Facility.Duration + 8
+    Job.LeaseUntil = Town.Clock + Job.Duration + 8
     -- Navigation arrival and E range are wider than the animation contact point.
     -- Align feet to the authored station before playing a contact animation.
     PoseValue.Rotation = Town.SpeechFacing(Job.Facility) or PoseValue.Rotation
@@ -1044,14 +1083,15 @@ function Town.UpdateFixedGunfightResident(Entry, FacilityId, DeltaTime)
     Pose.Location = FacilityRef.Position + Vector.new(0, 0, 0.9)
     Pose.Rotation = FacilityRef.Rotation
     Entry.Actor:SetActorTransform(Pose)
+    local Delay = FacilityId == "GunfightB" and FacilityRef.Duration * 0.5 or 0
     local Job = Town.Jobs[Entry.Id]
     if not Job then
         if not Town.Reserve(Entry, FacilityRef) then return nil end
         local Started = Town.Start(Entry)
         Job = Town.Jobs[Entry.Id]
-        if Job and FacilityId == "GunfightB" then
-            -- Offset B by half a cycle so A and B trade shots alternately.
-            Job.Elapsed = Job.Facility.Duration * 0.5
+        if Started and Delay > 0 then
+            Job.Elapsed = -Delay
+            return Town.AnimationFor(Entry, Idle), true, 0
         end
         return Started
     end
@@ -1066,8 +1106,13 @@ function Town.UpdateFixedGunfightResident(Entry, FacilityId, DeltaTime)
         Job.LeaseUntil = Town.Clock + 8
         return Town.AnimationFor(Entry, Idle), true, 0
     end
-    Job.GunfightPaused = false
+    if Job.GunfightPaused then
+        Job.Elapsed = -Delay
+        Job.GunfightPaused = false
+        if Delay == 0 then return Town.JobAnimation(Entry) end
+    end
     Town.Advance(Entry, DeltaTime)
+    if Job.Elapsed < 0 then return Town.AnimationFor(Entry, Idle), true, 0 end
     return Town.JobAnimation(Entry)
 end
 
@@ -1152,7 +1197,7 @@ function Town.Advance(Entry, DeltaTime)
         end
         if not Pair.TalkStart then return false end
         Job.Elapsed = Town.Clock - Pair.TalkStart
-        if Job.Elapsed >= Job.Facility.Duration then
+        if Job.Elapsed >= Job.Duration then
             Pair[Id .. "Done"] = true
             return Complete(Entry, Job)
         end
@@ -1175,7 +1220,7 @@ function Town.Advance(Entry, DeltaTime)
             -- Players stay seated until E or movement requests standing up.
             Job.Elapsed = IdleDuration / 2
         end
-        Job.LeaseUntil = Town.Clock + Job.Facility.Duration + 8
+        Job.LeaseUntil = Town.Clock + Job.Duration + 8
         ApplySeatPose(Entry, Job)
     end
     if Entry.Kind == "Player" and not Job.Finishing and not Job.Facility.SeatTop then
@@ -1187,7 +1232,7 @@ function Town.Advance(Entry, DeltaTime)
         Job.LeaseUntil = Town.Clock + Duration + 8
         return false
     end
-    if Job.Elapsed >= Job.Facility.Duration then return Complete(Entry, Job) end
+    if Job.Elapsed >= Job.Duration then return Complete(Entry, Job) end
     return false
 end
 
@@ -1198,7 +1243,7 @@ function Town.Cancel(Entry)
     local Phases = Job.Facility.Phases
     if Job.Started and not Job.Social and Phases and #Phases >= 2
         and Phases[#Phases].Animation:find("Sit To Stand", 1, true) then
-        Job.Elapsed = math.max(Job.Elapsed, Job.Facility.Duration - Phases[#Phases].Duration)
+        Job.Elapsed = math.max(Job.Elapsed, Job.Duration - Phases[#Phases].Duration)
         Job.Finishing = true
         return
     end
@@ -1467,21 +1512,40 @@ function Town.ChooseRandom(Entry, ExcludeIds)
     end
     local Pool = #Candidates > 0 and Candidates or Fallback
     if #Pool == 0 then return nil end
-    -- 가까운 시설일수록 잘 뽑히도록 거리 가중치 exp(-거리/RandomPickDistance)로 추첨합니다.
+    -- 1) 목적지 분산: 다른 NPC가 예약한 목적지(걸어가는 중 포함)가 12 m 안에 가장 적은 후보만 남깁니다.
+    local Destinations = {}
+    for _, Job in pairs(Town.Jobs) do
+        if Job.Owner ~= Entry and Job.Owner.Kind == "NPC" then
+            Destinations[#Destinations + 1] = Job.Facility.Position
+        end
+    end
+    local SpreadRadius = 12
+    local Best, FewestNearby = {}, math.huge
+    for _, Target in ipairs(Pool) do
+        local Nearby = 0
+        for _, Position in ipairs(Destinations) do
+            if Distance(Target.Position, Position) < SpreadRadius then Nearby = Nearby + 1 end
+        end
+        if Nearby < FewestNearby then
+            Best, FewestNearby = {}, Nearby
+        end
+        if Nearby == FewestNearby then Best[#Best + 1] = Target end
+    end
+    -- 2) 그중 가까운 시설일수록 잘 뽑히도록 거리 가중치 exp(-거리/RandomPickDistance)로 추첨합니다.
     -- 균등 추첨은 평균 62 m(약 40초)를 걸어 시설이 대부분 '예약된 채 빈' 상태였고, 15 m면 평균 25 m로 줄면서 60 m 넘는 곳도 5%는 뽑혀 마을 전체를 돕니다.
     local Location = Entry.Actor:GetActorLocation()
     local Weights, Total = {}, 0
-    for Index, Fac in ipairs(Pool) do
+    for Index, Fac in ipairs(Best) do
         Weights[Index] = math.exp(-Distance(Location, Fac.Position) / RandomPickDistance)
         Total = Total + Weights[Index]
     end
-    if Total <= 0 then return Pool[math.random(#Pool)] end
+    if Total <= 0 then return Best[math.random(#Best)] end
     local Pick = math.random() * Total
     for Index, Weight in ipairs(Weights) do
         Pick = Pick - Weight
-        if Pick <= 0 then return Pool[Index] end
+        if Pick <= 0 then return Best[Index] end
     end
-    return Pool[#Pool]
+    return Best[#Best]
 end
 
 function Town.ReserveRandom(Entry, ExcludeIds, MaxAttempts)
@@ -1496,7 +1560,7 @@ function Town.ReserveRandom(Entry, ExcludeIds, MaxAttempts)
             local Job = Town.Jobs[Entry.Id]
             local Goal = Job.Facility.Position
             local Waypoints, RouteDist = Town.BuildRoadRoute(Entry.Actor:GetActorLocation(), Goal)
-            Job.LeaseUntil = Town.Clock + math.max(15, RouteDist / 1.55 + Job.Facility.Duration + 12)
+            Job.LeaseUntil = Town.Clock + math.max(15, RouteDist / 1.55 + Job.Duration + 12)
             Entry.WesternWaypoints = Waypoints
             return Job.Facility, Waypoints
         end
@@ -1715,7 +1779,6 @@ local function UpdateTown(DeltaTime)
     end
     if Shared.Round.State ~= "Playing" then return end
     Town.Clock = Town.Clock + DeltaTime
-    if Town.Shooting then Town.Shooting.Update() end
     ExpireReservations()
     local Player = World.FindActor("Player")
     local Entry = Player and Shared.Game.Find(Player)

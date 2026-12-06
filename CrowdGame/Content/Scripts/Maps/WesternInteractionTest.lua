@@ -143,7 +143,6 @@ local ClipDurations = {
     ["Piano Playing"] = 22.833333333333332,
     ["Drawing Gun"] = 2,
     ["Pistol Aim"] = 7.1,
-    ["Shooting Pistol"] = 2.6666666666666665,
     ["Reloading"] = 3.6666666666666665,
     ["Lower Pistol"] = 5.366666666666666,
     ["Holding Idle"] = 6,
@@ -192,9 +191,10 @@ local function Clip(Name, Duration, Loop)
         Duration = (Loop or SustainedClips[Name]) and Duration or (ClipDurations[Name] or Duration),
         Loop = Loop == true or SustainedClips[Name] == true}
 end
+local ShootingProfile = {Clip("Shooting (1)", 35 / 30, true)}
 local ActionProfiles = {
-    RevolverRange = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
-    QuickDraw = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
+    RevolverRange = ShootingProfile,
+    QuickDraw = ShootingProfile,
     Chair01Rest = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
     Chair02Rest = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
     Bench01Left = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
@@ -313,7 +313,6 @@ local AnimationCopies = {
         ["Animations/Mixamo/Piano Playing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Piano Playing.masset",
         ["Animations/Mixamo/Drawing Gun.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Drawing Gun.masset",
         ["Animations/Mixamo/Pistol Aim.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Pistol Aim.masset",
-        ["Animations/Mixamo/Shooting Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Shooting Pistol.masset",
         ["Animations/Mixamo/Reloading.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Reloading.masset",
         ["Animations/Mixamo/Lower Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Lower Pistol.masset",
         ["Animations/Mixamo/Holding Idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Holding Idle.masset",
@@ -386,7 +385,6 @@ local AnimationCopies = {
         ["Animations/Mixamo/Piano Playing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Piano Playing.masset",
         ["Animations/Mixamo/Drawing Gun.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Drawing Gun.masset",
         ["Animations/Mixamo/Pistol Aim.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Pistol Aim.masset",
-        ["Animations/Mixamo/Shooting Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Shooting Pistol.masset",
         ["Animations/Mixamo/Reloading.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Reloading.masset",
         ["Animations/Mixamo/Lower Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Lower Pistol.masset",
         ["Animations/Mixamo/Holding Idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Holding Idle.masset",
@@ -436,10 +434,6 @@ local AnimationCopies = {
 }
 function Town.AnimationFor(Entry, Animation)
     local Model = Entry and Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
-    if Animation == "Animations/Mixamo/Shooting Pistol.masset" then
-        return "TestScenes/WesternInteractionTest/ShootingAnimationsV1/" .. Model
-            .. "/Mixamo/Shooting Pistol.masset"
-    end
     local Copies = AnimationCopies[Model]
     return Copies and Copies[Animation] or Animation
 end
@@ -636,7 +630,6 @@ end
 function Town.SpeechFacing(FacilityRef)
     local X, Y = 0, 0
     if FacilityRef.Kind == "Shooting" then
-        -- The shooting clip aims along local +X; speech's -Y offset turns it away.
         return FacilityRef.Rotation
     elseif FacilityRef.Kind == "SpeechSpeaker" then
         for Index = 1, 6 do
@@ -1189,7 +1182,7 @@ end
 function BeginPlay()
     assert(World.GetNetMode() == "Standalone", "Western town setup currently requires standalone PIE")
     Shared.Western = Town
-    assert(World.SpawnScriptActor("Western Shooting Behaviors", "Scripts/WesternTestShooting.lua"))
+    assert(World.SpawnScriptActor("Western Shooting Behaviors", "Scripts/WesternShooting.lua"))
     assert(World.SpawnScriptActor("Western Social Behaviors", "Scripts/WesternTestSocial.lua"))
     if World.EnsureHUD then assert(World.EnsureHUD(), "Cannot create the western HUD") end
     assert(World.SpawnScriptActor("Western Game Mode", "Scripts/GameMode.lua"))
@@ -1237,7 +1230,6 @@ local function UpdateTest(DeltaTime)
     end
     if Shared.Round.State ~= "Playing" then return end
     Town.Clock = Town.Clock + DeltaTime
-    if Town.Shooting then Town.Shooting.Update() end
     ExpireReservations()
     UpdatePair()
     if not Town.Previewed and Town.Clock >= Town.NextWater - 5 then
