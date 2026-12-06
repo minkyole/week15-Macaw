@@ -3,6 +3,7 @@ local Entry, Mesh, Tree, Town
 local Step, LastAnimation, ActionStarted = 0, nil, false
 local LastPhase, LastLoop
 local LastState, FailedFacilities = 0, {}
+local FailedUntil, LastFacilityId = {}, nil
 local Initialized, NextAttempt = false, 0
 local SpeechFacilityId, GunfightFacilityId
 local Idle = "Animations/ActionAdventure/idle.masset"
@@ -94,6 +95,9 @@ local function UpdateResident(DeltaTime)
     if State == 7 and LastState ~= 7 then
         local Job = Town.Jobs[Entry.Id]
         local FacilityId = Job and Job.Facility.Id or "Unknown"
+        if FacilityId ~= "Unknown" then
+            FailedUntil[FacilityId] = Town.Clock + 20
+        end
         if not FailedFacilities[FacilityId] then
             FailedFacilities[FacilityId] = true
             local Reason = Tree.GetStateTreeReason and Tree:GetStateTreeReason() or "Path request failed"
@@ -107,59 +111,109 @@ local function UpdateResident(DeltaTime)
     LastState = State
     Tree:SetBlackboardBoolean(Keys.Carrying, false)
     Tree:SetBlackboardBoolean(Keys.EventPending, Entry.WesternEvent ~= nil)
-    if State == 5 or State == 6 or State == 7 or State == 8 then
+    -- If someone else took the reserved facility while we were walking, switch immediately.
+    local ActiveJob = Town.Jobs[Entry.Id]
+    if ActiveJob and not ActionStarted and ActiveJob.Facility.User and ActiveJob.Facility.User ~= Entry then
+        Town.Release(Entry)
+        Tree:SetBlackboardBoolean(Keys.Interrupted, true)
+        ActiveJob = nil
+    end
+    local HasPendingWaypoints = ActiveJob ~= nil and Entry.WesternWaypoints ~= nil and #Entry.WesternWaypoints > 0
+    if State == 7 or State == 8 then
+        Town.Release(Entry)
+        ActionStarted = false
+        Tree:SetBlackboardBoolean(Keys.SlotReserved, false)
+    elseif (State == 5 or State == 6) and not HasPendingWaypoints then
         Town.Release(Entry)
         ActionStarted = false
         Tree:SetBlackboardBoolean(Keys.SlotReserved, false)
     end
-    if State == 1 and not Tree:GetBlackboardBoolean(Keys.HasDestination)
-        and Town.Clock >= math.max(NextAttempt, Entry.WesternDepartAt or 0) then
-        -- The latest event/partner assignment is already reflected below.
-        -- A previous interrupt must not cancel the destination selected now.
-        Tree:SetBlackboardBoolean(Keys.Interrupted, false)
-        NextAttempt = Town.Clock + 0.5
-        local Specific = Entry.FollowTarget or Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
-            or Entry.WesternSocial or Entry.WesternRecovery
-            or (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1])
-        for Offset = 1, Specific and 1 or 3 do
-            local Candidate = Step + Offset
-            local Target = Entry.FollowTarget and {
-                Id = "Follow", Kind = "Follow",
-                Position = Entry.FollowTarget.Actor:GetActorLocation() - Vector.new(0, 0, 0.9),
-                Duration = 0.5, Animation = Idle, Public = true
-            } or Town.Choose(Entry, Entry.WesternHome, Candidate)
-            if Town.Reserve(Entry, Target) then
-                if not Specific then Step = Candidate end
-                if Entry.WesternNext == Target.Id then Entry.WesternNext = nil end
-                -- Cooperative selection may replace the requested station with
-                -- an assigned partner slot or a recovery point.
-                Target = Town.Jobs[Entry.Id].Facility
-                Entry.WesternWaitingFor, Entry.WesternFault = nil, nil
-                Tree:SetBlackboardVector(Keys.Destination, Target.Position)
-                Tree:SetBlackboardBoolean(Keys.ActionComplete, false)
-                Tree:SetBlackboardBoolean(Keys.HasDestination, true)
-                Tree:SetBlackboardBoolean(Keys.SlotReserved, true)
-                break
+    if State == 1 and not Tree:GetBlackboardBoolean(Keys.HasDestination) then
+        ActiveJob = Town.Jobs[Entry.Id]
+        if ActiveJob and Entry.WesternWaypoints and #Entry.WesternWaypoints > 0
+            and (not ActiveJob.Facility.User or ActiveJob.Facility.User == Entry) then
+            Tree:SetBlackboardBoolean(Keys.Interrupted, false)
+            Tree:SetBlackboardVector(Keys.Destination, Entry.WesternWaypoints[1])
+            Tree:SetBlackboardBoolean(Keys.ActionComplete, false)
+            Tree:SetBlackboardBoolean(Keys.HasDestination, true)
+            Tree:SetBlackboardBoolean(Keys.SlotReserved, true)
+        elseif Town.Clock >= math.max(NextAttempt, Entry.WesternDepartAt or 0) then
+            -- The latest event/partner assignment is already reflected below.
+            -- A previous interrupt must not cancel the destination selected now.
+            Tree:SetBlackboardBoolean(Keys.Interrupted, false)
+            NextAttempt = Town.Clock + 0.5
+            local Specific = Entry.FollowTarget or Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
+                or Entry.WesternSocial or Entry.WesternRecovery
+                or (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1])
+            if Specific then
+                local Target = Entry.FollowTarget and {
+                    Id = "Follow", Kind = "Follow",
+                    Position = Entry.FollowTarget.Actor:GetActorLocation() - Vector.new(0, 0, 0.9),
+                    Duration = 0.5, Animation = Idle, Public = true
+                } or Town.Choose(Entry, Entry.WesternHome, Step + 1)
+                if Town.Reserve(Entry, Target) then
+                    if Entry.WesternNext == Target.Id then Entry.WesternNext = nil end
+                    local Job = Town.Jobs[Entry.Id]
+                    Target = Job.Facility
+                    local Waypoints, RouteDist = Town.BuildRoadRoute(Actor:GetActorLocation(), Target.Position)
+                    Job.LeaseUntil = Town.Clock + math.max(15, RouteDist / 1.55 + Target.Duration + 12)
+                    Entry.WesternWaypoints = Waypoints
+                    Entry.WesternWaitingFor, Entry.WesternFault = nil, nil
+                    Tree:SetBlackboardVector(Keys.Destination, Waypoints[1])
+                    Tree:SetBlackboardBoolean(Keys.ActionComplete, false)
+                    Tree:SetBlackboardBoolean(Keys.HasDestination, true)
+                    Tree:SetBlackboardBoolean(Keys.SlotReserved, true)
+                else
+                    Entry.WesternWaitingFor = Target and Target.Id or "없음"
+                end
+            else
+                local Exclude = {}
+                if LastFacilityId then Exclude[LastFacilityId] = true end
+                for Id, Until in pairs(FailedUntil) do
+                    if Until > Town.Clock then Exclude[Id] = true end
+                end
+                local Target, Waypoints = Town.ReserveRandom(Entry, Exclude, 12)
+                if Target and Waypoints and #Waypoints > 0 then
+                    Entry.WesternWaitingFor, Entry.WesternFault = nil, nil
+                    Tree:SetBlackboardVector(Keys.Destination, Waypoints[1])
+                    Tree:SetBlackboardBoolean(Keys.ActionComplete, false)
+                    Tree:SetBlackboardBoolean(Keys.HasDestination, true)
+                    Tree:SetBlackboardBoolean(Keys.SlotReserved, true)
+                else
+                    Entry.WesternWaitingFor = "없음"
+                end
             end
-            Entry.WesternWaitingFor = Target and Target.Id or "없음"
         end
     end
     if Tree:GetBlackboardBoolean(Keys.UseFacility) then
-        if not ActionStarted then
-            local Animation, Loop, Phase = Town.Start(Entry)
-            ActionStarted = Animation ~= nil
-            if Animation then Play(Animation, Loop, Phase) else Tree:SetBlackboardBoolean(Keys.ActionComplete, true) end
-        end
-        if ActionStarted then
-            local Finished = Town.Advance(Entry, DeltaTime)
-            if Finished == nil or Finished then
-                Tree:SetBlackboardBoolean(Keys.ActionComplete, true)
-            else
-                local Animation, Loop, Phase = Town.JobAnimation(Entry)
-                if Animation then Play(Animation, Loop, Phase) end
+        if Entry.WesternWaypoints and #Entry.WesternWaypoints > 1 then
+            table.remove(Entry.WesternWaypoints, 1)
+            Tree:SetBlackboardBoolean(Keys.ActionComplete, true)
+            Play(Walk)
+        else
+            Entry.WesternWaypoints = nil
+            if not ActionStarted then
+                local Job = Town.Jobs[Entry.Id]
+                local Animation, Loop, Phase = Town.Start(Entry)
+                ActionStarted = Animation ~= nil
+                if Animation then
+                    if Job then LastFacilityId = Job.Facility.Id end
+                    Play(Animation, Loop, Phase)
+                else
+                    Tree:SetBlackboardBoolean(Keys.ActionComplete, true)
+                end
+            end
+            if ActionStarted then
+                local Finished = Town.Advance(Entry, DeltaTime)
+                if Finished == nil or Finished then
+                    Tree:SetBlackboardBoolean(Keys.ActionComplete, true)
+                else
+                    local Animation, Loop, Phase = Town.JobAnimation(Entry)
+                    if Animation then Play(Animation, Loop, Phase) end
+                end
             end
         end
-    elseif Tree:IsPatrolMoving() then
+    elseif Tree:IsPatrolMoving() or (Entry.WesternWaypoints and #Entry.WesternWaypoints > 0 and not ActionStarted) then
         Play(Walk)
     else
         Play(Idle)

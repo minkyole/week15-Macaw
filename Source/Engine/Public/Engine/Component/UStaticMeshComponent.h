@@ -98,6 +98,8 @@ namespace Engine {
         /** @brief 메시가 물리 충돌 형상을 사용하는지 반환합니다. */
         bool IsCollisionEnabled() const;
 
+        bool UsesMeshGeometryForNavigation() const { return mUseMeshGeometryForNavigation; }
+
         /** @brief 메시의 표시를 유지하며 물리 충돌을 켜거나 끕니다. */
         void SetCollisionEnabled(bool Enabled);
 
@@ -133,6 +135,10 @@ namespace Engine {
 
         UPROPERTY(Edit, Serialize, Name = "CollisionEnabled", Getter = IsCollisionEnabled, Setter = SetCollisionEnabled)
         bool mCollisionEnabled{true};
+
+        /** @brief 도로처럼 단순 충돌 상자로 근사하기 어려운 표면의 실제 삼각형을 사용합니다. */
+        UPROPERTY(Edit, Serialize, Category = "Navigation")
+        bool mUseMeshGeometryForNavigation{};
 
         /**
          * @brief 에셋 관리자가 보유한 정적 메시의 비소유 주소입니다.

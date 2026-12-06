@@ -6,6 +6,8 @@
 #include "CoreUObject/Reflection/Cast.h"
 #include "Engine/APawn.h"
 #include "Engine/Component/UPrimitiveComponent.h"
+#include "Engine/Component/UStaticMeshComponent.h"
+#include "Asset/FMeshData.h"
 #include "Engine/Navigation/ARecastNavMesh.h"
 #include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
@@ -36,6 +38,7 @@ namespace Engine {
         Core::TArray<float> mVertices{};
         Core::TArray<int> mIndices{};
         Core::TArray<FVector4> mBoundaryPlanes{};
+        bool mWalkable{true};
     };
 
     struct FRecastNavMeshGenerator::FRecastHeightField {
@@ -283,6 +286,42 @@ namespace Engine {
                     const auto& Shapes{Setup->GetAggGeom()};
                     const auto& Transform{Primitive->GetTransform()};
 
+                    const auto* StaticMesh{CoreUObject::Cast<Engine::UStaticMeshComponent>(Primitive)};
+                    if (StaticMesh != nullptr && StaticMesh->UsesMeshGeometryForNavigation()) {
+                        const auto& Mesh{StaticMesh->GetMeshData()};
+                        FRecastGeometry Surface{};
+                        Surface.mWalkable = Primitive->IsNavigationWalkable();
+                        bool First{true};
+                        for (const auto& Position : Mesh.GetPositions()) {
+                            const FVector Point{Engine::ToRecastPosition(Transform.TransformPosition(Position))};
+                            if (!Point.IsFinite()) {
+                                Error = "Invalid navigation mesh geometry on " + Actor->GetName() + ".";
+                                return false;
+                            }
+                            if (First) {
+                                Surface.mBounds = {Point, Point};
+                                First = false;
+                            } else {
+                                Surface.mBounds.mMinimum = Surface.mBounds.mMinimum.Min(Point);
+                                Surface.mBounds.mMaximum = Surface.mBounds.mMaximum.Max(Point);
+                            }
+                            Surface.mVertices.insert(Surface.mVertices.end(), {Point.x, Point.y, Point.z});
+                        }
+                        const auto& Indices{Mesh.GetIndices()};
+                        // Engine -> Recast 좌표 변환은 handedness를 반전합니다.
+                        const bool Mirrored{Transform.mScale.x * Transform.mScale.y * Transform.mScale.z < 0.0f};
+                        for (size_t Index{}; Index + 2 < Indices.size(); Index += 3) {
+                            Surface.mIndices.insert(Surface.mIndices.end(), {
+                                static_cast<int>(Indices[Index]),
+                                static_cast<int>(Indices[Index + (Mirrored ? 1 : 2)]),
+                                static_cast<int>(Indices[Index + (Mirrored ? 2 : 1)])});
+                        }
+                        if (!Surface.mIndices.empty()) {
+                            Geometry.push_back(std::move(Surface));
+                        }
+                        continue;
+                    }
+
                     // 지형 전체를 감싸는 Box 하나와 지형 충돌 참조를 저장합니다. 
                     // 이걸 나중에 타일 빌드 시에 사용하여 Navmesh 를 빌드합니다. 
                     if (const auto* HeightField{Setup->GetHeightField()}; HeightField != nullptr && !AppendHeightField(*HeightField, Transform.ToMatrix(), HeightFields)) {
@@ -291,6 +330,7 @@ namespace Engine {
                         return false;
                     }
 
+                    const size_t FirstShape{Geometry.size()};
                     for (const auto& Element : Shapes.mBoxElems) {
                         AppendBox(Element, Transform, Geometry);
                     }
@@ -313,6 +353,10 @@ namespace Engine {
 
                     for (const auto& Element : Shapes.mConvexElems) {
                         AppendConvex(Element, Transform, *Physics, Geometry);
+                    }
+
+                    for (size_t Index{FirstShape}; Index < Geometry.size(); ++Index) {
+                        Geometry[Index].mWalkable = Primitive->IsNavigationWalkable();
                     }
                 }
             }
@@ -555,6 +599,18 @@ namespace Engine {
         Core::TArray<unsigned char> Areas{};
 
         for (const auto* Shape : Input) {
+            // 장애물의 윗면은 rasterization에는 포함하되 보행 면으로 표시하지 않습니다.
+            // Low-hanging 필터가 낮은 장애물을 승격할 수 있으므로 compact 단계에서도 검사합니다.
+            Areas.assign(Shape->mIndices.size() / 3, RC_NULL_AREA);
+            if (!Shape->mWalkable) {
+                if (!rcRasterizeTriangles(&Context, Shape->mVertices.data(),
+                        static_cast<int>(Shape->mVertices.size() / 3), Shape->mIndices.data(),
+                        Areas.data(), static_cast<int>(Areas.size()), *Solid, Config.walkableClimb)) {
+                    Error = "Could not rasterize navigation obstacle.";
+                    return false;
+                }
+                continue;
+            }
             if (!RasterizeGeometry(Context, Config, Shape->mVertices, Shape->mIndices, Areas, *Solid)) {
                 Error = "Could not rasterize collision geometry.";
 
@@ -703,7 +759,8 @@ namespace Engine {
     }
 
     bool FRecastNavMeshGenerator::FRecastTileGenerator::IsInsideSolid(const FVector& Point, const FRecastGeometry& Shape) {
-        return ContainsPoint(Shape.mBounds, Point) && std::ranges::all_of(Shape.mBoundaryPlanes, [&Point](const FVector4& Plane) {
+        return !Shape.mBoundaryPlanes.empty() && ContainsPoint(Shape.mBounds, Point)
+            && std::ranges::all_of(Shape.mBoundaryPlanes, [&Point](const FVector4& Plane) {
             return Plane.x * Point.x + Plane.y * Point.y + Plane.z * Point.z + Plane.w < 0.0f;
         });
     }
@@ -724,8 +781,10 @@ namespace Engine {
                         return ContainsPoint(Box, Surface);
                     })};
 
-                    if (!InsideBounds || std::ranges::any_of(Geometry, [&Probe](const FRecastGeometry* Shape) {
-                        return IsInsideSolid(Probe, *Shape);
+                    const FVector BelowSurface{WorldX, WorldY - 1.01f * Field.ch, WorldZ};
+                    if (!InsideBounds || std::ranges::any_of(Geometry, [&Probe, &BelowSurface](const FRecastGeometry* Shape) {
+                        return IsInsideSolid(Probe, *Shape)
+                            || (!Shape->mWalkable && IsInsideSolid(BelowSurface, *Shape));
                     })) {
                         Field.areas[Index] = RC_NULL_AREA;
                     }
