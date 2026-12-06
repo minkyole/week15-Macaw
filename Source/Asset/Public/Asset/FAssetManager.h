@@ -202,6 +202,10 @@ namespace Asset {
 		// 단일 월드 전환 시 이전 맵의 에셋 캐시와 은퇴 목록을 비워 피크 메모리를 낮춤
 		void ReleaseLevelCaches();
 
+		// 경로에 PathPart가 들어간(대소문자 무시) 대기 중인 비동기 읽기를 대기열 앞으로 옮기고 그 수를 돌려줍니다.
+		// 시네마틱처럼 곧 보일 에셋(예: "Characters/")을 다른 에셋보다 먼저 읽을 때 씁니다.
+		Int32 PrioritizeAsyncLoads(const Core::FString& PathPart);
+
 		// 활성 월드에서 참조하지 않는 정적 및 스켈레탈 메시 캐시만 선택 회수
 		Uint32 PruneUnusedMeshes(const Core::TArray<const CoreUObject::UObject*>& ActiveMeshAssets);
 

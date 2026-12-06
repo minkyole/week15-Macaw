@@ -46,6 +46,8 @@ namespace Game {
         bool Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& TravelOffer, Core::FString& Error);
         std::optional<Uint8> GetLobbyState() const;
         const Core::FString& GetRoomNotice() const;
+        bool IsTravelPending() const { return mTravelPending; }
+        void BeginTravel() { mTravelPending = true; }
 
     private:
         bool ApplyPawnBunch(Engine::UWorld& World, const Game::FPawnBunch& Bunch);
@@ -73,6 +75,7 @@ namespace Game {
         Core::TArray<Game::FPlayerMove> mUnsentMoves{};
         Core::FString mGameSnapshot{};
         Core::FString mRoomNotice{};
+        bool mTravelPending{};
         std::optional<Uint8> mLobbyState{};
         FVector mLastMoveDirection{};
         FVector mOwnerPresentationOffset{};

@@ -38,6 +38,7 @@
 #include "Engine/Component/USimpleVehicleMovementComponent.h"
 #include "Engine/Component/USkeletalMeshComponent.h"
 #include "Engine/Component/UStaticMeshComponent.h"
+#include "Asset/UMaterial.h"
 #include "Engine/Component/UVehicleMovementComponent.h"
 #include "Engine/FWorldHit.h"
 #include "Engine/Navigation/UNavigationSystem.h"
@@ -1306,6 +1307,69 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
             }
         }
         return Result;
+    };
+    // 상자(Minimum~Maximum, m) 안 메시의 머티리얼 텍스처 읽기를 미리 요청합니다(시네마틱이 처음 비추는 컷에서 하얗게 보이지 않게).
+    // 텍스처는 보통 처음 그릴 때 요청되어 한 장씩 차례로 읽히므로, 부른 순서대로 먼저 읽힙니다.
+    // 아직 덜 읽힌 수(메시가 아직 없는 컴포넌트 + 충돌 데이터가 남은 컴포넌트 + 텍스처가 남은 머티리얼)를 돌려줍니다. 0이면 그 구역은 준비된 것입니다.
+    // 시작할 때 메시 충돌 데이터를 기다리지 않고 바로 Tick합니다. 충돌이 필요 없는 시네마틱 씬이 BeginPlay에서 부릅니다.
+    World["SkipStartupCollisionWait"] = [this]() {
+        mWorld.SkipStartupCollisionWait();
+    };
+    // 경로에 PathPart가 들어간 대기 중인 에셋 읽기를 먼저 하게 합니다. 예: World.PrioritizeLoads("Characters/")
+    World["PrioritizeLoads"] = [this](const Core::FString& PathPart) {
+        auto* Assets{mWorld.GetAssets()};
+        return Assets != nullptr ? Assets->PrioritizeAsyncLoads(PathPart) : 0;
+    };
+    World["PrefetchTextures"] = [this](const FVector& Minimum, const FVector& Maximum) {
+        Int32 Count{};
+        if (mWorld.GetNetMode() == Engine::ENetMode::DedicatedServer) {
+            return Count;
+        }
+        for (Engine::ULevel* Level : mWorld.GetActiveLevels()) {
+            if (Level == nullptr) {
+                continue;
+            }
+            for (const auto& Actor : Level->GetActors()) {
+                if (Actor->IsPendingDestroy()) {
+                    continue;
+                }
+                for (const auto& Component : Actor->GetComponents()) {
+                    auto* Mesh{CoreUObject::Cast<Engine::UMeshComponent>(Component.get())};
+                    if (Mesh == nullptr) {
+                        continue;
+                    }
+                    const Asset::UStaticMesh* Asset{Mesh->GetStaticMesh()};
+                    if (Asset == nullptr) {
+                        if (Mesh->ShouldCreateRenderState()) {
+                            const auto* Material{Mesh->GetMaterial()};
+                            if (Material != nullptr && !Material->AreTexturesReady()) ++Count;
+                            continue;
+                        }
+                        const FVector At{Mesh->GetTransform().mLocation};
+                        if (At.x >= Minimum.x && At.x <= Maximum.x && At.y >= Minimum.y && At.y <= Maximum.y && At.z >= Minimum.z && At.z <= Maximum.z) {
+                            if (Mesh->IsVisualAssetPending()) ++Count; // 실패한 에셋을 영원히 기다리지 않습니다.
+                        }
+                        continue;
+                    }
+                    const FBox Bounds{Mesh->GetWorldBounds()};
+                    if (Bounds.mMaximum.x < Minimum.x || Bounds.mMinimum.x > Maximum.x || Bounds.mMaximum.y < Minimum.y || Bounds.mMinimum.y > Maximum.y
+                        || Bounds.mMaximum.z < Minimum.z || Bounds.mMinimum.z > Maximum.z) {
+                        continue;
+                    }
+                    if (Mesh->IsVisualAssetPending() || Mesh->IsCollisionAssetPending()) {
+                        ++Count; // 지면 높이(GroundPoint) 등에 쓰는 충돌 데이터를 아직 읽는 중입니다.
+                    }
+                    if (const auto* Override{Mesh->GetMaterial()}; Override != nullptr && !Override->AreTexturesReady()) ++Count;
+                    for (Index_t Slot{}; Slot < Asset->GetMeshData().GetMaterialSlots().size(); ++Slot) {
+                        const Asset::UMaterial* Material{Mesh->GetSlotMaterial(Slot)};
+                        if (Material != nullptr && !Material->AreTexturesReady()) { // 기본색·노멀 등 슬롯 텍스처를 한꺼번에 요청합니다.
+                            ++Count;
+                        }
+                    }
+                }
+            }
+        }
+        return Count;
     };
     World["DestroyActor"] = [this](const FActorRef& Ref) {
         return mWorld.DestroyActor(Ref.mActor);

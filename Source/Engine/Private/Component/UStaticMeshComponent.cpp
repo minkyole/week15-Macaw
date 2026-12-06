@@ -160,6 +160,10 @@ namespace Engine {
         return mMeshPath.empty() || mStaticMesh != nullptr;
     }
 
+    bool Engine::UStaticMeshComponent::IsVisualAssetPending() const {
+        return UMeshComponent::IsVisualAssetPending() || mMeshLoad.IsPending();
+    }
+
     bool Engine::UStaticMeshComponent::IsCollisionAssetPending() const {
         return mCollisionEnabled && mMeshLoad.IsPending();
     }

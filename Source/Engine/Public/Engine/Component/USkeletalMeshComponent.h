@@ -167,6 +167,7 @@ namespace Engine {
          */
         bool ResolveMesh() override;
         bool IsCollisionAssetPending() const override;
+        bool IsVisualAssetPending() const override;
 
         /**
          * @brief 뼈별 바디와 관절을 만들 물리 에셋을 반환합니다.

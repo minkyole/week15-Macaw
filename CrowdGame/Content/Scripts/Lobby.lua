@@ -5,7 +5,7 @@
 -- 로비 액터는 Game Mode 다음, Player 앞에서 실행되어 입력 소비와 UI 표시를 담당합니다.
 
 local Options = {
-    {Key = "Map", Label = "맵", Default = 2, Values = {
+    {Key = "Map", Label = "맵", Default = 5, Values = {
         {Value = "Maps/Main.masset", Text = "연습장"},
         {Value = "Maps/Village120.masset", Text = "마을 (작게)"},
         {Value = "Maps/Village160.masset", Text = "마을 (보통)"},
@@ -14,10 +14,9 @@ local Options = {
     }},
     {Key = "NpcCount", Label = "NPC 수", Default = 5, Values = {}},
     {Key = "TimeLimit", Label = "시간 제한", Default = 8, Values = {}},
-    {Key = "Rounds", Label = "라운드 수", Default = 3, Values = {}},
+    {Key = "Rounds", Label = "라운드 수", Default = 1, Values = {{Value = "1", Text = "1라운드"}}},
     {Key = "PlayerRole", Label = "내 역할", Default = 1, Values = {
-        {Value = "Hunter", Text = "헌터"},
-        {Value = "Hider", Text = "하이더"},
+        {Value = "Random", Text = "랜덤 배정"},
     }},
     {Key = "BotHiders", Label = "봇 하이더", Default = 3, Values = {}},
 }
@@ -30,12 +29,12 @@ for Seconds = 60, 600, 30 do
     local Text = Seconds % 60 == 0 and (Minutes .. "분") or (Minutes .. "분 30초")
     table.insert(Options[3].Values, {Value = tostring(Seconds), Text = Text})
 end
-for Rounds = 1, 10 do
-    table.insert(Options[4].Values, {Value = tostring(Rounds), Text = Rounds .. "라운드"})
-end
 for Bots = 0, 6 do
     table.insert(Options[6].Values, {Value = tostring(Bots), Text = Bots .. "명"})
 end
+
+-- 게임 시작 전에 재생할 인트로 시네마틱 씬입니다. nil이면 바로 게임 맵을 엽니다.
+local IntroScene = "Maps/Cinematic.masset"
 
 local Gold = {0.86, 0.71, 0.40, 1}
 local Cream = {0.97, 0.92, 0.82, 1}
@@ -137,6 +136,7 @@ local function Start()
         return
     end
     SaveChoices()
+    World.SetSessionValue("Macaw.Loading.Request", "1")
     Starting = 0.4
 end
 
@@ -319,6 +319,7 @@ local function NearestStation()
 end
 
 function BeginPlay()
+    World.SetSessionValue("Macaw.Intro.Played", "") -- 새 게임마다 인트로를 다시 봅니다(CinematicDirector.lua).
     if IsClient then
         if not World.FindActor("Lobby_Settings") then return end  -- 로비 맵이 아니면 아무것도 하지 않습니다.
         -- 멀티에서는 역할과 봇 하이더를 고르지 않습니다(서버가 역할을 나눔). 앞의 네 항목은 서버 설정과 순서가 같습니다.
@@ -355,7 +356,22 @@ function Tick(DeltaTime)
         Starting = Starting - DeltaTime
         if Starting <= 0 then
             Starting = math.huge
-            if not World.OpenScene(Options[1].Values[Options[1].Index].Value) then
+            local Target = Options[1].Values[Options[1].Index].Value
+            -- 싱글은 인트로 시네마틱 씬을 먼저 띄우고, 그동안 앱이 게임 맵을 뒤에서 읽습니다(CinematicDirector.lua).
+            -- 멀티는 서버가 맵을 옮길 때 앱이 같은 씬을 띄웁니다.
+            local Opened = false
+            if World.GetNetMode() == "Standalone" and IntroScene then
+                World.SetSessionValue("Macaw.Preload.Scene", Target)
+                World.SetSessionValue("Macaw.Cinematic.Target", Target)
+                World.SetSessionValue("Macaw.Cinematic.Ready", "") -- 시네마틱 씬이 에셋을 다 읽을 때까지 앱이 로딩 화면을 보여 줌
+                Opened = (World.RequestLevelTransitionWithLoadingScreen and World.RequestLevelTransitionWithLoadingScreen(IntroScene)) or World.OpenScene(IntroScene) -- 로딩창부터 띄우고 씬을 읽음
+                if not Opened then
+                    World.SetSessionValue("Macaw.Preload.Scene", "")
+                    World.SetSessionValue("Macaw.Cinematic.Target", "")
+                end
+            end
+            if not Opened and not World.OpenScene(Target) then
+                World.SetSessionValue("Macaw.Loading.Request", "")
                 Starting = nil
                 ErrorMessage = "맵을 불러오지 못했어요. 설정을 확인하고 다시 시도하세요."
             end

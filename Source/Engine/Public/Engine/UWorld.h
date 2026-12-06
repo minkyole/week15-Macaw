@@ -509,6 +509,12 @@ namespace Engine {
         Engine::AActor* FindActor(const Core::FString& Name) const;
 
         /**
+         * @brief 시작할 때 메시 충돌 데이터를 다 읽을 때까지 Tick을 멈추지 않게 합니다(충돌이 필요 없는 시네마틱 씬용).
+         * @details BeginPlay 중에 부르면 이번 시작부터 적용됩니다.
+         */
+        void SkipStartupCollisionWait();
+
+        /**
          * @brief 이 월드가 소유하는 지정 타입의 서브시스템을 조회합니다.
          * @tparam T 조회할 구체 월드 서브시스템 타입입니다.
          * @return 월드가 소유하는 인스턴스의 비소유 주소입니다. 생성되지 않았으면 nullptr입니다.
@@ -716,6 +722,7 @@ namespace Engine {
          */
         Engine::EWorldPlayState mPlayState{Engine::EWorldPlayState::Stopped};
         bool mWaitingForStartupCollision{};
+        bool mSkipStartupCollisionWait{};
 
         std::unique_ptr<Engine::FLuaRuntime> mLuaRuntime{};
 
