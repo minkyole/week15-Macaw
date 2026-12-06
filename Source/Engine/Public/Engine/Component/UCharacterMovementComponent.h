@@ -7,6 +7,7 @@
 #include "UCharacterMovementComponent.generated.h"
 
 namespace Engine {
+	class UCapsuleComponent;
 
 	// 지면 보행, 낙하, 점프, 비행을 처리하는 캐릭터 이동 컴포넌트
 	UCLASS()
@@ -79,6 +80,8 @@ namespace Engine {
 		float GetMaxGroundSpeed() const;
 		void SimulateMove(float DeltaTime, const FVector& InputVector);
 		FQuat ComputeNextRotation(const FQuat& CurrentRotation, const FVector& HorizontalVelocity, float DeltaTime) const;
+		bool TryPatrolStepUp(Engine::UCapsuleComponent& Capsule, const FVector& ForwardDelta,
+			const FQuat& Rotation, const Engine::FHitResult& Obstacle);
 		void SimulateWalking(float DeltaTime, const FVector& InputVector);
 		void SimulateFalling(float DeltaTime, const FVector& InputVector);
 		void SimulateFlying(float DeltaTime, const FVector& InputVector);

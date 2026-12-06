@@ -7,7 +7,9 @@
 #include "Engine/APawn.h"
 #include "Engine/Component/UPrimitiveComponent.h"
 #include "Engine/Component/UStaticMeshComponent.h"
+#include "Asset/FAssetManager.h"
 #include "Asset/FMeshData.h"
+#include "Asset/UStaticMesh.h"
 #include "Engine/Navigation/ARecastNavMesh.h"
 #include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
@@ -266,31 +268,38 @@ namespace Engine {
                     const auto* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(Component.get())};
 
                     // primitive 가 아니면 패스
-                    if (Primitive == nullptr || !Primitive->IsRegistered() || Primitive->IsSimulatingPhysics()) {
+                    if (Primitive == nullptr || !Primitive->IsRegistered()
+                        || !Primitive->AffectsNavigation() || Primitive->IsSimulatingPhysics()) {
                         continue;
                     }
-
-                    // 바디가 있고 충돌이 켜져 있는지 확인. 
-                    const auto& Body{Primitive->GetBodyInstance()};
-
-                    if (!Body.IsQueryCollisionEnabled() || Body.GetCollisionResponse() != PhysicsRuntime::ECollisionResponse::Block) {
-                        continue;
-                    }
-
-                    const auto* Setup{Primitive->GetBodySetup()};
-
-                    if (Setup == nullptr) {
-                        continue;
-                    }
-
-                    const auto& Shapes{Setup->GetAggGeom()};
-                    const auto& Transform{Primitive->GetTransform()};
 
                     const auto* StaticMesh{CoreUObject::Cast<Engine::UStaticMeshComponent>(Primitive)};
-                    if (StaticMesh != nullptr && StaticMesh->UsesMeshGeometryForNavigation()) {
-                        const auto& Mesh{StaticMesh->GetMeshData()};
+                    // WesternDesertTown의 표시용 지형 타일도 NavMesh 표면으로 사용합니다.
+                    // 이 타일의 물리 충돌은 Landscape 높이필드가 담당합니다.
+                    const bool IsWesternTerrain{StaticMesh != nullptr
+                        && StaticMesh->GetMeshPath().starts_with("Meshes/WesternDesertTown/StaticTerrain/")};
+                    const auto& Body{Primitive->GetBodyInstance()};
+
+                    if (!IsWesternTerrain && (!Body.IsQueryCollisionEnabled()
+                            || Body.GetCollisionResponse() != PhysicsRuntime::ECollisionResponse::Block)) {
+                        continue;
+                    }
+
+                    const auto& Transform{Primitive->GetTransform()};
+
+                    if (StaticMesh != nullptr && (IsWesternTerrain || StaticMesh->UsesMeshGeometryForNavigation())) {
+                        const Asset::FMeshData* MeshPtr{&StaticMesh->GetMeshData()};
+                        if (MeshPtr->GetIndices().empty() && !StaticMesh->GetMeshPath().empty()) {
+                            if (auto* Assets{World.GetAssets()}; Assets != nullptr) {
+                                Core::FString LoadError{};
+                                if (const auto* Loaded{Assets->LoadMesh(StaticMesh->GetMeshPath(), LoadError)}; Loaded != nullptr) {
+                                    MeshPtr = &Loaded->GetMeshData();
+                                }
+                            }
+                        }
+                        const auto& Mesh{*MeshPtr};
                         FRecastGeometry Surface{};
-                        Surface.mWalkable = Primitive->IsNavigationWalkable();
+                        Surface.mWalkable = IsWesternTerrain || Primitive->IsNavigationWalkable();
                         bool First{true};
                         for (const auto& Position : Mesh.GetPositions()) {
                             const FVector Point{Engine::ToRecastPosition(Transform.TransformPosition(Position))};
@@ -321,6 +330,13 @@ namespace Engine {
                         }
                         continue;
                     }
+
+                    const auto* Setup{Primitive->GetBodySetup()};
+                    if (Setup == nullptr) {
+                        continue;
+                    }
+
+                    const auto& Shapes{Setup->GetAggGeom()};
 
                     // 지형 전체를 감싸는 Box 하나와 지형 충돌 참조를 저장합니다. 
                     // 이걸 나중에 타일 빌드 시에 사용하여 Navmesh 를 빌드합니다. 
