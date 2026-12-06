@@ -19,7 +19,43 @@ struct FSurfaceMaterial {
     float3 mSpecularTint;
     float3 mEmissive;
     float3 mReflectionTint;
+#if defined(MACAW_PHYSICALLY_BASED)
+    float mRoughness;
+    float mMetallic;
+    float mOcclusion;
+#endif
+#if defined(MACAW_WORLD_ALIGNED_LAYER)
+    float mLayerWeight;
+#endif
 };
+
+#if defined(MACAW_WORLD_ALIGNED_LAYER)
+float EvaluateWorldAlignedLayer(float3 WorldPosition, float3 Normal) {
+    const float3 Position = {WorldPosition * LayerMaskParameters.x};
+    const float3 Dx = {ddx(Position)};
+    const float3 Dy = {ddy(Position)};
+    const float3 Weights = {Normal * Normal};
+    const uint Channel = {(uint)LayerMaskParameters.z};
+    float Mask = {0.0f};
+
+    [branch]
+    if (Weights.x > 0.0001f) {
+        Mask += LayerMaskTexture.SampleGrad(MaterialSampler, Position.yz, Dx.yz, Dy.yz)[Channel] * Weights.x;
+    }
+
+    [branch]
+    if (Weights.y > 0.0001f) {
+        Mask += LayerMaskTexture.SampleGrad(MaterialSampler, Position.xz, Dx.xz, Dy.xz)[Channel] * Weights.y;
+    }
+
+    [branch]
+    if (Weights.z > 0.0001f) {
+        Mask += LayerMaskTexture.SampleGrad(MaterialSampler, Position.xy, Dx.xy, Dy.xy)[Channel] * Weights.z;
+    }
+
+    return 1.0f - saturate(Mask * LayerMaskParameters.y);
+}
+#endif
 
 /**
  * @brief 재질과 텍스처로 픽셀 하나의 표면 색과 법선을 구합니다.
@@ -29,6 +65,11 @@ struct FSurfaceMaterial {
  */
 FSurfaceMaterial ReadSurfaceMaterial(FPixelInput Input, bool IsFrontFace) {
     FSurfaceMaterial Surface = {(FSurfaceMaterial)0};
+    float2 UV = {Input.mUV};
+#if defined(MACAW_PHYSICALLY_BASED)
+    UV *= PhysicallyBasedParameters.w;
+#endif
+
 #if defined(MACAW_LANDSCAPE_SPLAT) && !defined(MACAW_MATERIAL_GRAPH)
     if (LandscapeWeightmapEnabled != 0u) {
         float3 Albedo;
@@ -50,7 +91,26 @@ FSurfaceMaterial ReadSurfaceMaterial(FPixelInput Input, bool IsFrontFace) {
         Surface.mNormal = dot(WorldNormal, WorldNormal) > 0.0f ? WorldNormal : Surface.mNormal;
 #endif
 #else
-        Surface.mColor = BaseColor * Input.mColor * BaseColorTexture.Sample(MaterialSampler, Input.mUV);
+        const float4 Albedo = {BaseColorTexture.Sample(MaterialSampler, UV)};
+        Surface.mColor = BaseColor * Input.mColor * Albedo;
+
+#if defined(MACAW_WORLD_ALIGNED_LAYER)
+        const float2 UvDx = {ddx(UV)};
+        const float2 UvDy = {ddy(UV)};
+        [branch]
+        if (LayerColorAndSource.w > 0.0f) {
+            Surface.mLayerWeight = EvaluateWorldAlignedLayer(Input.mWorldPosition, Surface.mNormal);
+            float3 Layer = {LayerColorAndSource.rgb};
+            [branch]
+            if (LayerColorAndSource.w == 1.0f) {
+                Layer *= Albedo.rgb;
+            } else if (LayerColorAndSource.w == 2.0f && Surface.mLayerWeight > 0.0f) {
+                Layer *= LayerColorTexture.SampleGrad(MaterialSampler, UV, UvDx, UvDy).rgb;
+            }
+
+            Surface.mColor.rgb = lerp(Surface.mColor.rgb, Layer * Input.mColor.rgb, Surface.mLayerWeight);
+        }
+#endif
 #endif
 
 #if defined(MACAW_PREVIEW_FLOOR)
@@ -58,7 +118,7 @@ FSurfaceMaterial ReadSurfaceMaterial(FPixelInput Input, bool IsFrontFace) {
 #endif
 
 #if defined(HAS_NORMAL_MAP)
-        Surface.mNormal = MappedNormal(Surface.mNormal, Input.mTangent, NormalMapTexture.Sample(MaterialSampler, Input.mUV).xyz);
+        Surface.mNormal = MappedNormal(Surface.mNormal, Input.mTangent, NormalMapTexture.Sample(MaterialSampler, UV).xyz);
 #endif
     }
 
@@ -72,15 +132,32 @@ FSurfaceMaterial ReadSurfaceMaterial(FPixelInput Input, bool IsFrontFace) {
 #if !defined(MACAW_MATERIAL_GRAPH)
     Surface.mEmissive = EmissiveColor.rgb;
 
-    if (TextureFlags.x > 0.0f) {
-        Surface.mSpecularTint *= SpecularTexture.Sample(MaterialSampler, Input.mUV).rgb;
+#if defined(MACAW_PHYSICALLY_BASED)
+    float3 ORM = {float3(1.0f, 1.0f, 1.0f)};
+    [branch]
+    if (TextureFlags.w > 0.0f) {
+        ORM = ORMTexture.Sample(MaterialSampler, UV).rgb;
     }
+
+    float Roughness = {TextureFlags.w < 0.0f ? 0.5f : ORM.g * PhysicallyBasedParameters.x};
+#if defined(MACAW_WORLD_ALIGNED_LAYER)
+    Roughness *= lerp(1.0f, LayerMaskParameters.w, Surface.mLayerWeight);
+#endif
+    Surface.mRoughness = clamp(Roughness, 0.045f, 1.0f);
+    Surface.mMetallic = TextureFlags.w < 0.0f ? 0.0f : saturate(ORM.b * PhysicallyBasedParameters.y);
+    Surface.mOcclusion = lerp(1.0f, ORM.r, PhysicallyBasedParameters.z);
+    Surface.mSpecularTint = lerp(0.08f * SurfaceParameters.x, Surface.mColor.rgb, Surface.mMetallic);
+#else
+    if (TextureFlags.x > 0.0f) {
+        Surface.mSpecularTint *= SpecularTexture.Sample(MaterialSampler, UV).rgb;
+    }
+#endif
 
     if (TextureFlags.y > 0.0f) {
-        Surface.mEmissive *= EmissiveTexture.Sample(MaterialSampler, Input.mUV).rgb;
+        Surface.mEmissive *= EmissiveTexture.Sample(MaterialSampler, UV).rgb;
     }
 
-#if defined(LIGHTING_MODEL_PHONG) || defined(LIGHTING_MODEL_GOURAUD)
+#if (defined(LIGHTING_MODEL_PHONG) || defined(LIGHTING_MODEL_GOURAUD)) && !defined(MACAW_PHYSICALLY_BASED)
     Surface.mReflectionTint = ReflectionColor.rgb * SurfaceParameters.w;
 
     if (TextureFlags.z > 0.0f) {
@@ -120,14 +197,22 @@ FGBufferOutput PixelMain(FPixelInput Input, bool IsFrontFace : SV_IsFrontFace) {
 
 #if defined(MACAW_UNLIT)
     Output.mNormal.w = -1.0f;
-#elif defined(LIGHTING_MODEL_GOURAUD)
+#elif defined(LIGHTING_MODEL_GOURAUD) && !defined(MACAW_PHYSICALLY_BASED)
     Output.mAmbient.rgb = Input.mDiffuse;
     Output.mEmission.rgb = Surface.mEmissive + Input.mSpecular * Surface.mSpecularTint + Input.mAmbient * Surface.mReflectionTint;
 #elif !defined(WORLD_NORMAL)
-    Output.mSpecular.rgb = Surface.mSpecularTint * SurfaceParameters.x;
     Output.mEmission.rgb = Surface.mEmissive;
+
+#if defined(MACAW_PHYSICALLY_BASED)
+    Output.mNormal.w = EncodeGBufferRoughness(Surface.mRoughness);
+    Output.mSpecular = float4(Surface.mSpecularTint, GBufferPixelLightingFlag);
+    Output.mAmbient.rgb = AmbientColor.rgb * Surface.mOcclusion;
+    Output.mReflection.r = 1.0f - Surface.mMetallic;
+#else
+    Output.mSpecular.rgb = Surface.mSpecularTint * SurfaceParameters.x;
     Output.mAmbient.rgb = AmbientColor.rgb;
     Output.mReflection.rgb = Surface.mReflectionTint;
+#endif
 
 #if defined(MACAW_MATERIAL_GRAPH_NORMAL)
     Output.mSpecular.w += GBufferPixelLightingFlag;
@@ -148,6 +233,14 @@ float4 PixelMain(FPixelInput Input, bool IsFrontFace : SV_IsFrontFace) : SV_TARG
     return float4(Surface.mNormal * 0.5f + 0.5f, 1.0f);
 #elif defined(MACAW_UNLIT)
     return Surface.mColor;
+#elif defined(MACAW_PHYSICALLY_BASED)
+#if defined(MACAW_RECEIVE_SHADOWS)
+    const FLighting Total = {AccumulatePixelLighting(Input.mPosition.xy, Input.mWorldPosition, Surface.mNormal, AmbientColor.rgb * Surface.mOcclusion, float2(1.0f, 0.0f), true, -1.0f, ReadStaticVisibility(Input.mLightmapUV), Surface.mRoughness, Surface.mSpecularTint)};
+#else
+    const FLighting Total = {AccumulatePixelLighting(Input.mPosition.xy, Input.mWorldPosition, Surface.mNormal, AmbientColor.rgb * Surface.mOcclusion, float2(1.0f, 0.0f), false, -1.0f, -1.0f, Surface.mRoughness, Surface.mSpecularTint)};
+#endif
+
+    return float4(Surface.mColor.rgb * (1.0f - Surface.mMetallic) * Total.mDiffuse + Total.mSpecular + Surface.mEmissive, Surface.mColor.a);
 #else
 #if defined(LIGHTING_MODEL_GOURAUD)
     const FLighting Total = {Input.mDiffuse, Input.mSpecular, Input.mAmbient};

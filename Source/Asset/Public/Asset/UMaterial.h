@@ -40,6 +40,31 @@ namespace Asset {
         float mTilesPerMeter{1.0f}; ///< 월드 공간 1미터당 텍스처 반복 횟수입니다.
     };
 
+    struct FWorldAlignedMaterialLayer {
+        bool operator==(const FWorldAlignedMaterialLayer& Other) const = default;
+
+        FVector4 mColor{1.0f, 1.0f, 1.0f, 1.0f};
+        float mRoughnessScale{1.0f};
+        float mTilesPerMeter{1.0f};
+        float mMaskStrength{1.0f};
+        Uint32 mMaskChannel{};
+        bool mConstantColor{};
+        Core::FString mMaskTexturePath{};
+        Core::FString mColorTexturePath{};
+    };
+
+    struct FPhysicallyBasedSurface {
+        bool operator==(const FPhysicallyBasedSurface& Other) const = default;
+
+        bool mEnabled{};
+        float mRoughness{0.5f};
+        float mMetallic{};
+        float mOcclusionStrength{1.0f};
+        float mUVScale{1.0f};
+        Core::FString mORMTexturePath{};
+        FWorldAlignedMaterialLayer mLayer{};
+    };
+
     /**
      * @brief 셰이더 참조·기본색·텍스처·양면 정책과 GPU 상수를 관리합니다.
      */
@@ -76,6 +101,12 @@ namespace Asset {
         const Core::TArray<Asset::FLandscapeMaterialLayer>& GetLandscapeLayers() const;
         bool SetLandscapeLayers(Core::TArray<Asset::FLandscapeMaterialLayer> Layers);
         const FLandscapeLayerTextures& GetLandscapeLayerTextures() const;
+
+        const Asset::FPhysicallyBasedSurface& GetPhysicallyBasedSurface() const;
+        bool SetPhysicallyBasedSurface(Asset::FPhysicallyBasedSurface Surface);
+        Asset::UTexture2D* GetORMTexture() const;
+        Asset::UTexture2D* GetLayerMaskTexture() const;
+        Asset::UTexture2D* GetLayerColorTexture() const;
 
         const std::optional<Asset::FMaterialGraph>& GetMaterialGraph() const;
         const Asset::FMaterialGraphProgram& GetMaterialGraphProgram() const;
@@ -408,7 +439,7 @@ namespace Asset {
         mutable Core::FRevision mTextureLoadAttempt{};
         mutable bool mTextureDependenciesResolved{true};
         mutable bool mTextureResolutionFailed{};
-        mutable Core::TStaticArray<std::shared_ptr<Asset::FAssetLoadHandle>, 5 + LandscapeLayerCount * 2> mPendingTextures{};
+        mutable Core::TStaticArray<std::shared_ptr<Asset::FAssetLoadHandle>, 8 + LandscapeLayerCount * 2> mPendingTextures{};
 
         /**
          * @brief 머티리얼이 사용하는 셰이더 객체 참조입니다.
@@ -545,7 +576,11 @@ namespace Asset {
         /**
          * @brief GPU 상수 버퍼입니다.
          */
-        RenderCore::TConstantBuffer<Core::TStaticArray<float, 28>> mConstantBuffer{};
+        Asset::FPhysicallyBasedSurface mPhysicallyBasedSurface{};
+        mutable CoreUObject::TObjectRef<Asset::UTexture2D> mORMTexture{};
+        mutable CoreUObject::TObjectRef<Asset::UTexture2D> mLayerMaskTexture{};
+        mutable CoreUObject::TObjectRef<Asset::UTexture2D> mLayerColorTexture{};
+        RenderCore::TConstantBuffer<Core::TStaticArray<float, 40>> mConstantBuffer{};
 
         /**
          * @brief GPU 상수 버퍼 갱신 필요 여부입니다.

@@ -157,6 +157,7 @@ namespace Asset {
          * @brief 머티리얼 표면의 불투명·반투명 블렌드 방식입니다.
          */
         Asset::EBlendMode mBlendMode{Asset::EBlendMode::Opaque};
+        Asset::FPhysicallyBasedSurface mPhysicallyBasedSurface{};
         Core::TArray<Asset::FLandscapeMaterialLayer> mLandscapeLayers{};
         std::optional<Asset::FMaterialGraph> mMaterialGraph{};
     };
