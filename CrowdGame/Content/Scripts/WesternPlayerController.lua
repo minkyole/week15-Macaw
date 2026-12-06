@@ -375,11 +375,8 @@ local function PlaceOnGround(Transform)
             if IsFree(Vector.new(X, Y, Origin.z + SpawnLift)) then
                 local _, Hit = Actor:AddActorWorldOffset(Vector.new(0, 0, -SpawnDrop), true)
                 if Hit.BlockingHit and not Hit.StartPenetrating and Hit.Normal.z >= Settings.WalkableFloorZ then
-                    local Landed = Actor:GetActorLocation() + UnitZ * SpawnClearance
-                    if Shared.Western.TracePlayerNavigation(Landed, Landed, 0.45) == 1 then
-                        Transform.Location = Landed
-                        return Transform
-                    end
+                    Transform.Location = Actor:GetActorLocation() + UnitZ * SpawnClearance
+                    return Transform
                 end
             end
         end
@@ -437,38 +434,6 @@ local function ResetPlayer()
     UpdateAnimation()
 end
 
--- 서부 마을은 플레이어를 내비 메시 안에만 둡니다. 엔진 이동이 끝난 뒤 이번 프레임의 수평 이동을 내비 경계로 자르고,
--- 남은 이동은 경계를 따라 미끄러뜨립니다. 높이는 엔진 이동 결과를 그대로 둡니다.
-local function ClampToNavigation(Previous)
-    local Position = Actor:GetActorLocation()
-    local Delta = Vector.new(Position.x - Previous.x, Position.y - Previous.y, 0)
-    if Delta:LengthSquared() < 0.0000000001 then
-        return
-    end
-
-    local Fraction, Normal = Shared.Western.TracePlayerNavigation(Previous, Previous + Delta, 1.8)
-    if Fraction and Fraction >= 1 then
-        return
-    end
-
-    -- 내비 밖에서 시작했으면 예전처럼 수평으로 움직이지 않습니다.
-    local Allowed = Vector.new(0, 0, 0)
-    if Fraction then
-        Allowed = Delta * Fraction
-        local Remaining = Delta * (1 - Fraction)
-        local Slide = Remaining - Normal * Dot(Remaining, Normal)
-        Slide = Vector.new(Slide.x, Slide.y, 0)
-        if Slide:LengthSquared() > 0.00000001 then
-            local From = Previous + Allowed
-            local SlideFraction = Shared.Western.TracePlayerNavigation(From, From + Slide, 1.8)
-            if SlideFraction then Allowed = Allowed + Slide * SlideFraction end
-        end
-    end
-
-    -- 엔진이 이미 간 자리에서 허용 지점까지 스윕으로 되돌려 벽 속으로 들어가지 않게 합니다.
-    Actor:AddActorWorldOffset(Vector.new(Previous.x + Allowed.x - Position.x, Previous.y + Allowed.y - Position.y, 0), true)
-end
-
 local function ApplyFacing()
     local Facing = State.mFacing
     -- 오래 가만히 있어 노출된 동안 몸을 떱니다.
@@ -519,7 +484,6 @@ local function MovePlayer(Step, CanMove)
     local Previous = Actor:GetActorLocation()
     State.mMovement:SetMaxWalkSpeed(Speed)
     State.mMovement:SimulateCharacterMove(Step, Direction)
-    ClampToNavigation(Previous)
     local Velocity = State.mMovement:GetCharacterVelocity()
     State.mVelocity = Vector.new(Velocity.x, Velocity.y, 0)
     State.mVerticalSpeed = Velocity.z
@@ -1486,7 +1450,7 @@ function BeginPlay()
     State.mMesh = assert(Actor:GetComponentByClass("USkeletalMeshComponent"), "The player needs a skeletal mesh.")
     State.mCamera = assert(World.FindActor("Follow Camera"), "The follow camera is missing.")
     assert(World.SetActiveCamera(State.mCamera), "The follow camera needs a camera component.")
-    State.mSpawn = assert(PlaceOnGround(Shared.Western.PlayerPose), "Western player spawn needs a walkable floor on the navigation mesh")
+    State.mSpawn = assert(PlaceOnGround(Shared.Western.PlayerPose), "Western player spawn needs a walkable floor")
     SetupMovement()
     -- 스크립트를 다시 불러왔을 때 이전 동작 애니메이션이 남지 않도록 항상 그래프로 시작합니다.
     State.mAnimMode = nil

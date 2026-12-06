@@ -676,6 +676,7 @@ local function Facility(Id, Label, Kind, Duration, Animation, Public)
         local Chair = assert(World.FindActor(TerraceSeats[Id]), "Missing terrace chair: " .. Id)
         local ChairMesh = assert(Chair:GetComponentByClass("UStaticMeshComponent"))
         local _, Maximum = ChairMesh:GetWorldBounds()
+        Value.SeatActor = Chair
         Value.SeatTop = assert(Maximum, "Cannot measure terrace seat").z
     end
     return Value
@@ -747,13 +748,13 @@ local FixedSpeechAudience = {
 
 local PlayerCapsuleOffset = Vector.new(0, 0, 0.9)
 
-function Town.TracePlayerNavigation(Start, End, VerticalExtent)
-    return World.TraceNavigation(Start - PlayerCapsuleOffset, End - PlayerCapsuleOffset, VerticalExtent)
-end
-
-local function CanReachPlayerPose(Start, Destination)
-    return Town.TracePlayerNavigation(Start, Destination, 0.45) == 1
-        and Town.TracePlayerNavigation(Destination, Destination, 0.45) == 1
+local function CanReachSeat(Actor, Location, FacilityRef)
+    local Delta = FacilityRef.Position + PlayerCapsuleOffset - Location
+    local Length = Delta:Length()
+    if Length < 0.001 then return true end
+    -- The seated pose can overlap its chair, so only other geometry blocks access.
+    local Hit = World.Raycast(Location, Delta:Normalized(), Actor, Length)
+    return not Hit.IsHit or (Hit.Actor and Hit.Actor == FacilityRef.SeatActor)
 end
 
 -- 시설 마커 높이가 실제 바닥과 다를 수 있어(현관 높이에 놓인 마커 등), 캡슐을 마커 위에서 아래로 스윕해 실제 바닥에 세웁니다.
@@ -793,7 +794,7 @@ function Town.Nearest(Entry)
         local D = Distance(Value.Position, Location)
         local HeightDifference = math.abs(Location.z - 0.9 - Value.Position.z)
         if not Value.Hidden and D < Range and HeightDifference < 0.6 and Allowed(Entry, Value)
-            and (not Value.SeatTop or CanReachPlayerPose(Location, Value.Position + PlayerCapsuleOffset)) then
+            and (not Value.SeatTop or CanReachSeat(Entry.Actor, Location, Value)) then
             Best, Range = Value, D
         end
     end
@@ -1001,11 +1002,19 @@ function Town.Start(Entry)
     local Destination = Job.Facility.Position + PlayerCapsuleOffset
     -- 의자는 ApplySeatPose가 마커 높이 기준으로 맞추므로 그대로 둡니다.
     if not Job.Facility.SeatTop then Destination = FloorUnder(Entry.Actor, Destination) end
-    if Entry.Kind ~= "Player" or CanReachPlayerPose(PoseValue.Location, Destination) then
+    if Entry.Kind ~= "Player" then
         PoseValue.Location = Destination
     elseif Job.Facility.SeatTop then
-        Town.Release(Entry)
-        return nil
+        if not CanReachSeat(Entry.Actor, PoseValue.Location, Job.Facility) then
+            Town.Release(Entry)
+            return nil
+        end
+        PoseValue.Location = Destination
+    else
+        local _, Hit = Entry.Actor:SetActorLocation(Destination, true)
+        if not Hit.StartPenetrating and not Hit.BlockingHit then
+            PoseValue.Location = Entry.Actor:GetActorLocation()
+        end
     end
 
     Job.Started, Job.Elapsed = true, 0
@@ -1603,8 +1612,6 @@ local function SetupTown()
     local Placement = assert(World.FindActor("WesternSpawn_Player")):GetActorTransform()
     Placement.Location = Placement.Location + PlayerCapsuleOffset
     Placement.Scale = Vector.new(1, 1, 1)
-    assert(Town.TracePlayerNavigation(Placement.Location, Placement.Location, 0.45) == 1,
-        "Western player start is outside the baked navigation mesh")
     Town.PlayerPose = Placement
     Town.StartupPhase = "도로 경로 계산"
     Town.BuildRoadGraph()
