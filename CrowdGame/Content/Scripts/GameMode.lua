@@ -26,7 +26,7 @@ Shared.Config = {
     Anim = Anim,
 
     -- 라운드
-    SkipIntroCinematic = true, -- 임시: 시작 연출 없이 플레이. 복원하려면 false.
+    SkipIntroCinematic = false, -- 임시: 시작 연출 없이 플레이. 복원하려면 false.
     TimeLimit = 300,          -- 초
     RestartDelay = 10,        -- 결과 표시 후 다음 라운드까지
     PlayerRole = "Hunter",    -- 로컬 테스트용 시작 역할. 플레이 중 P로 바꿉니다.
