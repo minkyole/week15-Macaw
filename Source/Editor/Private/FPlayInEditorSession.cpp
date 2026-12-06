@@ -42,6 +42,7 @@ namespace Editor {
     struct FPlayInEditorSession::FPlayMenuState {
         Game::FGameMenu mMenu{};
         Game::FGameSettings mSettings{};
+        Game::FGameDisplayPreview mDisplayPreview{};
         Engine::FWidgetDrawList mOverlay{};
         std::filesystem::path mSettingsPath{};
         FVector mPreviousAudioMix{};
@@ -88,6 +89,10 @@ namespace Editor {
         mOptions = Options;
 
         return true;
+    }
+
+    void FPlayInEditorSession::SetWindowResolutionChangedHandler(std::function<void()> Handler) {
+        mWindowResolutionChanged = std::move(Handler);
     }
 
     bool FPlayInEditorSession::IsPlayingInNewWindow() const {
@@ -640,8 +645,11 @@ namespace Editor {
 
         auto& State{*mPlayMenu};
         State.mOverlay.Clear();
+        if (State.mDisplayPreview.IsExpired()) {
+            RevertPlayDisplay();
+        }
         const bool Focused{mInput->IsFocused() && (mPlayWindow != nullptr || AllowInput)};
-        const FVector2 Size{mPlayWindow != nullptr ? mPlayWindow->GetSize() : mViewport->GetPlayRenderSize()};
+        FVector2 Size{mPlayWindow != nullptr ? mPlayWindow->GetSize() : mViewport->GetPlayRenderSize()};
         const bool Visible{Size.x > 0.0f && Size.y > 0.0f};
         bool Toggle{Focused && Visible && mInput->WasPressed(Core::EKey::Escape)};
         if (Focused && Visible) {
@@ -652,14 +660,17 @@ namespace Editor {
 
         const bool WasOpen{State.mMenu.IsOpen()};
         if (Toggle && WasOpen) {
-            if (State.mMenu.Back()) {
+            if (State.mDisplayPreview.IsActive()) {
+                RevertPlayDisplay();
+                Size = mPlayWindow->GetSize();
+            } else if (State.mMenu.Back()) {
                 ClosePlayMenu(true);
             }
         } else if (Toggle) {
             auto* Context{mEngine->GetWorldContext(mPlayWorld)};
             auto* World{Context != nullptr && !Context->IsLoadingScene() ? Context->GetWorld() : nullptr};
             if (World != nullptr && !mStopRequested) {
-                State.mMenu.Open(true, State.mSettings.mDisplay, mPlayWindow != nullptr ? ESurface::EditorWindow : ESurface::EditorViewport);
+                State.mMenu.Open(true, {0, Game::FindGameResolutionIndex(Size)}, mPlayWindow != nullptr ? ESurface::EditorWindow : ESurface::EditorViewport);
                 State.mPausedWorld = !IsListenServerActive() && World->GetPlayState() == Engine::EWorldPlayState::Playing && World->SetPaused(true);
                 State.mResumeCapture = mPlayWindow != nullptr ? mPlayWindow->IsInputCaptured() : mViewport->IsPlayInputCaptured();
                 if (mPlayWindow != nullptr) {
@@ -674,7 +685,7 @@ namespace Editor {
             const Core::FInput Unfocused{};
             const FVector2 Mouse{mPlayWindow != nullptr ? mPlayWindow->GetMenuMousePosition() : mViewport->GetPlayMousePosition()};
             const auto Previous{State.mSettings};
-            const EAction Action{State.mMenu.Draw(State.mOverlay, Size, Mouse, Focused ? *mInput : Unfocused, DeltaTime, State.mSettings, IsListenServerActive(), false, 0)};
+            const EAction Action{State.mMenu.Draw(State.mOverlay, Size, Mouse, Focused ? *mInput : Unfocused, DeltaTime, State.mSettings, IsListenServerActive(), false, State.mDisplayPreview.GetRemainingSeconds())};
             if (State.mSettings != Previous) {
                 ApplyPlayMenuSettings();
                 State.mSettingsDirty = true;
@@ -683,6 +694,28 @@ namespace Editor {
                 ClosePlayMenu(true);
             } else if (Action == EAction::Quit) {
                 mStopRequested = true;
+            } else if (Action == EAction::PreviewDisplay && mPlayWindow != nullptr) {
+                Core::FString Error{};
+                if (State.mDisplayPreview.Begin(mPlayWindow->GetWindowHandle(), State.mMenu.GetDisplayDraft(), Error)) {
+                    State.mMenu.SetStatus({});
+                    State.mOverlay.Clear();
+                    Size = mPlayWindow->GetSize();
+                } else {
+                    State.mMenu.ResetDisplayDraft({0, Game::FindGameResolutionIndex(mPlayWindow->GetSize())});
+                    State.mMenu.SetStatus(std::move(Error));
+                }
+            } else if (Action == EAction::KeepDisplay) {
+                State.mDisplayPreview.Keep();
+                const Game::FGameResolution Resolution{Game::GetGameResolution(State.mMenu.GetDisplayDraft().mResolution)};
+                mOptions.mWindowWidth = Resolution.mWidth;
+                mOptions.mWindowHeight = Resolution.mHeight;
+                if (mWindowResolutionChanged) {
+                    mWindowResolutionChanged();
+                }
+            } else if (Action == EAction::RevertDisplay) {
+                RevertPlayDisplay();
+                State.mOverlay.Clear();
+                Size = mPlayWindow->GetSize();
             }
         }
 
@@ -698,12 +731,20 @@ namespace Editor {
         return WasOpen || Toggle || State.mMenu.IsOpen();
     }
 
+    void FPlayInEditorSession::RevertPlayDisplay() {
+        mPlayMenu->mDisplayPreview.Revert(mPlayWindow->GetWindowHandle());
+        mPlayMenu->mMenu.ResetDisplayDraft({0, Game::FindGameResolutionIndex(mPlayWindow->GetSize())});
+    }
+
     void FPlayInEditorSession::ClosePlayMenu(bool ResumeCapture) {
         auto& State{*mPlayMenu};
         if (!State.mMenu.IsOpen()) {
             return;
         }
 
+        if (State.mDisplayPreview.IsActive()) {
+            RevertPlayDisplay();
+        }
         State.mMenu.Close();
         State.mOverlay.Clear();
         if (State.mPausedWorld) {

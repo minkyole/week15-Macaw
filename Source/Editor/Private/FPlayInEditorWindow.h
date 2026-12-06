@@ -83,6 +83,8 @@ namespace Editor {
         void ReleaseInput();
         void CaptureInput();
         void SetMenuOpen(bool Open);
+
+        HWND GetWindowHandle() const;
         FVector2 GetSize() const;
         FVector2 GetMenuMousePosition() const;
 

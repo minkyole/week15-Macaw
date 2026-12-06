@@ -12,6 +12,7 @@
 
 #include "Editor/FEditorContext.h"
 #include "Engine/FGameViewportClient.h"
+#include <functional>
 #include <utility>
 
 namespace Engine {
@@ -138,6 +139,7 @@ namespace Editor {
          * @return 옵션을 적용했으면 true입니다.
          */
         bool SetOptions(const FOptions& Options);
+        void SetWindowResolutionChangedHandler(std::function<void()> Handler);
 
         /**
          * @brief PIE가 별도 창에서 실행 중인지 검사합니다.
@@ -268,6 +270,7 @@ namespace Editor {
         void ApplyPlayMenuSettings();
         void SavePlayMenuSettings();
         bool HandlePlayMenuInput(float DeltaTime, bool AllowInput);
+        void RevertPlayDisplay();
         void ClosePlayMenu(bool ResumeCapture);
         bool StartMultiplayer();
         bool StartRemoteMultiplayer();
@@ -281,6 +284,7 @@ namespace Editor {
          * @brief 다음 PIE 실행에 사용할 세션 옵션입니다.
          */
         FOptions mOptions{};
+        std::function<void()> mWindowResolutionChanged{};
 
         EMode mMode{EMode::Play};
 

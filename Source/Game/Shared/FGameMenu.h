@@ -3,6 +3,8 @@
 #include "Core/Input.h"
 #include "Engine/UI/FWidgetDrawList.h"
 
+#include <Windows.h>
+#include <chrono>
 #include <filesystem>
 
 namespace Engine {
@@ -68,7 +70,26 @@ namespace Game {
     };
 
     Game::FGameResolution GetGameResolution(Int32 Index);
+    Int32 FindGameResolutionIndex(const FVector2& Size);
     Int32 GetGameFrameLimit(Int32 Index);
+
+    class FGameDisplayPreview {
+    public:
+        static bool Apply(HWND Window, const Game::FGameResolution& Resolution, bool Borderless);
+
+        bool Begin(HWND Window, const Game::FGameDisplayMode& Mode, Core::FString& Error);
+        void Keep();
+        void Revert(HWND Window);
+
+        bool IsActive() const;
+        bool IsExpired() const;
+        Int32 GetRemainingSeconds() const;
+
+    private:
+        WINDOWPLACEMENT mPlacement{};
+        LONG_PTR mStyle{};
+        std::chrono::steady_clock::time_point mDeadline{};
+    };
 
     class FGameMenu {
     public:

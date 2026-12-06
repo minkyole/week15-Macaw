@@ -496,7 +496,8 @@ namespace Game {
         if (mCapture.mDirectory.empty()) {
             mSettingsPath = mProject.GetRootPath() / "Saved/GameSettings.ini";
             mGameSettings.Load(mSettingsPath);
-            if (mGameSettings.mDisplay != Game::FGameDisplayMode{} && !SetDisplayMode(mGameSettings.mDisplay)) {
+            const auto& Mode{mGameSettings.mDisplay};
+            if (Mode != Game::FGameDisplayMode{} && !Game::FGameDisplayPreview::Apply(mPlatform.GetWindowHandle(), Game::GetGameResolution(Mode.mResolution), Mode.mBorderless != 0)) {
                 mGameSettings.mDisplay = {};
                 MACAW_LOG(LogGame, Warning, "Cannot restore the saved display mode.");
             }
@@ -1128,7 +1129,7 @@ namespace Game {
     }
 
     bool Game::FGameApplication::UpdateMenuInput(bool Minimized) {
-        if (mDisplayPreview.mDeadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= mDisplayPreview.mDeadline) {
+        if (mDisplayPreview.IsExpired()) {
             RevertDisplayMode();
         }
 
@@ -1145,7 +1146,7 @@ namespace Game {
         }
         if (mGameMenu.IsOpen()) {
             if (Start || Back) {
-                if (mDisplayPreview.mDeadline != std::chrono::steady_clock::time_point{}) {
+                if (mDisplayPreview.IsActive()) {
                     RevertDisplayMode();
                 } else if (mGameMenu.Back()) {
                     CloseGameMenu();
@@ -1192,7 +1193,7 @@ namespace Game {
         if (!mGameMenu.IsOpen()) {
             return;
         }
-        if (mDisplayPreview.mDeadline != std::chrono::steady_clock::time_point{}) {
+        if (mDisplayPreview.IsActive()) {
             RevertDisplayMode();
         }
         if (auto* World{mPausedWorld.IsValid() ? mEngine.GetWorld(mPausedWorld) : nullptr}) {
@@ -1225,8 +1226,7 @@ namespace Game {
             if (GetCursorPos(&Point) && ScreenToClient(mPlatform.GetWindowHandle(), &Point)) {
                 Pointer = {static_cast<float>(Point.x), static_cast<float>(Point.y)};
             }
-            const auto Remaining{std::chrono::ceil<std::chrono::seconds>(mDisplayPreview.mDeadline - std::chrono::steady_clock::now()).count()};
-            const Int32 PreviewSeconds{mDisplayPreview.mDeadline == std::chrono::steady_clock::time_point{} ? 0 : static_cast<Int32>(std::max<std::chrono::seconds::rep>(1, Remaining))};
+            const Int32 PreviewSeconds{mDisplayPreview.GetRemainingSeconds()};
             const Game::FGameSettings Previous{mGameSettings};
             const bool CanReturn{mIsRoomConnection || !mProject.GetMultiplayerLobbyScene().empty()};
             Action = mGameMenu.Draw(mMenuDrawList, Size, Pointer, mPlatform.GetInput(), DeltaTime.GetBase(), mGameSettings, mServerConnection != nullptr, CanReturn, PreviewSeconds);
@@ -1269,23 +1269,15 @@ namespace Game {
             PostMessageW(mPlatform.GetWindowHandle(), WM_CLOSE, 0, 0);
             break;
         case EAction::PreviewDisplay: {
-            const HWND Window{mPlatform.GetWindowHandle()};
-            mDisplayPreview.mPlacement.length = sizeof(WINDOWPLACEMENT);
-            mDisplayPreview.mStyle = GetWindowLongPtrW(Window, GWL_STYLE);
-            if (!GetWindowPlacement(Window, &mDisplayPreview.mPlacement)) {
-                mGameMenu.SetStatus("현재 화면 설정을 확인할 수 없습니다.");
-                break;
-            }
-
-            mDisplayPreview.mDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{12};
-            if (!SetDisplayMode(mGameMenu.GetDisplayDraft())) {
-                RevertDisplayMode();
-                mGameMenu.SetStatus("이 해상도는 현재 모니터의 창 모드에서 사용할 수 없습니다.");
+            Core::FString Error{};
+            if (!mDisplayPreview.Begin(mPlatform.GetWindowHandle(), mGameMenu.GetDisplayDraft(), Error)) {
+                mGameMenu.ResetDisplayDraft(mGameSettings.mDisplay);
+                mGameMenu.SetStatus(std::move(Error));
             }
             break;
         }
         case EAction::KeepDisplay:
-            mDisplayPreview = {};
+            mDisplayPreview.Keep();
             mGameSettings.mDisplay = mGameMenu.GetDisplayDraft();
             SaveGameSettings();
             break;
@@ -1295,57 +1287,8 @@ namespace Game {
         }
     }
 
-    bool Game::FGameApplication::SetDisplayMode(const Game::FGameDisplayMode& Mode) {
-        const HWND Window{mPlatform.GetWindowHandle()};
-        MONITORINFO Monitor{};
-        Monitor.cbSize = sizeof(Monitor);
-        if (!GetMonitorInfoW(MonitorFromWindow(Window, MONITOR_DEFAULTTONEAREST), &Monitor)) {
-            return false;
-        }
-
-        const LONG_PTR OldStyle{GetWindowLongPtrW(Window, GWL_STYLE)};
-        const LONG_PTR NewStyle{(OldStyle & ~(WS_OVERLAPPEDWINDOW | WS_POPUP | WS_MAXIMIZE | WS_MINIMIZE)) | (Mode.mBorderless ? WS_POPUP : WS_OVERLAPPEDWINDOW)};
-        RECT Bounds{Monitor.rcMonitor};
-        if (!Mode.mBorderless) {
-            const Game::FGameResolution Resolution{Game::GetGameResolution(Mode.mResolution)};
-            RECT Outer{0, 0, static_cast<LONG>(Resolution.mWidth), static_cast<LONG>(Resolution.mHeight)};
-            if (!AdjustWindowRectExForDpi(&Outer, static_cast<DWORD>(NewStyle), FALSE, static_cast<DWORD>(GetWindowLongPtrW(Window, GWL_EXSTYLE)), GetDpiForWindow(Window))) {
-                return false;
-            }
-            const LONG Width{Outer.right - Outer.left};
-            const LONG Height{Outer.bottom - Outer.top};
-            const LONG WorkWidth{Monitor.rcWork.right - Monitor.rcWork.left};
-            const LONG WorkHeight{Monitor.rcWork.bottom - Monitor.rcWork.top};
-            if (Width > WorkWidth || Height > WorkHeight) {
-                return false;
-            }
-            Bounds.left = Monitor.rcWork.left + (WorkWidth - Width) / 2;
-            Bounds.top = Monitor.rcWork.top + (WorkHeight - Height) / 2;
-            Bounds.right = Bounds.left + Width;
-            Bounds.bottom = Bounds.top + Height;
-        }
-
-        if (IsZoomed(Window)) {
-            ShowWindow(Window, SW_RESTORE);
-        }
-        SetLastError(ERROR_SUCCESS);
-        if (SetWindowLongPtrW(Window, GWL_STYLE, NewStyle) == 0 && GetLastError() != ERROR_SUCCESS) {
-            return false;
-        }
-        if (!SetWindowPos(Window, nullptr, Bounds.left, Bounds.top, Bounds.right - Bounds.left, Bounds.bottom - Bounds.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)) {
-            SetWindowLongPtrW(Window, GWL_STYLE, OldStyle);
-            SetWindowPos(Window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-            return false;
-        }
-        return true;
-    }
-
     void Game::FGameApplication::RevertDisplayMode() {
-        const HWND Window{mPlatform.GetWindowHandle()};
-        SetWindowLongPtrW(Window, GWL_STYLE, mDisplayPreview.mStyle);
-        SetWindowPlacement(Window, &mDisplayPreview.mPlacement);
-        SetWindowPos(Window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        mDisplayPreview = {};
+        mDisplayPreview.Revert(mPlatform.GetWindowHandle());
         mGameMenu.ResetDisplayDraft(mGameSettings.mDisplay);
     }
 
