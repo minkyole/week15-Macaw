@@ -33,6 +33,12 @@ Shared.Config = {
     BotHiders = 2,            -- 로컬 테스트용: NPC 중 몇 명을 하이더로 정할지(서버가 붙으면 0)
     AmmoOutEndsRound = true,  -- 모든 헌터의 탄약이 0이 되면 바로 하이더 승리(false면 회복을 기다림)
 
+    -- 캐릭터 이동: 플레이어와 NPC의 엔진 CharacterMovement 컴포넌트에 같이 넣는 값입니다.
+    CharacterMovement = {
+        MaxStepHeight = 0.45,     -- m, 걸으며 넘는 턱 높이 (언리얼 기본 45 cm)
+        WalkableFloorAngle = 45,  -- 도, 걸을 수 있는 최대 경사
+    },
+
     -- 피격과 역할 전환
     DownTime = 3,             -- 쓰러져 있는 시간
     CatchScore = 100,

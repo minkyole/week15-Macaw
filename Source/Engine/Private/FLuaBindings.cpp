@@ -29,6 +29,7 @@
 #include "Engine/Component/UBillboardTextComponent.h"
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/Component/UCapsuleComponent.h"
+#include "Engine/Component/UCharacterMovementComponent.h"
 #include "Engine/Component/UPathFollowingComponent.h"
 #include "Engine/Component/UPatrolStateTreeComponent.h"
 #include "Engine/Component/ULuaScriptComponent.h"
@@ -664,6 +665,86 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         const auto* Capsule{CoreUObject::Cast<Engine::UCapsuleComponent>(Ref.Get())};
         return Capsule != nullptr ? Capsule->GetScaledCapsuleHalfHeight().GetBase() : 0.0f;
     };
+    // 캐릭터 이동 컴포넌트를 스크립트가 직접 한 프레임씩 진행합니다. 스크립트 Tick 안에서 입력·이동·카메라 순서를 지키기 위해 컴포넌트 자체 Tick은 쓰지 않습니다.
+    Component["SimulateCharacterMove"] = [](const FLuaComponentRef& Ref, float DeltaTime, const FVector& Input) {
+        auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        if (Movement == nullptr || !std::isfinite(DeltaTime) || DeltaTime <= 0.0f || !Input.IsFinite()) {
+            return false;
+        }
+        Movement->SetNetworkDriven(true);
+        Movement->SimulateNetworkMove(DeltaTime, Input);
+        return true;
+    };
+    Component["CharacterJump"] = [](const FLuaComponentRef& Ref) {
+        auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        return Movement != nullptr && Movement->DoJump();
+    };
+    Component["IsMovingOnGround"] = [](const FLuaComponentRef& Ref) {
+        const auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        return Movement != nullptr && Movement->IsMovingOnGround();
+    };
+    Component["GetCharacterVelocity"] = [](const FLuaComponentRef& Ref) {
+        const auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        return Movement != nullptr ? Movement->GetVelocity() : FVector{};
+    };
+    // ResetToWalking이 true이면 텔레포트 직후처럼 걷기 상태로 되돌립니다.
+    Component["StopCharacterMovement"] = [](const FLuaComponentRef& Ref, sol::optional<bool> ResetToWalking) {
+        auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        if (Movement == nullptr) {
+            return false;
+        }
+        Movement->StopMovementImmediately();
+        return !ResetToWalking.value_or(false) || Movement->SetMovementMode(Engine::EMovementMode::Walking);
+    };
+    // 컴포넌트 자체 Tick이 이번 프레임 이동에 쓸 입력을 더합니다(순찰 NPC와 같은 방식).
+    Component["AddCharacterInput"] = [](const FLuaComponentRef& Ref, const FVector& Input) {
+        auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        if (Movement == nullptr || !Input.IsFinite()) {
+            return false;
+        }
+        Movement->AddWalkingInput(Input);
+        return true;
+    };
+    // false이면 멈추고 이동 모드를 None으로 두어 중력·바닥 판정도 하지 않습니다. true이면 걷기부터 다시 시작합니다.
+    Component["SetCharacterMovementEnabled"] = [](const FLuaComponentRef& Ref, bool Enabled) {
+        auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        if (Movement == nullptr) {
+            return false;
+        }
+        if (Enabled == (Movement->GetMovementMode() != Engine::EMovementMode::None)) {
+            return true;
+        }
+        return Movement->SetMovementMode(Enabled ? Engine::EMovementMode::Walking : Engine::EMovementMode::None);
+    };
+    Component["SetMaxWalkSpeed"] = [](const FLuaComponentRef& Ref, float Speed) {
+        auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        return Movement != nullptr && Movement->SetMaxWalkSpeed(Speed);
+    };
+    // 표의 키는 컴포넌트 설정 이름(m 접두사 제외)이며, 없는 키는 그대로 둡니다.
+    Component["ConfigureCharacterMovement"] = [](const FLuaComponentRef& Ref, const sol::table& Values) {
+        auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        if (Movement == nullptr) {
+            return false;
+        }
+        bool Applied{true};
+        const auto Apply{[&Values, &Applied](const char* Key, auto Setter) {
+            if (const sol::optional<float> Value{Values.get<sol::optional<float>>(Key)}) {
+                Applied = Setter(*Value) && Applied;
+            }
+        }};
+        Apply("MaxWalkSpeed", [Movement](float Value) { return Movement->SetMaxWalkSpeed(Value); });
+        Apply("MaxAcceleration", [Movement](float Value) { return Movement->SetMaxAcceleration(Value); });
+        Apply("BrakingDecelerationWalking", [Movement](float Value) { return Movement->SetBrakingDecelerationWalking(Value); });
+        Apply("JumpZVelocity", [Movement](float Value) { return Movement->SetJumpZVelocity(Value); });
+        Apply("GravityScale", [Movement](float Value) { return Movement->SetGravityScale(Value); });
+        Apply("AirControl", [Movement](float Value) { return Movement->SetAirControl(Value); });
+        Apply("MaxStepHeight", [Movement](float Value) { return Movement->SetMaxStepHeight(Value); });
+        Apply("WalkableFloorAngle", [Movement](float Value) { return Movement->SetWalkableFloorAngle(Value); });
+        if (const sol::optional<bool> Orient{Values.get<sol::optional<bool>>("OrientRotationToMovement")}) {
+            Applied = Movement->SetOrientRotationToMovement(*Orient) && Applied;
+        }
+        return Applied;
+    };
     Component["TickClientAnimation"] = [this](const FLuaComponentRef& Ref, float DeltaTime) {
         if (auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(Ref.Get())}; Mesh != nullptr && mWorld.GetNetMode() == Engine::ENetMode::Client && std::isfinite(DeltaTime) && DeltaTime >= 0.0f) {
             Mesh->SetApplyRootMotionToActor(false);
@@ -857,6 +938,24 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         const FVector& FirstOffset, const FVector& SecondOffset, const FVector& ThirdOffset) -> sol::optional<FLuaComponentRef> {
         auto* Patrol{UPatrolStateTreeComponent::AddRuntimePatrol(Ref.Resolve(), {FirstOffset, SecondOffset, ThirdOffset})};
         return Patrol != nullptr ? sol::optional<FLuaComponentRef>{FLuaComponentRef{Patrol}} : sol::nullopt;
+    };
+    // 루트가 캡슐인 액터에 캐릭터 이동 컴포넌트를 찾거나 붙입니다. 두 번째 반환값은 이번에 새로 붙였는지입니다.
+    Actor["AddCharacterMovement"] = [](const FActorRef& Ref) -> std::tuple<sol::optional<FLuaComponentRef>, bool> {
+        Engine::AActor& Owner{Ref.Resolve()};
+        if (auto* Found{FindComponent(Owner, Engine::UCharacterMovementComponent::StaticClass())}) {
+            return {FLuaComponentRef{Found}, false};
+        }
+        if (!Owner.GetRootComponent() || !Owner.GetRootComponent()->IsA<Engine::UCapsuleComponent>()) {
+            return {sol::nullopt, false};
+        }
+        auto Movement{CoreUObject::NewObject<Engine::UCharacterMovementComponent>()};
+        Movement->SetName("CharacterMovement");
+        Movement->EnableActorRootMovement();
+        auto* Added{Movement.get()};
+        if (!Owner.AddComponent(std::move(Movement))) {
+            return {sol::nullopt, false};
+        }
+        return {FLuaComponentRef{Added}, true};
     };
     Actor["GetComponentByClass"] = [](const FActorRef& Ref, const Core::FString& ClassName) -> sol::optional<FLuaComponentRef> {
         const auto* Class{CoreUObject::FReflectionRegistry::FindClass(ClassName)};
