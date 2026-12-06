@@ -626,7 +626,19 @@ local AnimationCopies = {
         ["Animations/Farming/kneeling idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/kneeling idle.masset",
     },
 }
+-- 리타깃 사본 중 다리가 펴진 채 저장된 앉기 클립(허벅지가 아래에서 약 18°, 정상 앉기는 약 96°)은
+-- 골반 높이(0.515)가 같은 정상 앉기 클립으로 바꿔 재생합니다. 의자 높이 보정(SeatPelvis)은 그대로 맞습니다.
+-- 기본 대기 idle.masset은 머리를 최대 159° 돌리며 두리번거리므로, 발 높이가 같고 머리 회전이 3° 이내인 idle (2)로 바꿉니다.
+-- 경로 재탐색·통로 대기·줄 서기·대화 대기처럼 멈춰 있는 모든 대기가 이 함수를 거칩니다.
+-- 이 표를 지우면 의자 앉기가 서서 숙인 자세로, 멈춘 NPC가 두리번거리는 동작으로 돌아갑니다.
+local BrokenSeatClips = {
+    ["Animations/Mixamo/Sitting Idle.masset"] = "Animations/Mixamo/Sitting Talking.masset",
+    ["Animations/Mixamo/Cards.masset"] = "Animations/Mixamo/Sitting Talking.masset",
+    ["Animations/ActionAdventure/idle.masset"] = "Animations/ActionAdventure/idle (2).masset",
+}
+
 function Town.AnimationFor(Entry, Animation)
+    Animation = BrokenSeatClips[Animation] or Animation
     local Model = Entry and Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
     local Copies = AnimationCopies[Model]
     return Copies and Copies[Animation] or Animation
