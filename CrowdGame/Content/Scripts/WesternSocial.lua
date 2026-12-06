@@ -404,8 +404,11 @@ local function Invite(Leader, Base, Config, Dispatched, PlayerRequested)
         for _, Partner in ipairs(ReturningPartners) do Partner.WesternRecovery = nil end
     end
     Serial = Serial + 1
+    -- Crossing sessions time the detour from the original choreography.
+    local MinDuration = Leader.Kind == "NPC" and not Config.Crossing
+        and Town.MinNpcInteractionDuration or 0
     local Session = {Id = Base.Id .. "_" .. Serial, Serial = Serial, Base = Base,
-        Config = Config, Members = {}, Duration = 0, ArrivalDeadline = Town.Clock + 12,
+        Config = Config, Members = {}, Duration = MinDuration, ArrivalDeadline = Town.Clock + 12,
         PlayerLed = Leader.Kind == "Player"}
     local Participants = {Leader}
     for _, Partner in ipairs(Partners) do Participants[#Participants + 1] = Partner end

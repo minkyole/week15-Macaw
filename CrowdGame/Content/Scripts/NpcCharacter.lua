@@ -130,6 +130,7 @@ local function UpdateWesternRoam(DeltaTime)
                 if Animation then
                     if Job then RoamLastFacilityId = Job.Facility.Id end
                     PlayWestern(Town, Animation, Looping, Phase)
+                    return
                 else
                     Patrol:SetBlackboardBoolean(Keys.ActionComplete, true)
                 end

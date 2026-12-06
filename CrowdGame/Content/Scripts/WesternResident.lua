@@ -200,7 +200,7 @@ local function UpdateResident(DeltaTime)
                     local Job = Town.Jobs[Entry.Id]
                     Target = Job.Facility
                     local Waypoints, RouteDist = Town.BuildRoadRoute(Actor:GetActorLocation(), Target.Position)
-                    Job.LeaseUntil = Town.Clock + math.max(15, RouteDist / 1.55 + Target.Duration + 12)
+                    Job.LeaseUntil = Town.Clock + math.max(15, RouteDist / 1.55 + Job.Duration + 12)
                     Entry.WesternWaypoints = Waypoints
                     Entry.WesternWaitingFor, Entry.WesternFault = nil, nil
                     Tree:SetBlackboardVector(Keys.Destination, Waypoints[1])
@@ -243,6 +243,7 @@ local function UpdateResident(DeltaTime)
                 if Animation then
                     if Job then LastFacilityId = Job.Facility.Id end
                     Play(Animation, Loop, Phase)
+                    return
                 else
                     Tree:SetBlackboardBoolean(Keys.ActionComplete, true)
                 end
