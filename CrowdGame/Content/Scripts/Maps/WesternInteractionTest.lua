@@ -720,7 +720,7 @@ function Town.Advance(Entry, DeltaTime)
     if Town.Social and Job.Social then return Town.Social.Advance(Entry, Job) end
     local Id, Kind = Job.Facility.Id, Job.Facility.Kind
     if Kind == "SpeechSpeaker" or Kind == "SpeechAudience" then
-        if Entry.Actor.StopMovement then Entry.Actor:StopMovement() end
+        if Entry.Actor.StopMovement then pcall(Entry.Actor.StopMovement, Entry.Actor) end
         local Pose = Entry.Actor:GetActorTransform()
         Pose.Rotation = Town.SpeechFacing(Job.Facility)
         Entry.Actor:SetActorTransform(Pose)
