@@ -636,9 +636,19 @@ local BrokenSeatClips = {
     ["Animations/ActionAdventure/idle.masset"] = "Animations/ActionAdventure/idle (2).masset",
 }
 
+-- 맵 NPC가 쓰는 모델 전부. 플레이어 시작 모델은 이 중에서 무작위로 고릅니다.
+Town.PlayerModels = {"Ch02_nonPBR", "Ch08_nonPBR", "Ch17_nonPBR", "Ch31_nonPBR", "Ch38_nonPBR"}
+
+-- 보정 사본(애니메이션·말하기·앉기 값)은 Ch02/Ch38에만 있습니다.
+-- 사본이 없는 모델은 같은 모델의 NPC처럼 Ch02 사본을 씁니다.
+local function ClipModel(Entry)
+    local Model = Entry and Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
+    return AnimationCopies[Model] and Model or "Ch02_nonPBR"
+end
+
 function Town.AnimationFor(Entry, Animation)
     Animation = BrokenSeatClips[Animation] or Animation
-    local Model = Entry and Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
+    local Model = ClipModel(Entry)
     local Copies = AnimationCopies[Model]
     return Copies and Copies[Animation] or Animation
 end
@@ -705,7 +715,7 @@ local SeatContactDepth = {Ch02_nonPBR = 0.1074950521540613, Ch38_nonPBR = 0.1453
 local function ApplySeatPose(Entry, Job)
     local Target = Job.Facility
     if not Target.SeatTop then return end
-    local Model = Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
+    local Model = ClipModel(Entry)
     local Offset = Target.SeatTop - Target.Position.z + (SeatContactDepth[Model] or 0.10)
         - (SeatPelvis[Model] or SeatPelvis.Ch38_nonPBR)
     local IdleDuration = Target.Phases[1].Duration + (Job.ExtendedPhase == 1 and Job.ExtraDuration or 0)
@@ -978,7 +988,7 @@ end
 -- All listeners, including a player joining mid-speech, follow the speaker's clock.
 -- These are visual gestures; no recorded voice is played.
 local function SpeechClip(Entry, Clip)
-    local Model = Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
+    local Model = ClipModel(Entry)
     return "TestScenes/WesternInteractionTest/SpeechAnimationsV1/" .. Model .. "/" .. Clip .. ".masset"
 end
 
@@ -1736,6 +1746,8 @@ local function SetupTown()
     Placement.Location = Placement.Location + PlayerCapsuleOffset
     Placement.Scale = Vector.new(1, 1, 1)
     Town.PlayerPose = Placement
+    -- 맵에 저장된 Player 액터도 이 값으로 메시를 바꿉니다(WesternPlayerController BeginPlay).
+    Town.PlayerModel = Town.PlayerModels[math.random(#Town.PlayerModels)]
     Town.StartupPhase = "도로 경로 계산"
     Town.BuildRoadGraph()
     Town.StartupPhase = "주민 행동 준비"
@@ -1749,7 +1761,7 @@ local function SetupPlayer()
     end
     Town.StartupPhase = "플레이어 생성"
     if not World.FindActor("Player") then
-        assert(World.SpawnScriptCharacter("Player", "Ch38_nonPBR",
+        assert(World.SpawnScriptCharacter("Player", Town.PlayerModel,
             Town.PlayerPose, "Scripts/WesternPlayerController.lua", true), "Cannot create the western player")
     end
 end

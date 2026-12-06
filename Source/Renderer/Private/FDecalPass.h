@@ -38,14 +38,14 @@ namespace Renderer {
         struct FConstants {
 
             /**
-             * @brief 깊이에서 월드 위치를 복원하는 뷰·투영 역행렬입니다.
+             * @brief 깊이에서 카메라 상대 위치를 복원하는 뷰·투영 역행렬입니다.
              */
-            FMatrix mInverseViewProjection{};
+            FMatrix mInverseCameraRelativeViewProjection{};
 
             /**
-             * @brief 월드 좌표를 데칼 투영 박스 좌표로 변환하는 역행렬입니다.
+             * @brief 카메라 상대 좌표를 데칼 투영 박스 좌표로 변환하는 역행렬입니다.
              */
-            FMatrix mWorldToDecal{};
+            FMatrix mCameraRelativeToDecal{};
 
             /**
              * @brief 화면 너비·높이의 역수, 불투명도, 노멀 강도 순서의 셰이더 상수입니다.

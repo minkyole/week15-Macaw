@@ -67,8 +67,12 @@ namespace Renderer {
     Uint32 Renderer::FDecalPass::Render(ID3D11Device* Device, ID3D11DeviceContext* Context, Renderer::FDXRenderTarget& Target, const Engine::FSceneViewFamily& Family, std::span<const Engine::FDecalSceneProxy> Decals) {
         const Engine::FSceneView& View{Family.mView};
         FConstants Constants{};
+        FMatrix CameraRelativeView{View.mView};
+        CameraRelativeView(3, 0) = 0.0f;
+        CameraRelativeView(3, 1) = 0.0f;
+        CameraRelativeView(3, 2) = 0.0f;
 
-        if (!View.mViewProjection.TryInverse(Constants.mInverseViewProjection)) {
+        if (!(CameraRelativeView * View.mProjection).TryInverse(Constants.mInverseCameraRelativeViewProjection)) {
             return 0;
         }
 
@@ -157,7 +161,12 @@ namespace Renderer {
                 continue;
             }
 
-            Constants.mWorldToDecal = Decal.mWorldToDecal;
+            const FVector DecalOrigin{Decal.mDecalToWorld(3, 0), Decal.mDecalToWorld(3, 1), Decal.mDecalToWorld(3, 2)};
+            const FVector CameraInDecal{Decal.mWorldToDecal.TransformVector(View.mLocation - DecalOrigin)};
+            Constants.mCameraRelativeToDecal = Decal.mWorldToDecal;
+            Constants.mCameraRelativeToDecal(3, 0) = CameraInDecal.x;
+            Constants.mCameraRelativeToDecal(3, 1) = CameraInDecal.y;
+            Constants.mCameraRelativeToDecal(3, 2) = CameraInDecal.z;
             Constants.mScreenAndOpacity.z = Decal.mOpacity;
             Constants.mScreenAndOpacity.w = Normal != nullptr ? Decal.mNormalStrength : 0.0f;
             Constants.mTextureFlags = {Color != nullptr, DrawColor, 0u, 0u};
