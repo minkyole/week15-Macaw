@@ -547,7 +547,7 @@ namespace Renderer {
         if (!PhysicsBodies && mShadowResources != nullptr) {
             const Renderer::FGpuScope ShadowScope{mGpuProfiler.get(), mContext.Get(), GpuShadows};
 
-            if (!mShadowResources->Prepare(mDevice.Get(), mContext.Get(), *Scene, Family, mActiveVisibility, mShadowSettings, mStats)) {
+            if (!mShadowResources->Prepare(mDevice.Get(), mContext.Get(), *Scene, Family, mActiveVisibility, mShadowSettings, mStats, IsMeshLodEnabled())) {
                 Core::ErrorHandler::Report("Shadow", "Shadow atlas preparation failed", Core::ErrorHandler::EErrorLevel::Error);
             }
 
@@ -2319,6 +2319,7 @@ namespace Renderer {
         const Renderer::FMaterialPipeline* DepthPipeline{Maps.empty() ? nullptr : GetDepthPipeline()};
         bool HasSkinned{};
         bool HasSkinCached{};
+        bool HasCloth{};
         bool HasLandscape{};
         bool HasLandscapeHoles{};
 
@@ -2330,6 +2331,7 @@ namespace Renderer {
                 const Engine::EVertexFactoryType FactoryType{Primitives[Index].GetVertexFactoryType()};
                 HasSkinned |= FactoryType == Engine::EVertexFactoryType::Skinned;
                 HasSkinCached |= FactoryType == Engine::EVertexFactoryType::SkinCached;
+                HasCloth |= FactoryType == Engine::EVertexFactoryType::Skinned && !Primitives[Index].mClothResources.empty();
             }
 
             for (const Index_t Index : Scene.GetLandscapePrimitives()) {
@@ -2341,13 +2343,14 @@ namespace Renderer {
 
         const Renderer::FMaterialPipeline* SkinDepthPipeline{!Maps.empty() && HasSkinned ? GetDepthPipeline(Engine::EVertexFactoryType::Skinned) : nullptr};
         const Renderer::FMaterialPipeline* SkinCachedDepthPipeline{!Maps.empty() && HasSkinCached ? GetDepthPipeline(Engine::EVertexFactoryType::SkinCached) : nullptr};
+        const Renderer::FMaterialPipeline* ClothDepthPipeline{HasCloth ? GetDepthPipeline(Engine::EVertexFactoryType::Skinned, true) : nullptr};
         const Renderer::FMaterialPipeline* LandscapeDepthPipeline{!Maps.empty() && HasLandscape ? GetDepthPipeline(Engine::EVertexFactoryType::Landscape) : nullptr};
 
         // 깊이 셰이더 중 하나가 바뀌면 이전 실루엣을 캐시에서 재사용하지 않습니다.
         const Renderer::FMaterialPipeline* LandscapeHoleDepthPipeline{!Maps.empty() && HasLandscapeHoles ? GetDepthPipeline(Engine::EVertexFactoryType::Landscape, false, true) : nullptr};
         Uint64 DepthShaderRevision{};
 
-        for (const auto* Pipeline : {DepthPipeline, SkinDepthPipeline, SkinCachedDepthPipeline, LandscapeDepthPipeline, LandscapeHoleDepthPipeline}) {
+        for (const auto* Pipeline : {DepthPipeline, SkinDepthPipeline, SkinCachedDepthPipeline, ClothDepthPipeline, LandscapeDepthPipeline, LandscapeHoleDepthPipeline}) {
             if (Pipeline != nullptr) {
                 DepthShaderRevision = std::max(DepthShaderRevision, Pipeline->GetShaderRevision());
             }
@@ -2358,8 +2361,13 @@ namespace Renderer {
         static Core::FStat RedrawnStaticCascades{"shadow", "Redrawn static CSM cascades"};
         // 방향광 캐스케이드는 Build가 연속으로 쌓으므로 첫 캐스케이드에서 열고 마지막 캐스케이드 뒤에서 닫습니다.
         std::optional<Renderer::FGpuScope> CascadeScope{};
+        mShadowDepthPass->SetMergeDepthSections(mShadowSettings.mMergeDepthSections);
 
         for (Index_t Index{}; Index < Maps.size(); ++Index) {
+            if (!mShadowResources->HasTileDepth(Index)) {
+                continue;
+            }
+
             const bool Cascade{mShadowResources->GetDirectionalShadowCull(Index) != nullptr};
 
             if (Cascade && !CascadeScope.has_value()) {
@@ -2381,7 +2389,13 @@ namespace Renderer {
             ShadowParameters.mRasterizer = mShadowDepthPass->GetRasterizer(Stamp.mBiasPreset, Stamp.mSlopeBiasPreset);
             ShadowParameters.mDirectionalShadowCull = mShadowResources->GetDirectionalShadowCull(Index);
             ShadowParameters.mLandscapeLods = &LandscapeLods;
-            ShadowParameters.mCasterCandidates = Cascade && mShadowResources->UsesDynamicCastersOnly(Index) ? &Scene.GetDynamicDirectionalCasters() : mShadowResources->GetTileCasters(Index);
+            ShadowParameters.mCasterCandidates = mShadowResources->GetTileCasters(Index);
+            ShadowParameters.mCasterCandidatesCulled = mShadowSettings.mCullEmptyDynamicFaces && mShadowResources->UsesDynamicCastersOnly(Index) && ShadowParameters.mCasterCandidates != nullptr;
+            if (ShadowParameters.mCasterCandidates == nullptr && Cascade && mShadowResources->UsesDynamicCastersOnly(Index)) {
+                ShadowParameters.mCasterCandidates = &Scene.GetDynamicDirectionalCasters();
+            }
+
+            mShadowDepthPass->SetCasterLods(Scene.GetPrimitives().data(), mShadowResources->GetTileCasterLods(Index));
 
             // 정적 캐스터 깊이는 따로 캐시해 블록에 복사하고, 움직이는 캐스터만 매 프레임 그 위에 그립니다.
             // 캐시에 움직이는 캐스터를 넣으면 쉬는 프레임마다 예전 위치의 그림자가 남아 걷는 캐릭터 그림자가 깜빡입니다.
@@ -2427,6 +2441,7 @@ namespace Renderer {
         }
 
         CascadeScope.reset();
+        mShadowDepthPass->SetCasterLods(nullptr, {});
         mShadowResources->UnbindDepth(mContext.Get());
     }
 
@@ -2460,7 +2475,7 @@ namespace Renderer {
 
         Core::TArray<Renderer::FMeshDrawCommand> Commands{};
         Uint32 Primitives{};
-        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives, Parameters.mCasterMobility, Parameters.mCasterCandidates)};
+        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives, Parameters.mCasterMobility, Parameters.mCasterCandidates, Parameters.mCasterCandidatesCulled)};
 
         if (Built) {
             const bool Wireframe{OpaquePass && Family.mViewMode == Engine::EViewMode::Wireframe};

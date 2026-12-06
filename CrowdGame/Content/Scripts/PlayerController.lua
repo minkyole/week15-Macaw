@@ -1324,6 +1324,7 @@ end
 -- Local presentation actors never enter Shared.Game or replace the real player's transform.
 local Cine = nil
 local TitleTime = 2
+local EqualsKey = 0xBB
 local Stage = {}
 
 function Stage.Pose(Location, Yaw, Scale)
@@ -1668,7 +1669,7 @@ local function UpdateCinematic(Step)
         local R=Shared.Round
         if Cine.Scene==Shared.Cinematics.Intro then Cine.Clock=math.max(0,Cine.Length-(R.IntroLeft or 0))
         else Cine.Clock=Clamp(Cine.Length+6-(R.RestartLeft or 0),0,Cine.Length) end
-    elseif ControlPressed(Key.Enter) or ControlPressed(Key.Escape) or ControlPressed(Key.Space) then
+    elseif ControlPressed(EqualsKey) or ControlPressed(Key.Enter) or ControlPressed(Key.Escape) or ControlPressed(Key.Space) then
         if Cine.Scene==Shared.Cinematics.Intro then
             Shared.Round.TimeLeft=math.max(0,Shared.Round.TimeLeft-(Shared.Round.IntroLeft or 0))
             Shared.Round.IntroLeft=0
@@ -1752,7 +1753,7 @@ local function DrawCinematic()
         end
         Txt("CineThanks","플레이해 주셔서 감사합니다!",{Y=245,Width=1400,Size=23,Color=JungleGreen,Z=62})
     end
-    Txt("CineSkip",NetMode=="Client" and "모두 함께 감상 중" or (Controls.Pad and ControlHint("",Key.Space) or "Enter / Space").." / Esc 건너뛰기",
+    Txt("CineSkip",NetMode=="Client" and "모두 함께 감상 중" or "= / "..(Controls.Pad and ControlHint("",Key.Space) or "Enter / Space").." / Esc 건너뛰기",
         {AnchorX=1,AnchorY=0,X=-220,Y=48,Width=420,Size=18,Color=Dim,Z=62})
 end
 -- END STORY CINEMATIC

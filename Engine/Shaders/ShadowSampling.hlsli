@@ -191,6 +191,10 @@ float FilterDirectionalPCF(FShadowMap Map, float2 AtlasUV, float ReceiverDepth, 
  */
 float SampleShadowMap(uint Index, float3 Position, float2 PixelPosition, float NoL) {
     FShadowMap Map = {ShadowMaps[Index]};
+    if (Map.mAtlasRectangle.z <= 0.0f) {
+        return 1.0f;
+    }
+
     float4 Clip = {mul(float4(Position, 1.0f), Map.mViewProjection)};
 
     if (Clip.w <= 0.0f) {

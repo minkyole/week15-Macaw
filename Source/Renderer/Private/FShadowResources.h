@@ -11,6 +11,7 @@
 
 #include "FPassTarget.h"
 #include "FMeshPassParameters.h"
+#include "FShadowDepthPass.h"
 #include "FShadowTileCache.h"
 #include "FShadowAtlasAllocator.h"
 #include "Engine/FLightSceneProxy.h"
@@ -155,9 +156,15 @@ namespace Renderer {
          */
         struct FCasterSignature {
             Core::FRevision mSceneCasters{};
+            Core::FRevision mPrimitiveLayout{};
             FMatrix mViewProjection{};
             Uint64 mSignature{};
             bool mDynamicCastersOnly{};
+            Uint64 mLastFrame{};
+            Uint64 mLodConfiguration{};
+            bool mPrepared{};
+            Core::TArray<Index_t> mCandidates{};
+            Core::TArray<Renderer::FShadowDepthPass::FCasterLod> mLods{};
         };
 
         /**
@@ -174,6 +181,7 @@ namespace Renderer {
             Core::TArray<Index_t> mLandscape{}; ///< 구와 겹치는 지형 캐스터의 장면 배열 위치이며, 타일의 지형 LOD 서명을 만들 때 씁니다.
             Core::TArray<Index_t> mAll{}; ///< 이번 프레임의 정적·움직이는 후보를 합쳐 오름차순으로 정렬한 위치입니다.
             Uint64 mLastFrame{}; ///< 마지막으로 쓴 mFrameNumber이며 오래 쓰지 않은 광원을 지울 때 봅니다.
+            Uint32 mDynamicResolution{};
         };
 
         struct FStaticCasterCell {
@@ -198,7 +206,7 @@ namespace Renderer {
          * @param[in,out] Stats 그림자 패스의 할당 결과를 누적할 렌더 통계입니다.
          * @return 필요한 자원 생성과 업로드에 성공하면 true입니다.
          */
-        bool Prepare(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, const RenderCore::FShadowSettings& Settings, RenderCore::FRenderStats& Stats);
+        bool Prepare(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, const RenderCore::FShadowSettings& Settings, RenderCore::FRenderStats& Stats, bool MeshLodEnabled);
 
         /**
          * @brief 깊이 패스가 끝난 아틀라스로 장면 패스의 그림자 샘플링을 활성화합니다.
@@ -337,6 +345,9 @@ namespace Renderer {
         Uint32 GetDirectionalShadowCount() const;
         const FVector& GetDirectionalShadowDirection() const;
 
+        bool HasTileDepth(Index_t Index) const;
+        std::span<const Renderer::FShadowDepthPass::FCasterLod> GetTileCasterLods(Index_t Index) const;
+
     private:
 
         /**
@@ -367,7 +378,8 @@ namespace Renderer {
          * @details 광원마다 캐스터 후보(FLightCasters)를 먼저 갱신하고, 장면 캐스터 개정과 뷰 투영이 지난번과 같은 광원은 이전 해시를 재사용합니다.
          *          해시는 장면 전체가 아니라 후보만 훑습니다.
          */
-        void UpdateCasterSignatures(const Renderer::FScene& Scene);
+        void UpdateCasterSignatures(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, bool MeshLodEnabled);
+        bool UpdateTileCasters(Index_t Index, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, std::span<const Index_t> Candidates, bool MeshLodEnabled);
 
         void BuildStaticCasterCells(const Renderer::FScene& Scene, Core::FRevision Layout);
         void CollectStaticCasters(const Renderer::FScene& Scene, Core::FRevision Layout, const FVector& Center, float Radius, Core::TArray<Index_t>& Candidates);
@@ -410,7 +422,9 @@ namespace Renderer {
         /**
          * @brief 그림자 맵 타일의 아틀라스 공간 할당기입니다.
          */
-        Renderer::FShadowAtlasAllocator mAllocator{};
+        Renderer::FShadowAtlasAllocator mAllocator{8192};
+        Uint32 mAtlasSize{8192};
+        bool mAtlasNeedsCapacity{};
 
         /**
          * @brief 현재 뷰에서 렌더링할 GPU 그림자 맵 정보입니다.
@@ -441,6 +455,7 @@ namespace Renderer {
          * @brief 타일별로 마지막에 계산한 캐스터 해시입니다.
          */
         Core::TMap<Renderer::FShadowTileKey, FCasterSignature, Renderer::FShadowTileKeyHash> mCasterSignatures{};
+        Core::TArray<Renderer::FShadowDepthPass::FCasterLod> mNextCasterLods{};
 
         /**
          * @brief 점·스포트 광원별 캐스터 후보입니다.

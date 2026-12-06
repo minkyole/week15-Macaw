@@ -25,6 +25,8 @@ namespace PhysicsRuntime {
 
         Core::FStat SweepQueries{"physicsquery", "Sweep queries"};
         Core::FStat SweepQueryTime{"physicsquery", "Sweep query CPU", Core::EStatUnit::Milliseconds};
+        Core::FStat GpuCapsuleSweeps{"physicsquery", "GPU capsule sweep dispatches"};
+        Core::FStat GpuCapsuleSweepTime{"physicsquery", "GPU capsule sweep dispatch and readback", Core::EStatUnit::Milliseconds};
         Core::FStat OverlapQueries{"physicsquery", "Overlap queries"};
         Core::FStat OverlapQueryTime{"physicsquery", "Overlap query CPU", Core::EStatUnit::Milliseconds};
         Core::FStat OverlapUpdate{"physicsquery", "Overlap event update CPU (inclusive)", Core::EStatUnit::Milliseconds};

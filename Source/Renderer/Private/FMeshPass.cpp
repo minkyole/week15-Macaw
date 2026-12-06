@@ -136,7 +136,7 @@ namespace Renderer {
     /**
      * @brief 패스 정책으로 프리미티브를 선별하고 파이프라인·머티리얼·메시 순으로 정렬된 드로 목록을 만듭니다.
      */
-    bool Renderer::FMeshPass::BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives, Renderer::EShadowCasterMobility CasterMobility, const Core::TArray<Index_t>* Candidates) {
+    bool Renderer::FMeshPass::BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives, Renderer::EShadowCasterMobility CasterMobility, const Core::TArray<Index_t>* Candidates, bool CandidatesCulled) {
         Commands.clear();
 
         Primitives = 0;
@@ -145,7 +145,7 @@ namespace Renderer {
             return false;
         }
 
-        Commands.reserve(Scene.GetPrimitives().size());
+        Commands.reserve(Candidates != nullptr ? Candidates->size() : Scene.GetPrimitives().size());
 
         // 카메라 뷰를 그리는 패스는 뷰마다 한 번 판정한 결과(절두체·HZB)를 쓰고, 그림자처럼 다른 시점은 여기서 절두체만 판정합니다.
         const Renderer::FViewVisibility* Visibility{GetType() != Renderer::EMeshPass::ShadowDepth && DirectionalShadowCull == nullptr && mRenderer != nullptr ? mRenderer->GetActiveVisibility() : nullptr};
@@ -166,7 +166,7 @@ namespace Renderer {
             }
 
             const FBox& Bounds{Primitive.mProxy->mBounds};
-            const bool Visible{Visibility != nullptr || (DirectionalShadowCull != nullptr ? DirectionalShadowCull->Intersects(Bounds, Primitive.mProxy->mCastFarShadow) : Frustum.Intersects(Bounds))};
+            const bool Visible{Visibility != nullptr || CandidatesCulled || (DirectionalShadowCull != nullptr ? DirectionalShadowCull->Intersects(Bounds, Primitive.mProxy->mCastFarShadow) : Frustum.Intersects(Bounds))};
             if (!Visible) {
                 return;
             }

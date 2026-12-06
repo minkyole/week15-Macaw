@@ -862,6 +862,50 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     }
 
     ImGui::EndDisabled();
+
+    if (EditorPlay && !Options.mNewWindow) {
+        using EViewportResolution = FPlayInEditorSession::EViewportResolution;
+
+        ImGui::SeparatorText("Viewport Render Resolution");
+
+        const Core::TStaticArray<const char*, 3> ResolutionModes{"Panel Size", "Fixed Resolution", "Screen Percentage"};
+        const float ControlOffset{ImGui::GetCursorPosX() + ImGui::CalcTextSize("Width / Height").x + ImGui::GetStyle().ItemSpacing.x};
+        const float ControlWidth{180.0f * mToolkit.mUIScale.GetScale()};
+        int ResolutionMode{static_cast<int>(Options.mViewportResolution)};
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Mode");
+        ImGui::SameLine(ControlOffset);
+        ImGui::SetNextItemWidth(ControlWidth);
+        if (ImGui::Combo("##ViewportResolutionMode", &ResolutionMode, ResolutionModes.data(), static_cast<int>(ResolutionModes.size()))) {
+            Options.mViewportResolution = static_cast<EViewportResolution>(ResolutionMode);
+            Changed = true;
+        }
+
+        if (Options.mViewportResolution == EViewportResolution::Fixed) {
+            Core::TStaticArray<int, 2> Resolution{static_cast<int>(Options.mViewportWidth), static_cast<int>(Options.mViewportHeight)};
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Width / Height");
+            ImGui::SameLine(ControlOffset);
+            ImGui::SetNextItemWidth(ControlWidth);
+            if (ImGui::InputInt2("##ViewportResolution", Resolution.data())) {
+                Options.mViewportWidth = static_cast<Uint32>(std::clamp(Resolution[0], 320, 7680));
+                Options.mViewportHeight = static_cast<Uint32>(std::clamp(Resolution[1], 180, 4320));
+                Changed = true;
+            }
+        } else if (Options.mViewportResolution == EViewportResolution::ScreenPercentage) {
+            int Percentage{static_cast<int>(Options.mScreenPercentage)};
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Percentage");
+            ImGui::SameLine(ControlOffset);
+            ImGui::SetNextItemWidth(ControlWidth);
+            if (ImGui::SliderInt("##ViewportScreenPercentage", &Percentage, 25, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+                Options.mScreenPercentage = static_cast<Uint32>(Percentage);
+                Changed = true;
+            }
+        }
+    }
+
     ImGui::SeparatorText("Input & Playback");
     Changed |= ImGui::Checkbox("Capture Input on Start", &Options.mCaptureInput);
     Changed |= ImGui::Checkbox("Start Paused", &Options.mStartPaused);
