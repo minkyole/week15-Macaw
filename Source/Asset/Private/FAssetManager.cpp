@@ -3122,9 +3122,11 @@ namespace Asset {
         }
 
         std::filesystem::create_directories(Parent, Code);
-        if (Code || !std::filesystem::copy_file(Source, Target, std::filesystem::copy_options::none, Code)) {
-            Error = "Cannot copy the asset to the import destination: " + Code.message();
-
+        if (Code) {
+            Error = "Cannot create the asset import destination: " + Code.message();
+            return false;
+        }
+        if (!FAssetFile::Copy(Source, Target, Error)) {
             return false;
         }
 
@@ -3482,9 +3484,22 @@ namespace Asset {
             }
         }
 
-        std::filesystem::rename(From, To, Code);
-        if (Code) {
-            Error = "Cannot rename the content: " + Code.message();
+        const bool IsAsset{!Directory && Core::FilePath::ToLowerExtension(From) == L".masset"};
+        const auto Move{[IsAsset](const std::filesystem::path& Source, const std::filesystem::path& Target, Core::FString& MoveError) {
+            if (IsAsset) {
+                return FAssetFile::Rename(Source, Target, MoveError);
+            }
+
+            std::error_code MoveCode{};
+            std::filesystem::rename(Source, Target, MoveCode);
+            if (MoveCode) {
+                MoveError = "Cannot rename the content: " + MoveCode.message();
+                return false;
+            }
+
+            return true;
+        }};
+        if (!Move(From, To, Error)) {
             return false;
         }
 
@@ -3492,9 +3507,9 @@ namespace Asset {
             std::filesystem::rename(Directory ? Stage : Marker, From, Code);
             if (Code) {
                 Error = "Cannot install the asset redirector: " + Code.message();
-                std::filesystem::rename(To, From, Code);
-                if (Code) {
-                    Error += " Cannot restore the original path: " + Code.message();
+                Core::FString RestoreError{};
+                if (!Move(To, From, RestoreError)) {
+                    Error += " Cannot restore the original path: " + RestoreError;
                 }
                 return false;
             }

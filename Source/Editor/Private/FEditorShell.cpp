@@ -98,7 +98,7 @@ FLevelEditorToolkit::FEditorShell::FEditorShell(FLevelEditorToolkit& Toolkit)
     mSequenceButton.SetToolTip("시퀀스 메뉴");
     mPauseButton.SetToolTip("일시 정지");
     mStepButton.SetToolTip("한 프레임 진행");
-    mStopButton.SetToolTip("중지 (Esc)");
+    mStopButton.SetToolTip("중지");
     mSimulateButton.SetToolTip("시뮬레이션 실행");
     mPlayOptionsButton.SetToolTip("PIE 실행 옵션");
 }
@@ -335,8 +335,8 @@ void FLevelEditorToolkit::FEditorShell::DrawMenu() {
 			mToolkit.mLevelEditor->RequestSimulate(&mToolkit.mPlatform->GetInput());
 		} else if (mToolkit.mPlaySession->CanToggleEject() && Input.WasPressed(EKey::F8)) {
 			mToolkit.mPlaySession->ToggleEject();
-		} else if ((mToolkit.mPlaySession->IsActive() || mToolkit.mPlaySession->IsMultiplayerActive()) && !mToolkit.mDrawers->HasOpenDrawer() && Input.WasPressed(EKey::Escape)) {
-            mToolkit.mLevelEditor->RequestStop();
+		} else if (mToolkit.mPlaySession->IsSimulating() && !mToolkit.mDrawers->HasOpenDrawer() && Input.WasPressed(EKey::Escape)) {
+			mToolkit.mLevelEditor->RequestStop();
         }
     }
 
@@ -926,7 +926,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     }
 
     ImGui::Separator();
-    ImGui::TextDisabled("Alt+P: Play | Esc: Stop | Shift+F1: Release input");
+    ImGui::TextDisabled("Alt+P: Play | Esc: Game menu | Shift+F1: Release input");
 }
 
 void FLevelEditorToolkit::FEditorShell::DrawShadowAtlas() {

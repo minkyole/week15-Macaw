@@ -153,6 +153,14 @@ end
 
 -- 지금 서 있는 시설 자리를 잡으면 그 시설 동작을 반복 애니메이션으로 씁니다.
 -- 자리를 못 잡았는데(쓰러지거나 작업이 중단되어 자리를 벗어남) 시설 동작이 남아 있으면 기본 대기 동작으로 바꿉니다.
+-- 엔진 CharacterMovement 컴포넌트를 찾거나 붙이고 턱 높이·경사를 플레이어와 같은 값(Config.CharacterMovement)으로 맞춥니다.
+-- 두 번째 반환값은 이번에 새로 붙였는지입니다. 순찰이 붙인 컴포넌트는 이미 있으므로 false입니다.
+local function CharacterMovement()
+    local Movement, Created = Actor:AddCharacterMovement()
+    if Movement then Movement:ConfigureCharacterMovement(Shared.Config.CharacterMovement) end
+    return Movement, Created
+end
+
 local function TakeWorkSlot()
     local Slot = Shared.Game.TryUseFacility(Entry, WorkRange)
     if Slot then
@@ -260,6 +268,7 @@ function BeginPlay()
             Vector.new(-2, 0, 0),
             Vector.new(-2, -2, 0),
             Vector.new(0, 0, 0))
+        if Patrol then CharacterMovement() end
     end
     if not Patrol and not PendingWesternRoam then TakeWorkSlot() end
     PlayLoop()
@@ -274,6 +283,7 @@ function Tick(DeltaTime)
         Patrol = Actor:StartPatrolStateTree(
             Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0))
         if Patrol and Patrol:StartResidentRoutine() then
+            CharacterMovement()
             WesternRoam = true
             Entry.WesternRoamer = true
             Entry.WesternTree = Patrol

@@ -27,6 +27,18 @@
 #include "Engine/PhysicsBodyDrawing.h"
 #include "RenderCore/IRendererModule.h"
 
+namespace {
+
+    void ApplyOverrides(RenderCore::IRendererModule& Renderer, const Engine::FGameViewportClient::FRenderOverrides& Overrides) {
+        Renderer.SetShadowSettings(Overrides.mShadows);
+        Renderer.SetMeshLodEnabled(Overrides.mMeshLod);
+        Renderer.SetHzbOcclusionEnabled(Overrides.mOcclusionCulling);
+        Renderer.SetDepthPrepassEnabled(Overrides.mDepthPrepass);
+        Renderer.SetSkinCacheEnabled(Overrides.mSkinCache);
+    }
+
+}
+
 namespace Engine {
 
     /**
@@ -84,6 +96,18 @@ namespace Engine {
 
     void Engine::FGameViewportClient::SetDepthOfFieldShowFlag(bool Enabled) {
         mShowDepthOfField = Enabled;
+    }
+
+    void Engine::FGameViewportClient::SetGraphicsSettings(float RenderScale, float DisplayGamma, bool FXAA, bool Fog, bool Shadows) {
+        mRenderScale = RenderScale;
+        mDisplayGamma = DisplayGamma;
+        mShowFXAA = FXAA;
+        mShowFog = Fog;
+        mShowShadows = Shadows;
+    }
+
+    void Engine::FGameViewportClient::SetRenderOverrides(std::optional<Engine::FGameViewportClient::FRenderOverrides> Overrides) {
+        mRenderOverrides = std::move(Overrides);
     }
 
     void Engine::FGameViewportClient::SetMovementPathsShowFlag(bool Enabled, float LineThickness) {
@@ -162,6 +186,11 @@ namespace Engine {
 		if (CanRenderScene) {
 			Engine::FSceneViewFamily Family{World->GetScene(), Target, View, nullptr};
 			Engine::FPrimitiveDrawInterface DrawInterface{};
+			Family.mRenderScale = mRenderScale;
+			Family.mDisplayGamma = mDisplayGamma;
+			Family.mShowFlags.mFXAA = mShowFXAA;
+			Family.mShowFlags.mFog = mShowFog;
+			Family.mShowFlags.mShadows = mShowShadows;
 			Family.mShowFlags.mDepthOfField = mShowDepthOfField;
 			Family.mShowFlags.mMovementPaths = mMovementPathLineThickness > 0.0f;
 
@@ -226,7 +255,7 @@ namespace Engine {
 				Family.mShowFlags.mFogIcons = false;
 			}
 
-			Renderer->BeginRenderingViewFamily(Family);
+            RenderScene(*Renderer, Family);
 		} else {
 			Renderer->ClearViewportRenderTarget(Target);
 		}
@@ -251,6 +280,18 @@ namespace Engine {
 			mWidgetDrawList.SortByZOrder();
 			Renderer->RenderViewportUI(Target, mWidgetDrawList, ViewportSize);
 		}
+    }
+
+    void Engine::FGameViewportClient::RenderScene(RenderCore::IRendererModule& Renderer, const Engine::FSceneViewFamily& Family) const {
+        if (!mRenderOverrides) {
+            Renderer.BeginRenderingViewFamily(Family);
+            return;
+        }
+
+        const FRenderOverrides Previous{Renderer.GetShadowSettings(), Renderer.IsMeshLodEnabled(), Renderer.IsHzbOcclusionEnabled(), Renderer.IsDepthPrepassEnabled(), Renderer.IsSkinCacheEnabled()};
+        ApplyOverrides(Renderer, *mRenderOverrides);
+        Renderer.BeginRenderingViewFamily(Family);
+        ApplyOverrides(Renderer, Previous);
     }
 
 }

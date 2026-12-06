@@ -41,10 +41,14 @@ local function Initialize()
         SpeechFacilityId = Home
     elseif Home == "GunfightA" or Home == "GunfightB" then
         GunfightFacilityId = Home
-    else
+    end
+    if not GunfightFacilityId then
         Tree = Tree or assert(Actor:StartPatrolStateTree(
             Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0)))
         assert(Tree:StartResidentRoutine(), "Cannot start resident StateTree")
+        -- 순찰이 붙인 이동 컴포넌트의 턱 높이·경사를 플레이어와 맞춥니다.
+        local Movement = Actor:AddCharacterMovement()
+        if Movement then Movement:ConfigureCharacterMovement(Shared.Config.CharacterMovement) end
     end
     Entry.WesternTree = Tree
     Entry.OnMistakenShot = function()
@@ -120,12 +124,6 @@ local function UpdateResident(DeltaTime)
         LastAnimation, LastPhase, LastLoop = nil, nil, nil
         if Tree then Tree:SetPatrolPaused(false) end
     end
-    if SpeechFacilityId then
-        if Shared.Round.State ~= "Playing" or Town.Clock < NextAttempt then return end
-        local Animation, Loop, Phase = Town.UpdateFixedSpeechResident(Entry, SpeechFacilityId, DeltaTime)
-        if Animation then Play(Animation, Loop, Phase) end
-        return
-    end
     if GunfightFacilityId then
         if Shared.Round.State ~= "Playing" or Town.Clock < NextAttempt then return end
         local Animation, Loop, Phase = Town.UpdateFixedGunfightResident(Entry, GunfightFacilityId, DeltaTime)
@@ -183,7 +181,7 @@ local function UpdateResident(DeltaTime)
             -- A previous interrupt must not cancel the destination selected now.
             Tree:SetBlackboardBoolean(Keys.Interrupted, false)
             NextAttempt = Town.Clock + 0.5
-            local Specific = Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
+            local Specific = SpeechFacilityId or Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
                 or Entry.WesternSocial or Entry.WesternRecovery
                 or (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1])
             if Specific then

@@ -39,11 +39,11 @@ namespace Renderer {
             return false;
         }
 
-        const bool DeferredResourcesReady{mForwardShading || (mReadOnlyDepthView != nullptr && mStencilResource != nullptr && std::all_of(mGBuffer.begin(), mGBuffer.end(), [](const std::unique_ptr<Asset::UTexture2D>& Attachment) {
+        const bool DeferredResourcesReady{mForwardShading || (mStencilResource != nullptr && std::all_of(mGBuffer.begin(), mGBuffer.end(), [](const std::unique_ptr<Asset::UTexture2D>& Attachment) {
             return Attachment != nullptr && Attachment->HasResources();
         }))};
 
-        if (Width == mWidth && Height == mHeight && mColor != nullptr && mDepth != nullptr && mSceneColor != nullptr && mPostProcessColor != nullptr && mColor->HasResources() && mDepth->HasResources() && mSceneColor->HasResources() && mPostProcessColor->HasResources() && DeferredResourcesReady) {
+        if (Width == mWidth && Height == mHeight && mColor != nullptr && mDepth != nullptr && mReadOnlyDepthView != nullptr && mSceneColor != nullptr && mPostProcessColor != nullptr && mColor->HasResources() && mDepth->HasResources() && mSceneColor->HasResources() && mPostProcessColor->HasResources() && DeferredResourcesReady) {
             Microsoft::WRL::ComPtr<ID3D11Device> ResourceDevice{};
 
             mColor->GetTexture()->GetDevice(ResourceDevice.GetAddressOf());
@@ -66,17 +66,20 @@ namespace Renderer {
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> StencilResource{};
         Core::TStaticArray<std::unique_ptr<Asset::UTexture2D>, Renderer::GBuffer::AttachmentCount> GBuffer{};
 
-        if (!mForwardShading) {
-            D3D11_DEPTH_STENCIL_VIEW_DESC ReadOnlyDescription{};
-            Depth->GetDepthStencilView()->GetDesc(&ReadOnlyDescription);
-            ReadOnlyDescription.Flags = D3D11_DSV_READ_ONLY_DEPTH | D3D11_DSV_READ_ONLY_STENCIL;
+        D3D11_DEPTH_STENCIL_VIEW_DESC ReadOnlyDescription{};
+        Depth->GetDepthStencilView()->GetDesc(&ReadOnlyDescription);
+        ReadOnlyDescription.Flags = D3D11_DSV_READ_ONLY_DEPTH | D3D11_DSV_READ_ONLY_STENCIL;
+        if (FAILED(Device->CreateDepthStencilView(Depth->GetTexture(), &ReadOnlyDescription, ReadOnlyDepthView.GetAddressOf()))) {
+            return false;
+        }
 
+        if (!mForwardShading) {
             D3D11_SHADER_RESOURCE_VIEW_DESC StencilDescription{};
             StencilDescription.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
             StencilDescription.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
             StencilDescription.Texture2D.MipLevels = 1;
 
-            if (FAILED(Device->CreateDepthStencilView(Depth->GetTexture(), &ReadOnlyDescription, ReadOnlyDepthView.GetAddressOf())) || FAILED(Device->CreateShaderResourceView(Depth->GetTexture(), &StencilDescription, StencilResource.GetAddressOf()))) {
+            if (FAILED(Device->CreateShaderResourceView(Depth->GetTexture(), &StencilDescription, StencilResource.GetAddressOf()))) {
                 return false;
             }
 

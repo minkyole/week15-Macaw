@@ -41,6 +41,7 @@ namespace Engine {
         bool BuildNavigation(const Core::TArray<FBox>& Bounds, Core::FString& Error) override;
         bool PostDuplicate(const CoreUObject::UObject* Source, const CoreUObject::FObjectDuplicationContext* Context) override;
         Engine::FNavigationPath FindPath(const FVector& Start, const FVector& Goal) const override;
+        bool TraceNavigation(const FVector& Start, const FVector& End, float VerticalExtent, float& Fraction, FVector& Normal) const;
         void DrawNavigation(Engine::FPrimitiveDrawInterface& DrawInterface) const override;
 
         Engine::ARecastNavMesh::FBakedNavMesh GetBakedNavMesh() const;

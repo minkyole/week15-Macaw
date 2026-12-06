@@ -8,7 +8,7 @@ for _,script in ipairs({'NpcCharacter.lua','WesternResident.lua','WesternTestRes
     local mesh={PlayAnimation=function(_,path,loop,rate)table.insert(plays,{path=path,loop=loop});return true end,
         IsAnimationPlaying=function()return playing end}
     local actor={GetName=function()return 'NPC_01'end,GetComponentByClass=function()return mesh end,
-        StartPatrolStateTree=function()return tree end,AddActorWorldOffset=function()error('anger must not move toward shooter')end}
+        StartPatrolStateTree=function()return tree end,AddCharacterMovement=function()return {ConfigureCharacterMovement=function()end},false end,AddActorWorldOffset=function()error('anger must not move toward shooter')end}
     local town={Ready=true,Clock=0,Keys=keys,ResidentHomes={NPC_01='Home'},ResidentIndices={NPC_01=1},Residents={},Jobs={},
         AnimationFor=function(_,path)return path end,Release=function()releases=releases+1 end}
     local shared={Config={Anim={Angry='Animations/Mixamo/Angry Gesture.masset',Down='down',GetUp='up'},NpcAngryTime=4},Western=town}

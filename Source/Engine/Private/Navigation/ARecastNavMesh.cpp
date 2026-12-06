@@ -131,6 +131,7 @@ namespace Engine {
         bool InitializeQuery();
         const Engine::ARecastNavMesh::FBakedNavMesh& GetMesh() const;
         Engine::FNavigationPath FindPath(const FVector& Start, const FVector& Goal) const;
+        bool TraceNavigation(const FVector& Start, const FVector& End, float VerticalExtent, float& Fraction, FVector& Normal) const;
         void Draw(Engine::FPrimitiveDrawInterface& DrawInterface) const;
 
     private:
@@ -254,6 +255,39 @@ namespace Engine {
         }
 
         return Result;
+    }
+
+    bool FPImplRecastNavMesh::TraceNavigation(const FVector& Start, const FVector& End, float VerticalExtent, float& Fraction, FVector& Normal) const {
+        if (!Start.IsFinite() || !End.IsFinite() || !std::isfinite(VerticalExtent) || VerticalExtent <= 0.0f) {
+            return false;
+        }
+
+        const FVector RecastStart{Engine::ToRecastPosition(Start)};
+        const FVector RecastEnd{Engine::ToRecastPosition(End)};
+        const float StartPosition[]{RecastStart.x, RecastStart.y, RecastStart.z};
+        const float EndPosition[]{RecastEnd.x, RecastEnd.y, RecastEnd.z};
+        constexpr float HorizontalExtent{0.01f};
+        const float Extents[]{HorizontalExtent, VerticalExtent, HorizontalExtent};
+        const dtQueryFilter Filter{};
+        dtPolyRef StartRef{};
+        float ProjectedStart[3]{};
+        bool OverPolygon{};
+        const dtStatus NearestStatus{mQuery->findNearestPoly(StartPosition, Extents, &Filter, &StartRef, ProjectedStart, &OverPolygon)};
+        if (dtStatusFailed(NearestStatus) || StartRef == 0 || !OverPolygon || !IsWithinProjectionExtent(StartPosition, ProjectedStart, Extents)) {
+            return false;
+        }
+
+        dtRaycastHit Hit{};
+        if (dtStatusFailed(mQuery->raycast(StartRef, ProjectedStart, EndPosition, &Filter, 0, &Hit))) {
+            return false;
+        }
+
+        const float Length{FVector{End.x - Start.x, End.y - Start.y, 0.0f}.Length()};
+        constexpr float PullBack{0.002f};
+        Fraction = Hit.t >= 1.0f ? 1.0f : std::max(0.0f, Hit.t - PullBack / std::max(Length, PullBack));
+        Normal = Hit.t >= 1.0f ? FVector{} : Engine::FromRecastPosition(Hit.hitNormal);
+
+        return true;
     }
 
     void FPImplRecastNavMesh::Draw(Engine::FPrimitiveDrawInterface& DrawInterface) const {
@@ -485,6 +519,10 @@ namespace Engine {
 
     Engine::FNavigationPath ARecastNavMesh::FindPath(const FVector& Start, const FVector& Goal) const {
         return mImpl != nullptr ? mImpl->FindPath(Start, Goal) : Engine::FNavigationPath{};
+    }
+
+    bool ARecastNavMesh::TraceNavigation(const FVector& Start, const FVector& End, float VerticalExtent, float& Fraction, FVector& Normal) const {
+        return mImpl != nullptr && mImpl->TraceNavigation(Start, End, VerticalExtent, Fraction, Normal);
     }
 
     void ARecastNavMesh::DrawNavigation(Engine::FPrimitiveDrawInterface& DrawInterface) const {

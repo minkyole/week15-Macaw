@@ -12,8 +12,11 @@
 #include "FParticleRenderer.h"
 #include "Engine/Particles/FParticleRenderData.h"
 #include "FTextRenderer.h"
+#include "RenderTarget.h"
 #include "Renderer/Renderer.h"
 #include "Asset/UMaterial.h"
+#include "Asset/UTexture2D.h"
+#include "RenderCore/Shader/UShader.h"
 #include "Asset/UStaticMesh.h"
 #include "Asset/USkeletalMesh.h"
 #include "Engine/FPrimitiveDrawInterface.h"
@@ -137,6 +140,27 @@ namespace Renderer {
             return First.first > Second.first;
         });
 
+        constexpr UINT ReflectionResourceSlot{57};
+        const bool NeedsOpaqueScene{!EditorIcons && !Family.mView.mOrthographic &&
+            (Family.mViewMode == Engine::EViewMode::Lit_Phong || Family.mViewMode == Engine::EViewMode::Lit_Lambert ||
+             Family.mViewMode == Engine::EViewMode::Lit_Gouraud) &&
+            std::ranges::any_of(MeshCommands, [](const Renderer::FMeshDrawCommand& Command) {
+                const auto* Shader{Command.mMaterial != nullptr ? Command.mMaterial->GetShader().Get() : nullptr};
+                return Shader != nullptr && Shader->GetEntryPoint() == "ReflectiveWaterMain";
+            })};
+        if (NeedsOpaqueScene) {
+            auto& Target{static_cast<Renderer::FDXRenderTarget&>(*Family.mTarget)};
+            const auto* OpaqueColor{Target.GetPostProcessColor()};
+            const auto* SceneColor{Target.GetSceneColor()};
+            // The post-process scratch texture is available until the translucency pass ends.
+            mContext->OMSetRenderTargets(0, nullptr, nullptr);
+            mContext->CopyResource(OpaqueColor->GetTexture(), SceneColor->GetTexture());
+            ID3D11RenderTargetView* ColorTarget{SceneColor->GetRenderTargetView()};
+            mContext->OMSetRenderTargets(1, &ColorTarget, Target.GetReadOnlyDepthView());
+            ID3D11ShaderResourceView* Resources[]{OpaqueColor->GetShaderResourceView(), Target.GetSceneDepth()->GetShaderResourceView()};
+            mContext->PSSetShaderResources(ReflectionResourceSlot, 2, Resources);
+        }
+
         mContext->OMSetDepthStencilState(Parameters.mDepthReadOnly, 0);
         mRenderer->mViewBuffer.Update(mContext, Family.mView.mViewProjection);
         mRenderer->mViewBuffer.Bind(mContext, RenderCore::EShaderStage::Vertex | RenderCore::EShaderStage::Pixel, 1);
@@ -193,6 +217,10 @@ namespace Renderer {
         }
 
         SubmitMeshRun();
+        if (NeedsOpaqueScene) {
+            ID3D11ShaderResourceView* Resources[2]{};
+            mContext->PSSetShaderResources(ReflectionResourceSlot, 2, Resources);
+        }
         mContext->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
 
         return Result;

@@ -310,8 +310,11 @@ namespace Renderer {
         mDepthAlways.Reset();
 
         mBackBuffer.reset();
+        mScaledSceneTarget.reset();
+        mScaledSceneUsed = false;
         mSwapChain.Reset();
         mAllowTearing = false;
+        mVSyncEnabled = true;
         mTearingSupported = false;
 
         if (mContext != nullptr) {
@@ -444,6 +447,9 @@ namespace Renderer {
      */
     void Renderer::FRenderer::BeginFrame(Uint32 Width, Uint32 Height) {
         mStats = {};
+        if (!std::exchange(mScaledSceneUsed, false)) {
+            mScaledSceneTarget.reset();
+        }
 
         if (mGpuProfiler != nullptr) {
             mGpuProfiler->BeginFrame(mContext.Get());
@@ -499,6 +505,20 @@ namespace Renderer {
 
         if (Scene == nullptr || Target == nullptr || mContext == nullptr) {
             Core::ErrorHandler::Fatal("Renderer", "Invalid scene view family");
+        }
+
+        auto* FullSizeTarget{Target};
+        if (Family.mRenderScale >= 0.5f && Family.mRenderScale < 1.0f) {
+            const Uint32 Width{std::max(1u, static_cast<Uint32>(std::lround(Target->GetWidth() * Family.mRenderScale)))};
+            const Uint32 Height{std::max(1u, static_cast<Uint32>(std::lround(Target->GetHeight() * Family.mRenderScale)))};
+            if (mScaledSceneTarget == nullptr) {
+                mScaledSceneTarget = std::make_unique<Renderer::FDXRenderTarget>(mForwardShading);
+            }
+            if ((mScaledSceneTarget->GetWidth() == Width && mScaledSceneTarget->GetHeight() == Height) || ResizeRenderTarget(mScaledSceneTarget.get(), Width, Height)) {
+                Target = mScaledSceneTarget.get();
+                Family.mTarget = Target;
+                mScaledSceneUsed = true;
+            }
         }
 
         static Core::FStat GpuView{"gpu", "Scene view total", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
@@ -716,6 +736,16 @@ namespace Renderer {
         }
 
         mContext->OMSetRenderTargets(0, nullptr, nullptr);
+        if (FullSizeTarget != Target) {
+            const D3D11_VIEWPORT OutputViewport{0.0f, 0.0f, static_cast<float>(FullSizeTarget->GetWidth()), static_cast<float>(FullSizeTarget->GetHeight()), 0.0f, 1.0f};
+            mContext->GSSetShader(nullptr, nullptr, 0);
+            mContext->HSSetShader(nullptr, nullptr, 0);
+            mContext->DSSetShader(nullptr, nullptr, 0);
+            mContext->RSSetViewports(1, &OutputViewport);
+            mPostProcessResources->RenderTexture(mContext.Get(), *Target->GetOutputColor(), *FullSizeTarget->GetOutputColor(), nullptr);
+            mStats.mGpuBytes += FullSizeTarget->GetResourceBytes();
+            ++mStats.mDrawCalls;
+        }
         Views.Add();
         DrawCalls.Add(mStats.mDrawCalls - PreviousStats.mDrawCalls);
         Primitives.Add(mStats.mVisiblePrimitives - PreviousStats.mVisiblePrimitives);
@@ -849,8 +879,8 @@ namespace Renderer {
         }
 
         BOOL Fullscreen{FALSE};
-        const bool AllowTearing{mAllowTearing && mTearingSupported && SUCCEEDED(mSwapChain->GetFullscreenState(&Fullscreen, nullptr)) && Fullscreen == FALSE};
-        const UINT SyncInterval{AllowTearing ? 0u : 1u};
+        const bool AllowTearing{(!mVSyncEnabled || mAllowTearing) && mTearingSupported && SUCCEEDED(mSwapChain->GetFullscreenState(&Fullscreen, nullptr)) && Fullscreen == FALSE};
+        const UINT SyncInterval{mVSyncEnabled && !AllowTearing ? 1u : 0u};
         const UINT Flags{AllowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0u};
 
         const HRESULT Result{mSwapChain->Present(SyncInterval, Flags)};
@@ -978,6 +1008,41 @@ namespace Renderer {
 
         mAllowTearing = Allow;
 
+        return true;
+    }
+
+    void Renderer::FRenderer::SetVSyncEnabled(bool Enabled) {
+        mVSyncEnabled = Enabled;
+    }
+
+    bool Renderer::FRenderer::SetTextureAnisotropy(Uint32 Anisotropy) {
+        if (mDevice == nullptr || Anisotropy < 1 || Anisotropy > 16) {
+            return false;
+        }
+
+        D3D11_SAMPLER_DESC Description{};
+        Description.Filter = Anisotropy == 1 ? D3D11_FILTER_MIN_MAG_MIP_LINEAR : D3D11_FILTER_ANISOTROPIC;
+        Description.MaxAnisotropy = Anisotropy;
+        Description.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        Description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+        Description.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+        Description.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+        Description.MaxLOD = D3D11_FLOAT32_MAX;
+
+        Microsoft::WRL::ComPtr<ID3D11SamplerState> Wrap{};
+        Microsoft::WRL::ComPtr<ID3D11SamplerState> Clamp{};
+        if (FAILED(mDevice->CreateSamplerState(&Description, Wrap.GetAddressOf()))) {
+            return false;
+        }
+        Description.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+        Description.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+        Description.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        if (FAILED(mDevice->CreateSamplerState(&Description, Clamp.GetAddressOf()))) {
+            return false;
+        }
+
+        mMaterialSampler = std::move(Wrap);
+        mMaterialClampSampler = std::move(Clamp);
         return true;
     }
 
@@ -1486,21 +1551,7 @@ namespace Renderer {
             return false;
         }
 
-        D3D11_SAMPLER_DESC Sampler{};
-        Sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-        Sampler.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
-        Sampler.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
-        Sampler.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-        Sampler.MaxLOD = D3D11_FLOAT32_MAX;
-
-        if (FAILED(mDevice->CreateSamplerState(&Sampler, mMaterialSampler.GetAddressOf()))) {
-            return false;
-        }
-
-        Sampler.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
-        Sampler.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
-        Sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-        if (FAILED(mDevice->CreateSamplerState(&Sampler, mMaterialClampSampler.GetAddressOf()))) {
+        if (!SetTextureAnisotropy(1)) {
             return false;
         }
 
