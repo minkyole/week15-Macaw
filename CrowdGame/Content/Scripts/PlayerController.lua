@@ -1040,7 +1040,7 @@ local function HunterInput()
             Flash("탄약이 없어요")
         else
             local Origin, Direction = Aim()
-            local Hit = World.Raycast(Origin, Direction, Actor)
+            local Hit = Game.TraceShot(State.mEntry, Origin, Direction)
             local Target = Game.RequestShoot(State.mEntry, Origin, Direction)
             FireShot(Origin, Direction, Hit.IsHit and Hit.Distance or nil)
             if Target and Target.Role == "Hider" then
