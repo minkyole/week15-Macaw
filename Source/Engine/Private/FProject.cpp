@@ -239,6 +239,7 @@ namespace Engine {
         Core::FString StartupScene{};
         Core::FString MultiplayerStartupScene{};
         Core::FString MultiplayerLobbyScene{};
+        Core::FString MultiplayerServerDirectoryUrl{};
 		Core::FString DefaultGameMode{};
         std::optional<Engine::FPlayerCharacterDefaults> DefaultPlayerCharacter{};
         bool ForwardShading{};
@@ -267,6 +268,9 @@ namespace Engine {
         }
         if (Archive.HasField("MultiplayerLobbyScene")) {
             Archive.Serialize("MultiplayerLobbyScene", MultiplayerLobbyScene);
+        }
+        if (Archive.HasField("MultiplayerServerDirectoryUrl")) {
+            Archive.Serialize("MultiplayerServerDirectoryUrl", MultiplayerServerDirectoryUrl);
         }
 
         if (Archive.HasField("ForwardShading")) {
@@ -335,6 +339,7 @@ namespace Engine {
         mStartupScene = RelativePath;
         mMultiplayerStartupScene = std::move(MultiplayerStartupScene);
         mMultiplayerLobbyScene = std::move(MultiplayerLobbyScene);
+        mMultiplayerServerDirectoryUrl = std::move(MultiplayerServerDirectoryUrl);
 		mDefaultGameMode = std::move(DefaultGameMode);
         mDefaultPlayerCharacter = std::move(DefaultPlayerCharacter);
         mForwardShading = ForwardShading;
@@ -361,6 +366,7 @@ namespace Engine {
         Core::FString StartupScene{mStartupScene};
         Core::FString MultiplayerStartupScene{mMultiplayerStartupScene};
         Core::FString MultiplayerLobbyScene{mMultiplayerLobbyScene};
+        Core::FString MultiplayerServerDirectoryUrl{mMultiplayerServerDirectoryUrl};
 		Core::FString DefaultGameMode{mDefaultGameMode};
         auto DefaultPlayerCharacter{mDefaultPlayerCharacter};
         bool ForwardShading{mForwardShading};
@@ -373,6 +379,9 @@ namespace Engine {
         }
         if (!MultiplayerLobbyScene.empty()) {
             Archive.Serialize("MultiplayerLobbyScene", MultiplayerLobbyScene);
+        }
+        if (!MultiplayerServerDirectoryUrl.empty()) {
+            Archive.Serialize("MultiplayerServerDirectoryUrl", MultiplayerServerDirectoryUrl);
         }
 
 		Archive.Serialize("DefaultGameMode", DefaultGameMode);
@@ -485,6 +494,10 @@ const Engine::FPlayerCharacterDefaults* Engine::FProject::GetDefaultPlayerCharac
 
     const Core::FString& Engine::FProject::GetMultiplayerLobbyScene() const {
         return mMultiplayerLobbyScene;
+    }
+
+    const Core::FString& Engine::FProject::GetMultiplayerServerDirectoryUrl() const {
+        return mMultiplayerServerDirectoryUrl;
     }
 
     Core::FString Engine::FProject::ResolveMultiplayerScene(const Core::FString& Scene) const {

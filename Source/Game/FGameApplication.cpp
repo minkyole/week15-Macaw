@@ -531,7 +531,8 @@ namespace Game {
         Core::FString BackgroundError{};
         auto* Background{HasTitle ? mProject.GetAssets()->LoadTexture("UI/LoadingScreen.png", BackgroundError) : nullptr};
         const Core::FString Endpoint{std::format("{}:{}", Options.mHost.empty() ? "127.0.0.1" : Options.mHost, Options.mPort)};
-        mRoomBrowser.Initialize(Background, Endpoint, HasTitle);
+        const bool DiscoverServer{HasTitle && Options.mHost.empty() && !Options.mEditorSession.IsValid() && mCapture.mDirectory.empty()};
+        mRoomBrowser.Initialize(Background, Endpoint, HasTitle, DiscoverServer ? mProject.GetMultiplayerServerDirectoryUrl() : Core::FString{});
         // 제목 화면의 크레딧은 콘텐츠의 Credits.txt(UTF-8)에서 읽습니다. 팀원이 빌드 없이 고칠 수 있습니다.
         Core::FString CreditsError{};
         if (const auto CreditsPath{mProject.GetAssets()->ResolvePath(Core::FilePath::FromUtf8("Credits.txt"), CreditsError)}; !CreditsPath.empty()) {

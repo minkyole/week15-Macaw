@@ -5,6 +5,8 @@
 #include "Engine/UI/FWidgetDrawList.h"
 #include "Network/NetProtocol.h"
 
+#include <chrono>
+#include <future>
 #include <optional>
 #include <string>
 
@@ -34,7 +36,7 @@ namespace Game {
         };
 
     public:
-        void Initialize(Asset::UTexture2D* Background, const Core::FString& Endpoint, bool HasTitle);
+        void Initialize(Asset::UTexture2D* Background, const Core::FString& Endpoint, bool HasTitle, Core::FString ServerDirectoryUrl);
         // 크레딧 화면에 보일 줄입니다. "# "로 시작하면 제목, 빈 줄은 간격입니다.
         void SetCredits(Core::TArray<Core::FString> Lines);
         void ShowTitle();
@@ -64,6 +66,7 @@ namespace Game {
         };
 
     private:
+        void UpdateServerAddress();
         void SetLayout(const FVector2& Size);
         void DrawBackground(Engine::FWidgetDrawList& DrawList) const;
         void DrawTitle(Engine::FWidgetDrawList& DrawList);
@@ -85,6 +88,12 @@ namespace Game {
         Core::TArray<Game::FRoomInfo> mRooms{};
         Core::TArray<Core::FString> mCredits{};
         std::wstring mEndpoint{};
+        std::wstring mDefaultEndpoint{};
+        Core::FString mServerDirectoryUrl{};
+        std::future<Core::FString> mServerAddressRequest{};
+        std::chrono::steady_clock::time_point mNextServerAddressRequest{};
+        bool mManualEndpoint{};
+        bool mServerAddressUnavailable{};
         std::wstring mRoomInput{};
         std::wstring mNickname{L"플레이어"};
         bool mNicknameSinglePlayer{};

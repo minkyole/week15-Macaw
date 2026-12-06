@@ -117,6 +117,7 @@ namespace Engine {
          */
         const Core::FString& GetStartupScene() const;
         const Core::FString& GetMultiplayerLobbyScene() const;
+        const Core::FString& GetMultiplayerServerDirectoryUrl() const;
         Core::FString ResolveMultiplayerScene(const Core::FString& Scene) const;
 
         /**
@@ -160,6 +161,7 @@ namespace Engine {
         Core::FString mStartupScene{"Maps/Main.masset"};
         Core::FString mMultiplayerStartupScene{};
         Core::FString mMultiplayerLobbyScene{};
+        Core::FString mMultiplayerServerDirectoryUrl{};
 		Core::FString mDefaultGameMode{};
         std::optional<Engine::FPlayerCharacterDefaults> mDefaultPlayerCharacter{};
         bool mForwardShading{};

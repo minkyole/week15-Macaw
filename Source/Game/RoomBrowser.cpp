@@ -3,13 +3,21 @@
 #include "Asset/UTexture2D.h"
 #include "Core/FilePath.h"
 #include "Core/Input.h"
+#include "Core/Log/Log.h"
+#include "GameRuntime.h"
+#include "Serialization/JsonArchive.h"
 
 #include <Windows.h>
+#include <winhttp.h>
 #include <algorithm>
+#include <array>
 #include <format>
+#include <memory>
 #include <utility>
 
 namespace Game {
+
+    DEFINE_LOG_CATEGORY_STATIC(LogServerDirectory, Log, All);
 
     namespace {
         const FVector4 Ink{0.05f, 0.055f, 0.075f, 1.0f};
@@ -21,6 +29,74 @@ namespace Game {
         const FVector4 Muted{0.76f, 0.73f, 0.71f, 1.0f};
         const FVector4 QuietButton{0.15f, 0.145f, 0.17f, 1.0f};
         const FVector4 FocusButton{0.24f, 0.21f, 0.21f, 1.0f};
+
+        Core::FString DownloadServerAddress(const Core::FString& Url) {
+            const std::wstring Address{Core::FilePath::FromUtf8(Url).wstring()};
+            URL_COMPONENTS Parts{};
+            Parts.dwStructSize = sizeof(Parts);
+            Parts.dwHostNameLength = static_cast<DWORD>(-1);
+            Parts.dwUserNameLength = static_cast<DWORD>(-1);
+            Parts.dwPasswordLength = static_cast<DWORD>(-1);
+            Parts.dwUrlPathLength = static_cast<DWORD>(-1);
+            Parts.dwExtraInfoLength = static_cast<DWORD>(-1);
+            if (!WinHttpCrackUrl(Address.c_str(), static_cast<DWORD>(Address.size()), 0, &Parts) || Parts.nScheme != INTERNET_SCHEME_HTTPS || Parts.dwHostNameLength == 0 || Parts.dwUrlPathLength == 0 || Parts.dwUserNameLength != 0 || Parts.dwPasswordLength != 0 || Parts.dwExtraInfoLength != 0) {
+                return {};
+            }
+
+            using FHttpHandle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
+            const FHttpHandle Session{WinHttpOpen(L"Macaw/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0), &WinHttpCloseHandle};
+            if (!Session || !WinHttpSetTimeouts(Session.get(), 2500, 2500, 2500, 2500)) {
+                return {};
+            }
+            const std::wstring Host{Parts.lpszHostName, Parts.dwHostNameLength};
+            const FHttpHandle Connection{WinHttpConnect(Session.get(), Host.c_str(), Parts.nPort, 0), &WinHttpCloseHandle};
+            if (!Connection) {
+                return {};
+            }
+
+            const auto Now{std::chrono::system_clock::now().time_since_epoch()};
+            const auto Minute{std::chrono::duration_cast<std::chrono::minutes>(Now).count()};
+            const std::wstring Path{std::format(L"{}?t={}", std::wstring_view{Parts.lpszUrlPath, Parts.dwUrlPathLength}, Minute)};
+            const FHttpHandle Request{WinHttpOpenRequest(Connection.get(), L"GET", Path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE), &WinHttpCloseHandle};
+            DWORD RedirectPolicy{WINHTTP_OPTION_REDIRECT_POLICY_NEVER};
+            if (!Request || !WinHttpSetOption(Request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &RedirectPolicy, sizeof(RedirectPolicy)) || !WinHttpSendRequest(Request.get(), L"Cache-Control: no-cache\r\n", static_cast<DWORD>(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(Request.get(), nullptr)) {
+                return {};
+            }
+            DWORD Status{};
+            DWORD StatusSize{sizeof(Status)};
+            if (!WinHttpQueryHeaders(Request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &Status, &StatusSize, WINHTTP_NO_HEADER_INDEX) || Status != HTTP_STATUS_OK) {
+                return {};
+            }
+
+            Core::FString Body{};
+            std::array<char, 1024> Buffer{};
+            for (;;) {
+                DWORD Bytes{};
+                if (!WinHttpReadData(Request.get(), Buffer.data(), static_cast<DWORD>(Buffer.size()), &Bytes) || Body.size() + Bytes > 4096) {
+                    return {};
+                }
+                if (Bytes == 0) {
+                    break;
+                }
+                Body.append(Buffer.data(), Bytes);
+            }
+
+            Serialization::FJsonArchive Archive{Core::EArchiveMode::Loading};
+            Core::FString Endpoint{};
+            Uint64 ExpiresAtUnix{};
+            if (!Archive.Parse(Body)) {
+                return {};
+            }
+            Archive.Serialize("Endpoint", Endpoint);
+            Archive.Serialize("ExpiresAtUnix", ExpiresAtUnix);
+            const auto Seconds{std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()};
+            Core::FString EndpointHost{};
+            std::uint16_t EndpointPort{};
+            if (Archive.HasError() || ExpiresAtUnix <= static_cast<Uint64>(Seconds) || Endpoint.size() > 96 || Endpoint.find(':') == Core::FString::npos || !Game::ParseNetworkEndpoint(Endpoint, EndpointHost, EndpointPort) || EndpointHost.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.") != Core::FString::npos) {
+                return {};
+            }
+            return Endpoint;
+        }
 
         Core::FString ToUtf8(const std::wstring& Value) {
             Core::FString Text{};
@@ -45,10 +121,38 @@ namespace Game {
         }
     }
 
-    void FRoomBrowser::Initialize(Asset::UTexture2D* Background, const Core::FString& Endpoint, bool HasTitle) {
+    void FRoomBrowser::Initialize(Asset::UTexture2D* Background, const Core::FString& Endpoint, bool HasTitle, Core::FString ServerDirectoryUrl) {
         mBackground = Background;
-        mEndpoint = Core::FilePath::FromUtf8(Endpoint).wstring();
+        mDefaultEndpoint = Core::FilePath::FromUtf8(Endpoint).wstring();
+        mEndpoint = mDefaultEndpoint;
         mHasTitle = HasTitle;
+        mServerDirectoryUrl = std::move(ServerDirectoryUrl);
+        UpdateServerAddress();
+    }
+
+    void FRoomBrowser::UpdateServerAddress() {
+        if (mServerDirectoryUrl.empty() || mManualEndpoint || mBusy) {
+            return;
+        }
+        const auto Now{std::chrono::steady_clock::now()};
+        if (mServerAddressRequest.valid()) {
+            if (mServerAddressRequest.wait_for(std::chrono::seconds{}) == std::future_status::ready) {
+                const Core::FString Address{mServerAddressRequest.get()};
+                mServerAddressUnavailable = Address.empty();
+                const std::wstring Endpoint{Address.empty() ? mDefaultEndpoint : Core::FilePath::FromUtf8(Address).wstring()};
+                if (mEndpoint != Endpoint) {
+                    mEndpoint = Endpoint;
+                    if (!Address.empty()) {
+                        MACAW_LOG(LogServerDirectory, Log, "Discovered multiplayer server {}.", Address);
+                    }
+                }
+                mNextServerAddressRequest = Now + std::chrono::seconds{15};
+            }
+            return;
+        }
+        if (Now >= mNextServerAddressRequest) {
+            mServerAddressRequest = std::async(std::launch::async, DownloadServerAddress, mServerDirectoryUrl);
+        }
     }
 
     void FRoomBrowser::SetCredits(Core::TArray<Core::FString> Lines) {
@@ -128,6 +232,7 @@ namespace Game {
             return;
         }
         if (Character == L'\b') {
+            mManualEndpoint |= mPage == EPage::Server;
             if (mReplaceInput) {
                 Value.clear();
                 mReplaceInput = false;
@@ -143,6 +248,7 @@ namespace Game {
         if (Character < L' ' || Character == 0x7f) {
             return;
         }
+        mManualEndpoint |= mPage == EPage::Server;
         if (mReplaceInput) {
             Value.clear();
             mReplaceInput = false;
@@ -153,6 +259,9 @@ namespace Game {
     }
 
     FRoomBrowser::FCommand FRoomBrowser::Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input, bool Interactive) {
+        if (mPage == EPage::Title || mPage == EPage::Nickname || mPage == EPage::Server) {
+            UpdateServerAddress();
+        }
         SetLayout(Size);
         mMouse = Interactive ? Input.GetMousePosition() : FVector2{-1.0f, -1.0f};
         mClicked = Interactive && Input.WasPressed(Core::EKey::MouseLeft);
@@ -286,11 +395,14 @@ namespace Game {
         DrawLabel(DrawList, {365.0f, 220.0f, 550.0f, 58.0f}, "멀티플레이", 40.0f, Cream);
         DrawLabel(DrawList, {365.0f, 285.0f, 550.0f, 31.0f}, "서버 주소", 18.0f, Muted);
         DrawField(DrawList, {365.0f, 322.0f, 550.0f, 51.0f}, mEndpoint, "127.0.0.1:7777");
-        DrawLabel(DrawList, {365.0f, 378.0f, 550.0f, 34.0f}, mStatus, 16.0f, Gold);
+        const bool FindingAddress{!mManualEndpoint && mEndpoint == mDefaultEndpoint && mServerAddressRequest.valid()};
+        const Core::FString Status{!mStatus.empty() || mManualEndpoint ? mStatus : (FindingAddress ? "서버 주소를 불러오는 중" : (mServerAddressUnavailable ? "서버 주소를 가져올 수 없습니다. 직접 입력할 수 있습니다." : ""))};
+        DrawLabel(DrawList, {365.0f, 378.0f, 550.0f, 34.0f}, Status, 16.0f, Gold);
         if (Button(DrawList, {365.0f, 430.0f, 150.0f, 47.0f}, "뒤로", false)) {
             NavigateBack();
         }
-        if (Button(DrawList, {704.0f, 430.0f, 211.0f, 47.0f}, "방 목록 보기", true, !mBusy) || (!mBusy && mPressedEnter)) {
+        const bool CanConnect{!mBusy && !FindingAddress};
+        if (Button(DrawList, {704.0f, 430.0f, 211.0f, 47.0f}, "방 목록 보기", true, CanConnect) || (CanConnect && mPressedEnter)) {
             mCommand = {EAction::Connect, ToUtf8(mEndpoint)};
         }
     }
