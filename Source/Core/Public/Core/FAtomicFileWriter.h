@@ -55,6 +55,8 @@ namespace Core {
          */
         std::ostream& GetStream();
 
+        bool OpenReadback(std::ifstream& Input, Core::FString& Error);
+
         /**
          * @brief 기록과 닫기를 검증한 후 임시 파일로 대상을 교체합니다.
          * @param[out] Error 실패 원인입니다.

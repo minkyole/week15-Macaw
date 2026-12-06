@@ -118,7 +118,7 @@ namespace Editor {
             Core::FString PathError{};
             const auto Relative{Core::FilePath::FromUtf8(mAssets->GetRelativePath(Iterator->path(), PathError))};
 
-            if (Link || Relative.empty() || Relative.has_root_directory() != Engine) {
+            if (Link || Relative.empty() || Relative.has_root_directory() != Engine || (Directory && Asset::FAssetFile::IsPartsDirectory(Relative))) {
                 Iterator.disable_recursion_pending();
             } else if (Directory && !Engine) {
                 if (mAssets->IsRedirectorDirectory(Iterator->path())) {
