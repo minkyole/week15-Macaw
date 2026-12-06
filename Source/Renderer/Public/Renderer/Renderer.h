@@ -218,6 +218,8 @@ namespace Renderer {
          * @note 복사 전에 픽셀 셰이더 0번 리소스와 출력 렌더 타깃 바인딩을 해제합니다.
          */
         bool CopyToBackBuffer(Engine::FRenderTarget* Target);
+        void SetVSyncEnabled(bool Enabled);
+        bool SetTextureAnisotropy(Uint32 Anisotropy);
 
         /**
          * @brief 렌더 타깃의 최종 색을 CPU로 읽어 PNG 파일로 저장합니다(오프스크린 캡처용).
@@ -731,6 +733,7 @@ namespace Renderer {
          * @brief 비동기 프레젠테이션에서 화면 찢김을 허용하는 사용자 설정입니다.
          */
         bool mAllowTearing{};
+        bool mVSyncEnabled{true};
 
         /**
          * @brief 현재 DXGI 환경의 화면 찢김 허용 지원 여부입니다.
@@ -741,6 +744,8 @@ namespace Renderer {
          * @brief 스왑 체인 백 버퍼의 렌더 타깃 뷰입니다.
          */
         std::unique_ptr<Asset::UTexture2D> mBackBuffer{};
+        std::unique_ptr<Renderer::FDXRenderTarget> mScaledSceneTarget{};
+        bool mScaledSceneUsed{};
 
         /**
          * @brief 보조 선분 정점 셰이더입니다.

@@ -53,6 +53,7 @@ local Parked = Vector.new(0, 0, -1000)
 local State = {}
 local Config
 local Game
+local Story
 
 local UnitX = Vector.new(1, 0, 0)
 local UnitY = Vector.new(0, 1, 0)
@@ -1212,6 +1213,12 @@ local function UpdateHUD(Step)
         Scale = ScreenHeight / 1080
     end
 
+    if Story and Story.IsPlaying() then
+        Story.Draw()
+        EndHUD()
+        return
+    end
+
     if Config.IsLobby then
         if State.mGunOut and not Shared.Lobby.InputBlocked then
             Img("Crosshair", "Crosshair", {Width = 48, Height = 48, Z = 5})
@@ -1497,6 +1504,14 @@ function BeginPlay()
     if Shared.Config == nil or Shared.Game == nil then return end
     Config = Shared.Config
     Game = Shared.Game
+    if Config.WesternIntroCinematic and Shared.Cinematics and Shared.Cinematics.CreatePlayback then
+        Story = Shared.Cinematics.CreatePlayback(Actor, State, Settings, NetworkView, {
+            Txt = Txt,
+            Img = Img,
+            ControlPressed = Input.WasPressed,
+            GunTransform = GunTransform,
+        })
+    end
     State.mMesh = assert(Actor:GetComponentByClass("USkeletalMeshComponent"), "The player needs a skeletal mesh.")
     State.mCamera = assert(World.FindActor("Follow Camera"), "The follow camera is missing.")
     assert(World.SetActiveCamera(State.mCamera), "The follow camera needs a camera component.")
@@ -1534,6 +1549,18 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
     local Entry = State.mEntry
     State.mClock = State.mClock + Step
     State.mShakeLeft = math.max(0, State.mShakeLeft - Step)
+
+    if Story then
+        if not State.mIntroRequested and Shared.Round.State == "Playing" then
+            State.mIntroRequested = true
+            Game.TryStartIntro()
+        end
+        Story.CheckTriggers(Entry)
+        if Story.Update(Step) then
+            UpdateHUD(Step)
+            return
+        end
+    end
 
     local MouseX, MouseY = Input.GetMouseDelta()
     local Down = Game.IsDown(Entry)
@@ -1654,4 +1681,8 @@ function Tick(DeltaTime, Snapshot, Replicas)
         State.mWesternAnimation, State.mWesternJob = nil, nil
         pcall(UseGraph)
     end
+end
+
+function EndPlay()
+    if Story then Story.Stop() end
 end

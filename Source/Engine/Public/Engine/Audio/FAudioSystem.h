@@ -103,6 +103,8 @@ namespace Engine {
          * @brief 배경 음악 음량을 바꿉니다(0~1).
          */
         void SetMusicVolume(float Volume);
+        void SetMixVolumes(float Master, float Music, float Effects);
+        FVector GetMixVolumes() const;
 
         /**
          * @brief 배경 음악을 멈춥니다. 틀어 둔 음악이 없으면 아무 일도 하지 않습니다.

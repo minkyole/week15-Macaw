@@ -57,6 +57,11 @@ namespace Engine {
         };
 
         ma_engine Device{};
+        ma_sound_group mEffectsGroup{};
+        ma_sound_group mMusicGroup{};
+        float mMasterGain{1.0f};
+        float mMusicGain{1.0f};
+        float mEffectsGain{1.0f};
         bool Initialized{};
         bool InitFailed{};
         Uint64 NextHandle{1};
@@ -76,6 +81,8 @@ namespace Engine {
             Sounds.clear();
             Release(Music);
             if (Initialized) {
+                ma_sound_group_uninit(&mMusicGroup);
+                ma_sound_group_uninit(&mEffectsGroup);
                 ma_engine_uninit(&Device);
             }
         }
@@ -97,6 +104,19 @@ namespace Engine {
                 return false;
             }
 
+            const bool EffectsReady{ma_sound_group_init(&Device, 0, nullptr, &mEffectsGroup) == MA_SUCCESS};
+            if (!EffectsReady || ma_sound_group_init(&Device, 0, nullptr, &mMusicGroup) != MA_SUCCESS) {
+                if (EffectsReady) {
+                    ma_sound_group_uninit(&mEffectsGroup);
+                }
+                ma_engine_uninit(&Device);
+                InitFailed = true;
+                MACAW_LOG(LogTemp, Warning, "오디오 믹서를 초기화하지 못했습니다.");
+                return false;
+            }
+            ma_engine_set_volume(&Device, mMasterGain);
+            ma_sound_group_set_volume(&mMusicGroup, mMusicGain);
+            ma_sound_group_set_volume(&mEffectsGroup, mEffectsGain);
             Initialized = true;
             // 엔진의 위쪽(Z)은 miniaudio 좌표에서 Y입니다.
             ma_engine_listener_set_world_up(&Device, 0, 0.0f, 1.0f, 0.0f);
@@ -106,13 +126,13 @@ namespace Engine {
         /**
          * @brief 파일에서 소리 하나를 만듭니다. 짧은 효과음은 디코딩해 캐시하고, 음악은 스트리밍합니다.
          */
-        std::unique_ptr<ma_sound> Load(const std::filesystem::path& Path, ma_uint32 Flags) {
+        std::unique_ptr<ma_sound> Load(const std::filesystem::path& Path, ma_uint32 Flags, ma_sound_group& Group) {
             if (!EnsureInitialized()) {
                 return {};
             }
 
             auto Sound{std::make_unique<ma_sound>()};
-            if (ma_sound_init_from_file_w(&Device, Path.c_str(), Flags, nullptr, nullptr, Sound.get()) != MA_SUCCESS) {
+            if (ma_sound_init_from_file_w(&Device, Path.c_str(), Flags, &Group, nullptr, Sound.get()) != MA_SUCCESS) {
                 MACAW_LOG(LogTemp, Warning, "소리 파일을 열지 못했습니다: {}", std::string{reinterpret_cast<const char*>(Path.u8string().c_str())});
                 return {};
             }
@@ -175,7 +195,7 @@ namespace Engine {
     }
 
     Uint64 FAudioSystem::Play2D(const std::filesystem::path& Path, const UWorld* World, const FSoundParams& Params) {
-        auto Sound{mImpl->Load(Path, MA_SOUND_FLAG_DECODE | MA_SOUND_FLAG_NO_SPATIALIZATION)};
+        auto Sound{mImpl->Load(Path, MA_SOUND_FLAG_DECODE | MA_SOUND_FLAG_NO_SPATIALIZATION, mImpl->mEffectsGroup)};
         if (!Sound) {
             return 0;
         }
@@ -187,7 +207,7 @@ namespace Engine {
         if (!Location.IsFinite()) {
             return 0;
         }
-        auto Sound{mImpl->Load(Path, MA_SOUND_FLAG_DECODE)};
+        auto Sound{mImpl->Load(Path, MA_SOUND_FLAG_DECODE, mImpl->mEffectsGroup)};
         if (!Sound) {
             return 0;
         }
@@ -197,7 +217,7 @@ namespace Engine {
     }
 
     Uint64 FAudioSystem::PlayAttached(const std::filesystem::path& Path, const UWorld* World, AActor& Actor, const FSoundParams& Params) {
-        auto Sound{mImpl->Load(Path, MA_SOUND_FLAG_DECODE)};
+        auto Sound{mImpl->Load(Path, MA_SOUND_FLAG_DECODE, mImpl->mEffectsGroup)};
         if (!Sound) {
             return 0;
         }
@@ -253,7 +273,7 @@ namespace Engine {
     bool FAudioSystem::PlayMusic(const std::filesystem::path& Path, float Volume, bool Loop, float StartSeconds) {
         StopMusic();
 
-        auto Music{mImpl->Load(Path, MA_SOUND_FLAG_STREAM | MA_SOUND_FLAG_NO_SPATIALIZATION)};
+        auto Music{mImpl->Load(Path, MA_SOUND_FLAG_STREAM | MA_SOUND_FLAG_NO_SPATIALIZATION, mImpl->mMusicGroup)};
         if (!Music) {
             return false;
         }
@@ -276,6 +296,21 @@ namespace Engine {
         if (mImpl->Music && IsFinite(Volume)) {
             ma_sound_set_volume(mImpl->Music.get(), std::clamp(Volume, 0.0f, 1.0f));
         }
+    }
+
+    void FAudioSystem::SetMixVolumes(float Master, float Music, float Effects) {
+        mImpl->mMasterGain = std::clamp(IsFinite(Master) ? Master : 1.0f, 0.0f, 1.0f);
+        mImpl->mMusicGain = std::clamp(IsFinite(Music) ? Music : 1.0f, 0.0f, 1.0f);
+        mImpl->mEffectsGain = std::clamp(IsFinite(Effects) ? Effects : 1.0f, 0.0f, 1.0f);
+        if (mImpl->Initialized) {
+            ma_engine_set_volume(&mImpl->Device, mImpl->mMasterGain);
+            ma_sound_group_set_volume(&mImpl->mMusicGroup, mImpl->mMusicGain);
+            ma_sound_group_set_volume(&mImpl->mEffectsGroup, mImpl->mEffectsGain);
+        }
+    }
+
+    FVector FAudioSystem::GetMixVolumes() const {
+        return {mImpl->mMasterGain, mImpl->mMusicGain, mImpl->mEffectsGain};
     }
 
     void FAudioSystem::StopMusic() {
