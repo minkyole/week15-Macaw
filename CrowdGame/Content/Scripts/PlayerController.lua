@@ -935,7 +935,7 @@ local function HiderInput()
     end
     if ControlPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
         local Target = Game.RequestTarget(State.mEntry)
-        Flash(Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
+        Flash(Game.TargetMessage(Target))
     end
     if not Shared.Western and ControlPressed(Key.E) then
         FacilityToggle()
@@ -1304,17 +1304,11 @@ local function CreateStoryPlayback()
 end
 
 
--- 상태가 바뀌는 순간의 소리입니다(총 꺼내기·넣기, 라운드 결과, 거리 힌트). 로컬과 네트워크 모두 HUD 갱신 때 확인합니다.
+-- 상태가 바뀌는 순간의 소리입니다(라운드 결과, 거리 힌트). 로컬과 네트워크 모두 HUD 갱신 때 확인합니다.
+-- 조준(총 꺼내기·넣기) 소리는 내지 않습니다.
 local function UpdateSoundCues(Entry, Round)
     local Cues = State.mCues or {}
     State.mCues = Cues
-    local GunOut = State.mGunOut and true or false
-    if Cues.GunOut ~= nil and GunOut ~= Cues.GunOut then
-        local Here = Actor:IsValid() and Actor:GetActorLocation() or nil
-        if NetMode == "Client" then Here = nil end
-        Cue(GunOut and "SFX_Combat_Revolver_Draw" or "SFX_Combat_Revolver_Holster", Here)
-    end
-    Cues.GunOut = GunOut
     if Cues.Round ~= nil and Round.State ~= Cues.Round and Round.State == "Ended" then
         Cue("UI_Quest_Complete")
     end

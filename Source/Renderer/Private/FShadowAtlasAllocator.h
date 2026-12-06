@@ -143,6 +143,14 @@ namespace Renderer {
         std::optional<Renderer::FShadowAtlasBlock> Allocate(Uint32 Size);
 
         /**
+         * @brief 지정한 위치와 크기의 블록이 비어 있으면 그 자리를 그대로 할당합니다.
+         * @details 지난 프레임에 쓴 타일 자리를 지켜, 다른 광원의 변화로 타일이 밀려 캐시가 모두 깨지지 않게 할 때 씁니다.
+         * @param[in] Block 할당할 블록이며 크기는 2의 거듭제곱이고 위치는 크기의 배수여야 합니다.
+         * @return 그 자리를 할당했으면 true입니다.
+         */
+        bool AllocateAt(const Renderer::FShadowAtlasBlock& Block);
+
+        /**
          * @brief 이후 할당을 되돌릴 수 있는 지점을 반환합니다.
          * @details 할당기 전체를 복사해 두는 대신 바뀐 노드만 기록하므로, 광원마다 지점을 잡아도 노드 수만큼의 복사가 없습니다.
          * @return Rollback에 넘길 지점입니다.
@@ -169,6 +177,20 @@ namespace Renderer {
          * @param[in] Index 바꿀 노드의 인덱스입니다.
          */
         void RecordUndo(Index_t Index);
+
+        /**
+         * @brief 지정한 노드 아래에서 정확히 그 블록 자리를 찾아 할당합니다.
+         * @param[in] Index 탐색할 쿼드트리 노드의 인덱스입니다.
+         * @param[in] Block 할당할 블록입니다.
+         * @return 그 자리를 할당했으면 true입니다.
+         */
+        bool AllocateAtNode(Index_t Index, const Renderer::FShadowAtlasBlock& Block);
+
+        /**
+         * @brief 분할되지 않은 노드를 네 자식으로 나눕니다.
+         * @param[in] Index 나눌 노드의 인덱스입니다.
+         */
+        void SplitNode(Index_t Index);
 
     private:
         /**

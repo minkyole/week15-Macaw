@@ -884,7 +884,7 @@ local function HiderInput()
     if Shared.Western then return end
     if Input.WasPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
         local Target = Game.RequestTarget(State.mEntry)
-        Flash(Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
+        Flash(Game.TargetMessage(Target))
     end
     if not Shared.Western and Input.WasPressed(Key.E) then
         FacilityToggle()

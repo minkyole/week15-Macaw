@@ -108,9 +108,9 @@ local Lab = {
     A = {At = {2.8, -4.05}, Seat = {2.80, -4.08, 0.63}, Face = -90, Model = "Ch38_nonPBR"},
     B = {At = {5.3, -4.05}, Seat = {5.28, -3.98, 0.55}, Face = -90, Model = "Ch02_nonPBR"},
     C = {At = {8.3, -4.05}, Seat = {8.35, -4.08, 0.63}, Face = -90, Model = "Ch08_nonPBR"},
-    D = {At = {10.9, -4.1}, Seat = {10.93, -4.34, 0.55}, Face = -90, Model = "Ch17_nonPBR"},
+    D = {At = {10.9, -4.1}, Seat = {10.93, -4.34, 0.55}, Face = -90, Model = "Ch20_nonPBR"},
     CoachA = {At = {8.0, -2.4}, Face = 180, Model = "Ch31_nonPBR"},
-    CoachB = {At = {9.1, -1.85}, Face = 180, Model = "Ch38_nonPBR", Side = -1},
+    CoachB = {At = {9.1, -1.85}, Face = 180, Model = "Ch17_nonPBR", Side = -1},
 }
 -- 네 명이 한 줄로 앉도록 A 자리에 모니터를, B와 D 사이에 책상 한 벌을 더 놓습니다.
 local ExtraProps = {
@@ -810,7 +810,7 @@ local EndCredits = (function()
             T = T + D
         end
     end
-    local Fragments = {"JUNGLE", "TECH LAB", "4기", "1조", "HUNT", "HIDE", "CROWD", "COACH", "NPC", "GTA?", "SERVER", "AI", "LOGIC", "60 FPS"}
+    local Fragments = {"JUNGLE", "TECH LAB", "4기", "1조", "HUNT", "HIDE", "잠깐만요!", "COACH", "NPC", "GTA?", "SERVER", "AI", "LOGIC", "60 FPS"}
 
     local Silver = {0.86, 0.89, 0.92, 1}
     local Steel = {0.42, 0.46, 0.5, 1}

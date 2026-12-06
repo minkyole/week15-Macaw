@@ -1,6 +1,6 @@
 {
     "Version": 4,
-    "Name": "CrowdGame",
+    "Name": "코치님, 잠깐만요!",
     "StartupScene": "Maps/WesternDesertTown.masset",
     "MultiplayerStartupScene": "Maps/WesternDesertTown.masset",
     "MultiplayerLobbyScene": "Maps/Lobby.masset",

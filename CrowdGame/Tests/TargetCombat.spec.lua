@@ -71,7 +71,9 @@ assert(not G.RequestTarget(H),'front-side targeting must be rejected')
 h.location=Vector.new(0,0,0.95);wall=true
 assert(not G.RequestTarget(H),'targeting through a wall must be rejected')
 wall=false
+local ScoreBefore=H.Score
 assert(G.RequestTarget(H)==T and T.Targeted and T.TargetArmLeft==10)
+assert(H.Score==ScoreBefore+100,'targeting a coach gives 100 points')
 assert(not G.RequestTarget(H) and T.TargetArmLeft==10,'reapplication must not restart the arming timer')
 n.location=Vector.new(1,1,0.95)
 env.Tick(9.99)
@@ -85,10 +87,10 @@ env.Tick(4.99)
 assert(T.Ragdoll and tm.ragdoll,'must remain ragdoll for five seconds')
 env.Tick(0.02)
 assert(not T.Ragdoll and not tm.ragdoll and T.DownLeft==0 and tc.mode==1,'recover original collision mode')
+assert(not T.Targeted and destroyed==1,'an NPC kick removes the target decal')
 N.Cooldowns.NpcAttack=0
-assert(not G.TryNpcAttack(N),'recovery grace prevents an immediate stun loop')
 env.Tick(2.1)
-assert(G.TryNpcAttack(N)==T,'armed target can be attacked again after recovery')
+assert(not G.TryNpcAttack(N),'a kicked target is not attacked again')
 G.StartRound('Hider');T.Role='Hunter';T.Ammo=10
 assert(not T.Targeted and not T.Ragdoll and not tm.ragdoll and tc.mode==1 and destroyed==1,'round reset cleans effects and physics')
 n.location=Vector.new(100,100,0.95)

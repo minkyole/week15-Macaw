@@ -427,6 +427,25 @@ namespace Renderer {
         bool mAtlasNeedsCapacity{};
 
         /**
+         * @brief 광원 면이 지난번에 쓴 아틀라스 자리입니다.
+         * @details 할당기를 매 프레임 비우고 광원 순서대로 다시 배치하면, 한 광원이 빠지거나 크기가 바뀔 때 뒤 광원의 자리가 모두 밀려
+         *          타일 캐시가 한꺼번에 깨집니다. 쓴 자리를 잠시 지켜 두고 같은 크기면 그 자리를 다시 줍니다.
+         */
+        struct FStickyBlock {
+        public:
+            Renderer::FShadowAtlasBlock mBlock{};
+            Uint64 mLastFrame{};
+            bool mReserved{};
+        };
+
+        Core::TMap<Renderer::FShadowTileKey, FStickyBlock, Renderer::FShadowTileKeyHash> mStickyBlocks{};
+
+        /**
+         * @brief 지켜 둔 자리 때문에 이번 빌드에서 자리가 모자랐는지 나타냅니다.
+         */
+        bool mStickyOverflow{};
+
+        /**
          * @brief 현재 뷰에서 렌더링할 GPU 그림자 맵 정보입니다.
          */
         Core::TArray<Renderer::FGpuShadow> mMaps{};

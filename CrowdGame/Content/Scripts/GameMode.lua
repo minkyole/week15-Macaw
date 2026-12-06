@@ -59,6 +59,7 @@ Shared.Config = {
     SlapCooldown = 60,        -- 헌터를 때렸을 때만 소모
     TargetRange = 1.6,
     TargetArmTime = 10,       -- 등에 표시한 뒤 NPC 공격이 활성화되기까지
+    TargetScore = 100,        -- 코치 등에 메롱 데칼을 붙이면 얻는 점수
     TargetTexture = "Textures/TargetTaunt.png",
     TargetExtent = Vector.new(0.3, 0.25, 0.25),
     NpcAttackRange = 1.8,
@@ -257,7 +258,6 @@ Sound.Catalog = {
     SFX_Player_Step_Walk_Rock = {"Player", 6, 0.45, 1.5, 25}, SFX_Player_Step_Run_Rock = {"Player", 6, 0.6, 1.5, 30},
     SFX_Player_Land_Light_Dirt = {"Player", 4, 0.6, 1.5, 25}, SFX_Player_Land_Heavy_Dirt = {"Player", 4, 0.9, 2, 35},
     SFX_Combat_Revolver_Shot_Player = {"Combat", 5, 1.0, 6, 120}, SFX_Combat_Revolver_Shot_NPC = {"Combat", 5, 0.9, 6, 120},
-    SFX_Combat_Revolver_Draw = {"Combat", 3, 0.6, 1.5, 20}, SFX_Combat_Revolver_Holster = {"Combat", 3, 0.5, 1.5, 20},
     SFX_Combat_Revolver_Hammer = {"Combat", 4, 0.7, 1.5, 20},
     -- 발차기: 휘두르는 가죽 소리, 맞으면 둔탁한 타격음(전용 효과음이 없어 비슷한 소리를 씁니다).
     SFX_Tack_Rein_Pull = {"Tack", 3, 0.55, 1.5, 20}, SFX_Prop_Crate_SetDown = {"Prop", 4, 1.0, 2, 30},
@@ -947,7 +947,15 @@ function Game.RequestTarget(Hider, Direction)
         if not Target.TargetDecal and not NetworkAuthority then return nil end
     end
     Target.Targeted, Target.TargetArmLeft = true, Config.TargetArmTime
+    if Target.Role == "Hunter" then Hider.Score = Hider.Score + Config.TargetScore end
     return Target
+end
+
+-- 타깃설정 결과 안내 문구입니다. 코치에게 붙이면 점수도 알려 줍니다.
+function Game.TargetMessage(Target)
+    if not Target then return "가까운 상대의 등 뒤에서 타깃설정하세요" end
+    if Target.Role == "Hunter" then return string.format("코치에게 메롱! +%d점 / 10초 뒤 근처 NPC가 공격해요", Config.TargetScore) end
+    return "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요"
 end
 
 -- 군중 AI 연동점: 걷기/시설 이용 중 매 Tick 호출합니다. 공격한 프레임에는 AI 이동을 멈춰 주세요.
@@ -966,6 +974,8 @@ function Game.TryNpcAttack(Npc)
     Npc.Cooldowns.NpcAttack = Config.NpcAttackCooldown
     Npc.OnAttack(Npc, Target)
     KnockDown(Target, Config.RagdollTime, "NpcAttack", true, Npc)
+    -- 시민에게 한 번 차이면 메롱 데칼을 지워, 일어난 뒤 다시 맞는 일이 없게 합니다.
+    Game.ClearTarget(Target)
     return Target
 end
 
@@ -1613,7 +1623,7 @@ function Network.Action(Pawn, _, Action, Direction)
             end
         elseif Action == "Target" then
             local Target = Game.RequestTarget(Entry, PlanarAim)
-            NetworkNotice(Entry, Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
+            NetworkNotice(Entry, Game.TargetMessage(Target))
         elseif Action == "Disguise" then
             NetworkDisguise(Entry)
         elseif Action == "Taunt" then
@@ -1951,7 +1961,7 @@ function Shared.Cinematics.CreatePlayback(Actor, State, Settings, NetworkView, C
         end
         if World.SpawnSkeletalMesh then
             for I, ID in ipairs({"A","B","C","D","CoachA","CoachB"}) do
-                local Model = ({"Ch38_nonPBR","Ch02_nonPBR","Ch08_nonPBR","Ch17_nonPBR","Ch31_nonPBR","Ch20_nonPBR"})[I]
+                local Model = ({"Ch38_nonPBR","Ch02_nonPBR","Ch08_nonPBR","Ch20_nonPBR","Ch31_nonPBR","Ch17_nonPBR"})[I]
                 local A = Stage.Track(World.SpawnSkeletalMesh("Cine_"..ID, "Characters/"..Model.."/"..Model..".masset",
                     "Characters/"..Model.."/"..Model.."_Skeleton.masset", Stage.Pose(Cine.Origin+Cine.Locations[ID], -math.pi/2)))
                 if A then Cine.Cast[ID] = {Actor=A, Mesh=A:GetComponentByClass("USkeletalMeshComponent"), Model=Model, ID=ID} end
