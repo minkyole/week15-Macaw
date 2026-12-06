@@ -25,6 +25,8 @@ namespace Engine {
          */
         bool mDepthOfField{true};
 
+        bool mAmbientOcclusion{true};
+
         /**
          * @brief 원근 뷰의 빈 배경에 기본 하늘을 그릴지 나타냅니다.
          */

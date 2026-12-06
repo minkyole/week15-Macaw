@@ -59,9 +59,19 @@ namespace Renderer {
             Core::TStaticArray<float, 3> mDirectionalShadowDirection{};
             Uint32 mDirectionalShadowStart{};
             FVector4 mViewOrigin{};
+            FMatrix mCameraRelativeView{};
+            FVector4 mProjectionDepth{};
+            FVector4 mAmbientOcclusionProjection{};
         };
 
-        static_assert(sizeof(FConstants) == 112);
+        struct FScreenMask {
+            Microsoft::WRL::ComPtr<ID3D11RenderTargetView> mTarget{};
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> mResource{};
+            Uint32 mWidth{};
+            Uint32 mHeight{};
+        };
+
+        static_assert(sizeof(FConstants) == 208);
 
     public:
 
@@ -79,7 +89,7 @@ namespace Renderer {
          * @param PixelCode 컴파일된 픽셀 셰이더 바이트코드입니다.
          * @return 두 셰이더를 생성했으면 true입니다.
          */
-        bool CreateShaders(ID3D11Device* Device, std::span<const Uint8> VertexCode, std::span<const Uint8> PixelCode, std::span<const Uint8> DirectionalProjectionCode);
+        bool CreateShaders(ID3D11Device* Device, std::span<const Uint8> VertexCode, std::span<const Uint8> PixelCode, std::span<const Uint8> DirectionalProjectionCode, std::span<const Uint8> AmbientOcclusionCode);
 
         /**
          * @brief GBuffer를 샘플링하여 조명 결과 또는 선택 버퍼를 출력 타깃에 그립니다.
@@ -94,7 +104,7 @@ namespace Renderer {
 
     private:
 
-        bool ResizeDirectionalMask(ID3D11DeviceContext* Context, Uint32 Width, Uint32 Height);
+        static bool ResizeScreenMask(ID3D11DeviceContext* Context, FScreenMask& Mask, Uint32 Width, Uint32 Height, DXGI_FORMAT Format);
 
     private:
 
@@ -104,10 +114,9 @@ namespace Renderer {
         RenderCore::TConstantBuffer<FConstants> mConstants{};
 
         Microsoft::WRL::ComPtr<ID3D11PixelShader> mDirectionalProjectionShader{};
-        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> mDirectionalMaskTarget{};
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> mDirectionalMaskResource{};
-        Uint32 mDirectionalMaskWidth{};
-        Uint32 mDirectionalMaskHeight{};
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> mAmbientOcclusionShader{};
+        FScreenMask mDirectionalMask{};
+        FScreenMask mAmbientOcclusionMask{};
 
         /**
          * @brief 패스의 정점 셰이더입니다.

@@ -605,10 +605,11 @@ namespace Renderer {
         const bool CaptureLandscape{ShowLandscapeDebug && (Flags.mLandscapeLodColors || Flags.mLandscapeWireframeOnTop || HasLandscapeBrush)};
         OpaqueParameters.mLandscapeDebugCommands = CaptureLandscape ? &LandscapeCommands : nullptr;
         const bool DepthVisualization{Family.mViewMode == Engine::EViewMode::SceneDepth || Family.mViewMode == Engine::EViewMode::DepthOfFieldWeights};
-        const bool ShowDecals{!Visualization || Family.mViewMode == Engine::EViewMode::WorldNormal || Family.mViewMode == Engine::EViewMode::BaseColor || Family.mViewMode == Engine::EViewMode::BaseColorAlpha};
+        const bool AmbientOcclusionVisualization{Family.mViewMode == Engine::EViewMode::AmbientOcclusion};
+        const bool ShowDecals{!Visualization || Family.mViewMode == Engine::EViewMode::WorldNormal || Family.mViewMode == Engine::EViewMode::BaseColor || Family.mViewMode == Engine::EViewMode::BaseColorAlpha || AmbientOcclusionVisualization};
         const bool DrawDecals{!mForwardShading && Family.mShowFlags.mPrimitives && !Scene->GetDecals().empty() && ShowDecals && Family.mViewMode != Engine::EViewMode::Wireframe};
         const bool MarkDecalReceivers{DrawDecals || Family.mViewMode == Engine::EViewMode::SceneStencil};
-        const bool NeedsLighting{Family.mViewMode != Engine::EViewMode::Unlit && Family.mViewMode != Engine::EViewMode::Wireframe && Family.mViewMode != Engine::EViewMode::WorldNormal};
+        const bool NeedsLighting{Family.mViewMode != Engine::EViewMode::Unlit && Family.mViewMode != Engine::EViewMode::Wireframe && Family.mViewMode != Engine::EViewMode::WorldNormal && !AmbientOcclusionVisualization};
 
         if (PhysicsBodies) {
             mContext->RSSetViewports(1, &SceneTarget.mViewport);
@@ -649,7 +650,7 @@ namespace Renderer {
         }
 
         // 그리드는 반투명 패스보다 먼저 그립니다. 깊이 기반 시각화에서는 후처리가 색상을 덮어쓰므로 그 뒤에 그립니다.
-        const bool DrawGrid{Family.mGridSpacing > 0.0f};
+        const bool DrawGrid{Family.mGridSpacing > 0.0f && !AmbientOcclusionVisualization};
 
         if (DrawGrid && !DepthVisualization) {
             const Renderer::FGpuScope GridScope{mGpuProfiler.get(), mContext.Get(), GpuGrid};
@@ -1370,7 +1371,9 @@ namespace Renderer {
 
         if (mDeferredLightingPass != nullptr) {
             CoreUObject::TObjectRef<RenderCore::UShader> DirectionalProjectionCode{};
-            if (!Compile("DeferredLighting.hlsl", "VertexMain", "vs_5_0", VertexCode) || !Compile("DeferredLighting.hlsl", "PixelMain", "ps_5_0", PixelCode) || !Compile("DeferredLighting.hlsl", "DirectionalShadowProjection", "ps_5_0", DirectionalProjectionCode) || !mDeferredLightingPass->CreateShaders(mDevice.Get(), VertexCode->GetByteCode(), PixelCode->GetByteCode(), DirectionalProjectionCode->GetByteCode())) {
+            CoreUObject::TObjectRef<RenderCore::UShader> AmbientOcclusionCode{};
+
+            if (!Compile("DeferredLighting.hlsl", "VertexMain", "vs_5_0", VertexCode) || !Compile("DeferredLighting.hlsl", "PixelMain", "ps_5_0", PixelCode) || !Compile("DeferredLighting.hlsl", "DirectionalShadowProjection", "ps_5_0", DirectionalProjectionCode) || !Compile("DeferredLighting.hlsl", "AmbientOcclusionMain", "ps_5_0", AmbientOcclusionCode) || !mDeferredLightingPass->CreateShaders(mDevice.Get(), VertexCode->GetByteCode(), PixelCode->GetByteCode(), DirectionalProjectionCode->GetByteCode(), AmbientOcclusionCode->GetByteCode())) {
                 return false;
             }
         }

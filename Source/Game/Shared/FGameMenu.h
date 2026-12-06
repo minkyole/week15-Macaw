@@ -128,11 +128,11 @@ namespace Game {
         void ResetDisplayDraft(const Game::FGameDisplayMode& Display);
         void SetStatus(Core::FString Status);
 
-        Game::FGameMenu::EAction Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const FVector2& Mouse, const Core::FInput& Input, float DeltaTime, Game::FGameSettings& Settings, bool Online, bool CanReturnToTitle, Int32 PreviewSeconds);
+        Game::FGameMenu::EAction Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const FVector2& Mouse, const Core::FInput& Input, float DeltaTime, Game::FGameSettings& Settings, bool Online, bool CanReturnToTitle, Int32 PreviewSeconds, HWND Window);
 
     private:
         void UpdateInput(const Core::FInput& Input, const FVector2& Size, const FVector2& Mouse, float DeltaTime);
-        void DrawSettings(Engine::FWidgetDrawList& DrawList, Game::FGameSettings& Settings, const FVector2& Size);
+        void DrawSettings(Engine::FWidgetDrawList& DrawList, Game::FGameSettings& Settings, const FVector2& Size, HWND Window);
         Game::FGameMenu::EAction DrawConfirmation(Engine::FWidgetDrawList& DrawList, Int32 PreviewSeconds);
         void DrawCursor(Engine::FWidgetDrawList& DrawList) const;
 

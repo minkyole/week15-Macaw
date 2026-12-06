@@ -685,7 +685,8 @@ namespace Editor {
             const Core::FInput Unfocused{};
             const FVector2 Mouse{mPlayWindow != nullptr ? mPlayWindow->GetMenuMousePosition() : mViewport->GetPlayMousePosition()};
             const auto Previous{State.mSettings};
-            const EAction Action{State.mMenu.Draw(State.mOverlay, Size, Mouse, Focused ? *mInput : Unfocused, DeltaTime, State.mSettings, IsListenServerActive(), false, State.mDisplayPreview.GetRemainingSeconds())};
+            const HWND Window{mPlayWindow != nullptr ? mPlayWindow->GetWindowHandle() : nullptr};
+            const EAction Action{State.mMenu.Draw(State.mOverlay, Size, Mouse, Focused ? *mInput : Unfocused, DeltaTime, State.mSettings, IsListenServerActive(), false, State.mDisplayPreview.GetRemainingSeconds(), Window)};
             if (State.mSettings != Previous) {
                 ApplyPlayMenuSettings();
                 State.mSettingsDirty = true;
@@ -696,7 +697,7 @@ namespace Editor {
                 mStopRequested = true;
             } else if (Action == EAction::PreviewDisplay && mPlayWindow != nullptr) {
                 Core::FString Error{};
-                if (State.mDisplayPreview.Begin(mPlayWindow->GetWindowHandle(), State.mMenu.GetDisplayDraft(), Error)) {
+                if (State.mDisplayPreview.Begin(Window, State.mMenu.GetDisplayDraft(), Error)) {
                     State.mMenu.SetStatus({});
                     State.mOverlay.Clear();
                     Size = mPlayWindow->GetSize();

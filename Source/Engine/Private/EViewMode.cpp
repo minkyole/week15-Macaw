@@ -20,7 +20,7 @@ namespace Engine {
     }
 
     bool RequiresDeferredShading(Engine::EViewMode Mode) {
-        return (Mode >= Engine::EViewMode::BaseColor && Mode <= Engine::EViewMode::ReceiveShadows) || Mode == Engine::EViewMode::SceneStencil;
+        return (Mode >= Engine::EViewMode::BaseColor && Mode <= Engine::EViewMode::ReceiveShadows) || Mode == Engine::EViewMode::SceneStencil || Mode == Engine::EViewMode::AmbientOcclusion;
     }
 
 }

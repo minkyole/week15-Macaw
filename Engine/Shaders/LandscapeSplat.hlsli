@@ -18,21 +18,27 @@ void EvaluateLandscapeSplat(FPixelInput Input, out float3 Albedo, out float3 Nor
     const uint4 Channels = LandscapeChannelsByMaterialLayer;
     const float4 Weights = float4(WeightsByChannel[Channels.x], WeightsByChannel[Channels.y], WeightsByChannel[Channels.z], WeightsByChannel[Channels.w]);
 
-    const float2 LayerUV0 = GetLandscapeLayerTilingUV(Input.mWorldPosition.xy, 0);
-    const float2 LayerUV1 = GetLandscapeLayerTilingUV(Input.mWorldPosition.xy, 1);
-    const float2 LayerUV2 = GetLandscapeLayerTilingUV(Input.mWorldPosition.xy, 2);
-    const float2 LayerUV3 = GetLandscapeLayerTilingUV(Input.mWorldPosition.xy, 3);
+    const float2 WorldXY = {Input.mWorldPosition.xy};
+    const float2 WorldDx = {ddx(WorldXY)};
+    const float2 WorldDy = {ddy(WorldXY)};
+    Albedo = 0.0f;
+    float3 MixedRGB = {0.0f, 0.0f, 0.0f};
 
-    Albedo = Weights.x * LandscapeAlbedo[0].Sample(LandscapeLayerSampler, LayerUV0).rgb
-           + Weights.y * LandscapeAlbedo[1].Sample(LandscapeLayerSampler, LayerUV1).rgb
-           + Weights.z * LandscapeAlbedo[2].Sample(LandscapeLayerSampler, LayerUV2).rgb
-           + Weights.w * LandscapeAlbedo[3].Sample(LandscapeLayerSampler, LayerUV3).rgb;
+    [unroll]
+    for (uint Layer = {0}; Layer < 4; ++Layer) {
+        const float Weight = {Weights[Layer]};
+        [branch]
+        if (Weight != 0.0f) {
+            const float2 LayerUV = {GetLandscapeLayerTilingUV(WorldXY, Layer)};
+            const float2 LayerDx = {WorldDx * LandscapeLayerTilesPerMeter[Layer]};
+            const float2 LayerDy = {WorldDy * LandscapeLayerTilesPerMeter[Layer]};
+
+            Albedo += Weight * LandscapeAlbedo[Layer].SampleGrad(LandscapeLayerSampler, LayerUV, LayerDx, LayerDy).rgb;
+            MixedRGB += Weight * LandscapeNormal[Layer].SampleGrad(LandscapeLayerSampler, LayerUV, LayerDx, LayerDy).xyz;
+        }
+    }
 
     // 가중치 합이 1이므로 선형 RGB를 가중합한 뒤 한 번만 디코딩합니다.
-    const float3 MixedRGB = Weights.x * LandscapeNormal[0].Sample(LandscapeLayerSampler, LayerUV0).xyz
-                          + Weights.y * LandscapeNormal[1].Sample(LandscapeLayerSampler, LayerUV1).xyz
-                          + Weights.z * LandscapeNormal[2].Sample(LandscapeLayerSampler, LayerUV2).xyz
-                          + Weights.w * LandscapeNormal[3].Sample(LandscapeLayerSampler, LayerUV3).xyz;
     const float3 MixedNormal = MixedRGB * 2.0f - 1.0f;
     const float3 NormalTS = dot(MixedNormal, MixedNormal) > 1e-8f
         ? normalize(MixedNormal) : float3(0, 0, 1);

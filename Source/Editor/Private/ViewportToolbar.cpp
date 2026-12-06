@@ -289,6 +289,12 @@ namespace Editor {
             Changed = ImGui::Checkbox("Text", &Flags.mText) || Changed;
             Changed = ImGui::Checkbox("Light Icons", &Flags.mLightIcons) || Changed;
             Changed = ImGui::Checkbox("Shadows", &Flags.mShadows) || Changed;
+            ImGui::BeginDisabled(!Client->SupportsViewMode(Engine::EViewMode::AmbientOcclusion));
+            ImGui::TextUnformatted("Ambient Occlusion");
+            ImGui::SameLine();
+            Changed = ImGui::Checkbox("##AmbientOcclusion", &Flags.mAmbientOcclusion) || Changed;
+            ImGui::EndDisabled();
+
             Changed = ImGui::Checkbox("Sky", &Flags.mSky) || Changed;
             Changed = ImGui::Checkbox("Fog", &Flags.mFog) || Changed;
             Changed = ImGui::Checkbox("Depth of Field", &Flags.mDepthOfField) || Changed;

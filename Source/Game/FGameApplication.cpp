@@ -504,7 +504,7 @@ namespace Game {
             mSettingsPath = mProject.GetRootPath() / "Saved/GameSettings.ini";
             mGameSettings.Load(mSettingsPath);
             const auto& Mode{mGameSettings.mDisplay};
-            if (Mode != Game::FGameDisplayMode{} && !Game::FGameDisplayPreview::Apply(mPlatform.GetWindowHandle(), Game::GetGameResolution(Mode.mResolution), Mode.mBorderless != 0)) {
+            if (!Game::FGameDisplayPreview::Apply(mPlatform.GetWindowHandle(), Game::GetGameResolution(Mode.mResolution), Mode.mBorderless != 0)) {
                 mGameSettings.mDisplay = {};
                 MACAW_LOG(LogGame, Warning, "Cannot restore the saved display mode.");
             }
@@ -1244,7 +1244,7 @@ namespace Game {
             const Int32 PreviewSeconds{mDisplayPreview.GetRemainingSeconds()};
             const Game::FGameSettings Previous{mGameSettings};
             const bool CanReturn{mIsRoomConnection || !mProject.GetMultiplayerLobbyScene().empty()};
-            Action = mGameMenu.Draw(mMenuDrawList, Size, Pointer, mPlatform.GetInput(), DeltaTime.GetBase(), mGameSettings, mServerConnection != nullptr, CanReturn, PreviewSeconds);
+            Action = mGameMenu.Draw(mMenuDrawList, Size, Pointer, mPlatform.GetInput(), DeltaTime.GetBase(), mGameSettings, mServerConnection != nullptr, CanReturn, PreviewSeconds, mPlatform.GetWindowHandle());
             if (mGameSettings != Previous) {
                 ApplyGameSettings(&Previous);
                 mSettingsSaveTime = std::chrono::steady_clock::now() + std::chrono::milliseconds{450};
@@ -1285,7 +1285,9 @@ namespace Game {
             break;
         case EAction::PreviewDisplay: {
             Core::FString Error{};
-            if (!mDisplayPreview.Begin(mPlatform.GetWindowHandle(), mGameMenu.GetDisplayDraft(), Error)) {
+            if (mDisplayPreview.Begin(mPlatform.GetWindowHandle(), mGameMenu.GetDisplayDraft(), Error)) {
+                mGameMenu.SetStatus({});
+            } else {
                 mGameMenu.ResetDisplayDraft(mGameSettings.mDisplay);
                 mGameMenu.SetStatus(std::move(Error));
             }

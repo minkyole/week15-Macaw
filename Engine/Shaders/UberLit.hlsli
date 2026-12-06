@@ -219,6 +219,7 @@ FGBufferOutput PixelMain(FPixelInput Input, bool IsFrontFace : SV_IsFrontFace) {
 #elif defined(LIGHTING_MODEL_GOURAUD) && !defined(MACAW_PHYSICALLY_BASED)
     Output.mAmbient.rgb = Input.mDiffuse;
     Output.mEmission.rgb = Surface.mEmissive + Input.mSpecular * Surface.mSpecularTint + Input.mAmbient * Surface.mReflectionTint;
+    Output.mReflection.rgb = Input.mAmbient * (Surface.mColor.rgb * AmbientColor.rgb + Surface.mReflectionTint);
 #elif !defined(WORLD_NORMAL)
     Output.mEmission.rgb = Surface.mEmissive;
 

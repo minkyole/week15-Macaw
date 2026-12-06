@@ -108,6 +108,8 @@ namespace Engine {
 		// 월드 파티션 셀별 색상과 경계선을 시각화하는 모드
 		WorldPartitionCells = 19,
 
+        AmbientOcclusion = 20,
+
         /**
          * @brief 재질과 기본 조명을 사용하여 면을 채웁니다.
          */

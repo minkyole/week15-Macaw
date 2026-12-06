@@ -87,18 +87,18 @@ FDecalOutput PixelMain(float4 Position : SV_POSITION) {
     const float3 Normal = {normalize(Receiver.xyz)};
     const float3 UAxis = {normalize(float3(CameraRelativeToDecal[0][1], CameraRelativeToDecal[1][1], CameraRelativeToDecal[2][1]))};
     const float3 VAxis = {-normalize(float3(CameraRelativeToDecal[0][2], CameraRelativeToDecal[1][2], CameraRelativeToDecal[2][2]))};
-    const float Facing = {abs(dot(cross(UAxis, VAxis), Normal))};
+    const float Facing = {dot(cross(UAxis, VAxis), Normal)};
 
-    if (Facing < 0.0001f) {
+    if (abs(Facing) < 0.0001f) {
         return Output;
     }
 
     const float3 Tangent = {normalize(UAxis - Normal * dot(Normal, UAxis))};
     const float3 Side = {cross(Normal, Tangent)};
-    const float3 Bitangent = {dot(Side, VAxis) < 0.0f ? -Side : Side};
+    const float3 Bitangent = {Facing < 0.0f ? -Side : Side};
     const float4 Sample = {DecalNormalMap.SampleGrad(LinearClamp, UV, UvDx, UvDy)};
     const float3 Map = {Sample.xyz * 2.0f - 1.0f};
-    const float Alpha = {Opacity * Sample.a * saturate(Facing * 4.0f)};
+    const float Alpha = {Opacity * Sample.a * saturate(abs(Facing) * 4.0f)};
 
     if (Alpha <= 0.0f || (Map.z > 0.0f && all(abs(Map.xy) <= 1.0f / 255.0f + 0.00001f))) {
         return Output;

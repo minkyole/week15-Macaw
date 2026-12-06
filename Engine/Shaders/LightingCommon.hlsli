@@ -196,19 +196,22 @@ FLighting EvaluateLight(FLight Light, float3 Position, float3 Normal, float3 Amb
 
 #if defined(LIGHTING_MODEL_PHONG) || defined(LIGHTING_MODEL_GOURAUD)
     [branch]
-    if (Roughness > 0.0f) {
-        if (Diffuse > 0.0f && SpecularParameters.x > 0.0f) {
-            const float3 View = {SafeNormal(CameraAndLightCount.xyz - Position)};
-            Result.mSpecular = Result.mDiffuse * EvaluateGGX(Normal, View, L, Diffuse, Roughness, Reflectance);
-        }
+    if (!(Diffuse > 0.0f && SpecularParameters.x > 0.0f)) {
         return Result;
     }
 
-    const float3 V = {SafeNormal(CameraAndLightCount.xyz - Position)};
-    const float3 H = {SafeNormal(L + V)};
+    const float3 View = {SafeNormal(CameraAndLightCount.xyz - Position)};
+
+    [branch]
+    if (Roughness > 0.0f) {
+        Result.mSpecular = Result.mDiffuse * EvaluateGGX(Normal, View, L, Diffuse, Roughness, Reflectance);
+        return Result;
+    }
+
+    const float3 H = {SafeNormal(L + View)};
     const float HalfVectorDeviation = {Light.mFalloffAndCones.w * 0.25f};
     const float SpecularWidthScale = {1.0f + SpecularParameters.y * HalfVectorDeviation * HalfVectorDeviation};
-    const float Specular = {Diffuse > 0.0f && SpecularParameters.x > 0.0f ? pow(saturate(dot(Normal, H)), SpecularParameters.y / SpecularWidthScale) * SpecularParameters.x / SpecularWidthScale : 0.0f};
+    const float Specular = {pow(saturate(dot(Normal, H)), SpecularParameters.y / SpecularWidthScale) * SpecularParameters.x / SpecularWidthScale};
     Result.mSpecular = Radiance * (Attenuation * Specular);
 #endif
 
