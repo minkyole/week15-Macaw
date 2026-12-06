@@ -678,6 +678,79 @@ local function FindFacilitySlot(Entry, Location, Range)
     return Best, BestFacility
 end
 
+function Game.BeginWesternFacilityYield(Npc, Facility, Player, Exit)
+    local Actor = Npc.Actor
+    local Movement = Actor:GetComponentByClass("UCharacterMovementComponent")
+    if Movement then Movement:StopCharacterMovement() end
+    if Npc.WesternTree then Npc.WesternTree:SetPatrolPaused(true) end
+    local PlayerLocation = Player.Actor:GetActorLocation()
+    local TowardPlayer = PlayerLocation - Facility.Position
+    local Forward = Vector.new(TowardPlayer.x, TowardPlayer.y, 0)
+    Forward = Forward:Length() > 0.05 and Forward:Normalized() or Vector.new(1, 0, 0)
+    local Side = Vector.new(-Forward.y, Forward.x, 0)
+    local Yield = {Owner = Npc, Facility = Facility, Waiting = true, StandTime = Exit and Exit.Duration or 0,
+        PlayerLocation = PlayerLocation, Directions = {Side, Side * -1, Forward * -1}}
+    Npc.WesternFacilityYield, Facility.Yield = Yield, Yield
+    if Exit and Npc.OnWesternFacilityYieldAnimation then
+        Npc.OnWesternFacilityYieldAnimation(Exit.Animation, false)
+    end
+end
+
+function Game.UpdateWesternFacilityYield(Npc, DeltaTime)
+    local Yield = Npc.WesternFacilityYield
+    if not Yield then return false end
+    local Actor = Npc.Actor
+    local Down = IsDown(Npc)
+    if not Down then
+        if Yield.StandTime > 0 then
+            Yield.StandTime = Yield.StandTime - DeltaTime
+            return true
+        end
+        local Location = Actor:GetActorLocation()
+        local Facility = Yield.Facility
+        if not Yield.Destination then
+            local Center = Vector.new(Facility.Position.x, Facility.Position.y, Location.z)
+            for _, Direction in ipairs(Yield.Directions) do
+                local Candidate = Center + Direction * 1.1
+                local FromPlayer = Candidate - Yield.PlayerLocation
+                if Vector.new(FromPlayer.x, FromPlayer.y, 0):Length() >= 0.8
+                    and not Actor:SweepLocation(Location, Candidate, Facility.SeatActor).BlockingHit then
+                    Yield.Destination = Candidate
+                    local Offset = Candidate - Location
+                    local Pose = Actor:GetActorTransform()
+                    Pose.Rotation = Quat.new(UnitZ, math.atan2(Offset.y, Offset.x))
+                    Actor:SetActorTransform(Pose)
+                    if Npc.OnWesternFacilityYieldAnimation then
+                        Npc.OnWesternFacilityYieldAnimation("Animations/ActionAdventure/walking.masset", true)
+                    end
+                    break
+                end
+            end
+        end
+        if Yield.Destination then
+            local Offset = Yield.Destination - Location
+            local Remaining = Offset:Length()
+            local Step = math.min(Remaining, 1.55 * DeltaTime)
+            if Remaining <= 0.001 then
+                Yield.Cleared = true
+            else
+                local Next = Location + Offset * (Step / Remaining)
+                -- The seat can intersect the aligned NPC pose. Sweep against the rest of the scene.
+                if not Actor:SweepLocation(Location, Next, Facility.SeatActor).BlockingHit then
+                    Actor:SetActorLocation(Next)
+                    if Step < Remaining then return true end
+                    Yield.Cleared = true
+                end
+            end
+        end
+    end
+    Yield.Waiting = false
+    Npc.WesternFacilityYield = nil
+    if Yield.Facility.Yield == Yield then Yield.Facility.Yield = nil end
+    if Npc.WesternTree and not Down then Npc.WesternTree:SetPatrolPaused(false) end
+    return true
+end
+
 function Game.YieldNpcFacility(Npc, Position, Player)
     local Actor = Npc.Actor
     local Movement = Actor:GetComponentByClass("UCharacterMovementComponent")

@@ -15,6 +15,11 @@ local PlayerAttempted = false
 local PlacementRetry = 0
 local TerraceSeats = {}
 for Index = 7, 17 do TerraceSeats["TerraceStool" .. Index] = "SM_Stool" .. Index end
+Town.FixedTerraceSeats = {TerraceStool7 = true, TerraceStool13 = true, TerraceStool15 = true}
+Town.ResidentModels = {
+    NPC_Western_14 = "Ch08_nonPBR", NPC_Western_15 = "Ch17_nonPBR", NPC_Western_16 = "Ch20_nonPBR",
+    NPC_Western_45 = "Ch38_nonPBR", NPC_Western_46 = "Ch17_nonPBR",
+}
 local Homes = {"Water", "Neighbour", "Warehouse", "Saloon", "Shop", "Sheriff",
     "Seating", "SpeechSpeaker", "SpeechAudience1", "Gunslinger",
     "MineMechanic", "MineInspector", "MineLoader",
@@ -29,6 +34,7 @@ local Homes = {"Water", "Neighbour", "Warehouse", "Saloon", "Shop", "Sheriff",
     [30] = "CaveWestMiner",
     [31] = "MidtownHandyman",
     [32] = "OutskirtsCaravaner",
+    [33] = "BarnStorekeeper",
     [34] = "MainStreetClerk",
     [35] = "MainStreetCaretaker",
     [36] = "LakeKeeper",
@@ -36,13 +42,21 @@ local Homes = {"Water", "Neighbour", "Warehouse", "Saloon", "Shop", "Sheriff",
     [40] = "MainRoadPorter",
     [41] = "SouthAlleyKeeper",
     [42] = "EastStoreKeeper",
-    [43] = "SaloonPlazaWarden",}
+    [43] = "SaloonPlazaWarden",
+    [44] = "TerraceStool7",
+    [45] = "TerraceStool13",
+    [46] = "TerraceStool15",
+}
 Town.ResidentHomes, Town.ResidentIndices = {}, {}
 for Index, Home in pairs(Homes) do
     local Name = "NPC_Western_" .. Index
     Town.ResidentHomes[Name], Town.ResidentIndices[Name] = Home, Index
 end
 local Definitions = {
+    {"BarnPorchCrate", "창고 현관 술통·상자 검수하기", "BarnStock", 6, Inspect, true},
+    {"BarnEastRack", "동쪽 통로 선반 재고 확인하기", "BarnStock", 6, Inspect, true},
+    {"BarnWestRack", "서쪽 통로 보급 자루 정리하기", "BarnStock", 6, Pick, true},
+    {"BarnBackStock", "창고 안쪽 술통 선반 점검하기", "BarnStock", 6, Inspect, true},
     {"EastStoreFrontBench", "상가 앞 길가에서 쉬기", "Daily", 6, Idle, true},
     {"EastStoreFrontCart", "상가 앞 수레 화물 점검하기", "Daily", 6, Inspect, true},
     {"EastStoreFrontPot", "상가 앞 화분에 물 주기", "Daily", 6, Inspect, true},
@@ -302,6 +316,10 @@ local function Clip(Name, Duration, Loop)
 end
 local ShootingProfile = {Clip("Shooting (1)", 35 / 30, true)}
 local ActionProfiles = {
+    BarnPorchCrate = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
+    BarnEastRack = {Clip("Looking Through Files Low", 14.4), Clip("Head Nod Yes", 2.6)},
+    BarnWestRack = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
+    BarnBackStock = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Working On Device", 6.44)},
     EastStoreFrontBench = {Clip("Wiping Sweat", 2.64), Clip("Male Standing Pose", 3.5, true)},
     EastStoreFrontCart = {
         Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6), LoopFirstForPlayer = true},
@@ -636,20 +654,42 @@ local BrokenSeatClips = {
     ["Animations/ActionAdventure/idle.masset"] = "Animations/ActionAdventure/idle (2).masset",
 }
 
--- 맵 NPC가 쓰는 모델 전부. 플레이어 시작 모델은 이 중에서 무작위로 고릅니다.
+-- 플레이어 시작 모델은 이 중에서 무작위로 고릅니다.
 Town.PlayerModels = {"Ch02_nonPBR", "Ch08_nonPBR", "Ch17_nonPBR", "Ch31_nonPBR", "Ch38_nonPBR"}
 
--- 보정 사본(애니메이션·말하기·앉기 값)은 Ch02/Ch38에만 있습니다.
--- 사본이 없는 모델은 같은 모델의 NPC처럼 Ch02 사본을 씁니다.
-local function ClipModel(Entry)
-    local Model = Entry and Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
+-- These residents have model-specific copies for a subset of animations.
+local ExtraResidentModels = {Ch08_nonPBR = true, Ch17_nonPBR = true, Ch20_nonPBR = true}
+local ExtraResidentClips = {
+    ["Animations/ActionAdventure/idle (2).masset"] = "ActionAdventure/idle (2).masset",
+    ["Animations/ActionAdventure/hard landing.masset"] = "ActionAdventure/hard landing.masset",
+    ["Animations/ActionAdventure/cover to stand.masset"] = "ActionAdventure/cover to stand.masset",
+    ["Animations/Mixamo/Angry Gesture.masset"] = "Mixamo/Angry Gesture.masset",
+}
+local ExtraResidentSpeechClips = {
+    ["ActionAdventure/idle"] = true,
+    ["Mixamo/Clapping"] = true,
+    ["Mixamo/Arm Gesture"] = true,
+}
+
+local function ResidentModel(Entry)
+    return Entry and Entry.Model or (Entry and Entry.Kind == "Player" and "Ch38_nonPBR" or "Ch02_nonPBR")
+end
+
+local function ClipModel(Model)
     return AnimationCopies[Model] and Model or "Ch02_nonPBR"
 end
 
 function Town.AnimationFor(Entry, Animation)
     Animation = BrokenSeatClips[Animation] or Animation
-    local Model = ClipModel(Entry)
-    local Copies = AnimationCopies[Model]
+    local Model = ResidentModel(Entry)
+    if Entry and Entry.Kind == "NPC" and ExtraResidentModels[Model] then
+        local Clip = ExtraResidentClips[Animation]
+        if Model == "Ch17_nonPBR" and Animation == "Animations/Mixamo/Sitting Talking.masset" then
+            Clip = "Mixamo/Sitting Talking.masset"
+        end
+        if Clip then return "Animations/WesternResidents/" .. Model .. "/" .. Clip end
+    end
+    local Copies = AnimationCopies[ClipModel(Model)]
     return Copies and Copies[Animation] or Animation
 end
 -- END TEST ANIMATION COPIES
@@ -712,12 +752,21 @@ local SeatPelvis = {Ch02_nonPBR = 0.5455905199050903, Ch38_nonPBR = 0.5152397155
 -- Measured from pelvis-weighted skinned vertices over the stool footprint by
 -- Scripts/MeasureWesternSeatContact.cjs, rather than a shared body-size guess.
 local SeatContactDepth = {Ch02_nonPBR = 0.1074950521540613, Ch38_nonPBR = 0.1453992253112597}
+-- Fixed patrons loop Sitting Talking. Its first-frame contact differs from the
+-- original Sitting Idle clips used to calibrate the interactive stools.
+local FixedSeatContact = {
+    Ch02_nonPBR = 0.4110680042353779,
+    Ch38_nonPBR = 0.3765559750243561,
+    Ch17_nonPBR = 0.39902805261654994,
+}
 local function ApplySeatPose(Entry, Job)
     local Target = Job.Facility
     if not Target.SeatTop then return end
-    local Model = ClipModel(Entry)
-    local Offset = Target.SeatTop - Target.Position.z + (SeatContactDepth[Model] or 0.10)
-        - (SeatPelvis[Model] or SeatPelvis.Ch38_nonPBR)
+    local Model = ResidentModel(Entry)
+    local FallbackModel = ClipModel(Model)
+    local Contact = Town.FixedTerraceSeats[Target.Id] and FixedSeatContact[Model]
+        or SeatPelvis[FallbackModel] - SeatContactDepth[FallbackModel]
+    local Offset = Target.SeatTop - Target.Position.z - Contact
     local IdleDuration = Target.Phases[1].Duration + (Job.ExtendedPhase == 1 and Job.ExtraDuration or 0)
     local ExitDuration = Target.Phases[2].Duration
     local Weight = 1
@@ -772,25 +821,25 @@ local FixedSpeechAudience = {
 
 local PlayerCapsuleOffset = Vector.new(0, 0, 0.9)
 
-local function CanReachSeat(Actor, Location, FacilityRef)
+local function CanReachSeat(Actor, Location, FacilityRef, Occupant)
     local Delta = FacilityRef.Position + PlayerCapsuleOffset - Location
     local Length = Delta:Length()
     if Length < 0.001 then return true end
     -- The seated pose can overlap its chair, so only other geometry blocks access.
     local Hit = World.Raycast(Location, Delta:Normalized(), Actor, Length)
-    return not Hit.IsHit or (Hit.Actor and Hit.Actor == FacilityRef.SeatActor)
+    return not Hit.IsHit or (Hit.Actor and (Hit.Actor == FacilityRef.SeatActor or Hit.Actor == Occupant))
 end
 
 -- 시설 마커 높이가 실제 바닥과 다를 수 있어(현관 높이에 놓인 마커 등), 캡슐을 마커 위에서 아래로 스윕해 실제 바닥에 세웁니다.
 -- 처마·지붕 아래에서 높이 띄우면 캡슐이 구조물에 박혀 스윕이 실패하므로, 마커 높이부터 조금씩만 올려 박히지 않는 높이를 찾습니다.
 -- 그래도 바닥을 못 찾으면 지형 높이(World.GroundPoint), 그것도 없으면 마커 높이를 씁니다.
 local FloorProbeLifts, FloorProbeDrop = {0, 0.1, 0.25, 0.5}, 2.5
-local function FloorUnder(Actor, Location)
+local function FloorUnder(Actor, Location, Ignored)
     if Actor.SweepLocation then
         for _, Lift in ipairs(FloorProbeLifts) do
             local Start = Location + Vector.new(0, 0, Lift)
             local Finish = Location - Vector.new(0, 0, FloorProbeDrop)
-            local Hit = Actor:SweepLocation(Start, Finish)
+            local Hit = Actor:SweepLocation(Start, Finish, Ignored)
             if not Hit.StartPenetrating then
                 if Hit.BlockingHit and Hit.Normal.z >= 0.7 then
                     return Start - Vector.new(0, 0, math.max(0, Hit.Distance - 0.01))
@@ -819,7 +868,20 @@ local function FloorUnder(Actor, Location)
     return Location
 end
 
+local IndoorFacilities = {
+    Bottle = true, Cloth = true, Wrap = true,
+    BarnWestRack = true, BarnBackStock = true,
+    CaveEntryCart = true, CaveJunctionTools = true, CaveWestCart = true, CaveWestTools = true,
+}
+
 local function Allowed(Entry, FacilityRef)
+    if Town.FixedTerraceSeats[FacilityRef.Id] then
+        return Entry.Kind == "NPC" and Entry.WesternHome == FacilityRef.Id
+    end
+    if Entry.Kind == "NPC" and IndoorFacilities[FacilityRef.Id] then return false end
+    if Entry.Kind == "NPC" and FacilityRef.Kind == "BarnStock" then
+        return Entry.WesternHome == "BarnStorekeeper"
+    end
     if Entry.Kind == "Player" and FacilityRef.Kind == "SpeechAudience" then
         return not FixedSpeechAudience[FacilityRef.Id]
     end
@@ -827,14 +889,20 @@ local function Allowed(Entry, FacilityRef)
         and (Entry.Role ~= "Hunter" or FacilityRef.Public == true)
 end
 
+local PlayerUseRange = 2.5
+
+local function PlayerFacilityDistance(Location, Target)
+    local Offset = Location - Target.Position
+    if math.abs(Offset.z - 0.9) >= 0.6 then return math.huge end
+    return Vector.new(Offset.x, Offset.y, 0):Length()
+end
+
 function Town.Nearest(Entry, ReadyOnly)
-    local Best, Range = nil, 1.7
+    local Best, Range = nil, PlayerUseRange
     local Location = Entry.Actor:GetActorLocation()
     for _, Value in pairs(Town.Facilities) do
-        local D = Distance(Value.Position, Location)
-        local HeightDifference = math.abs(Location.z - 0.9 - Value.Position.z)
-        if not Value.Hidden and D < Range and HeightDifference < 0.6 and Allowed(Entry, Value)
-            and (not Value.SeatTop or CanReachSeat(Entry.Actor, Location, Value))
+        local D = PlayerFacilityDistance(Location, Value)
+        if not Value.Hidden and D < Range and Allowed(Entry, Value)
             and (not ReadyOnly or Town.CanStartPlayerInteraction(Entry, Value, Location)) then
             Best, Range = Value, D
         end
@@ -884,14 +952,14 @@ end
 function Town.CanStartPlayerInteraction(Entry, Target, Location)
     if Town.Social then Target = Town.Social.Select(Entry, Target, true, true) end
     if not Target or not Allowed(Entry, Target) or not Town.CanPlayerTakeFacility(Entry, Target)
-        or Distance(Location, Target.Position) > 1.8 then return false end
+        or PlayerFacilityDistance(Location, Target) >= PlayerUseRange then return false end
     local Actor = Entry.Actor
-    if Target.SeatTop then return CanReachSeat(Actor, Location, Target) end
-    if Actor.SweepLocation then
-        local Destination = FloorUnder(Actor, Target.Position + PlayerCapsuleOffset)
-        return not Actor:SweepLocation(Location, Destination).BlockingHit
-    end
-    return true
+    local Occupant = Target.User or (Target.Yield and Target.Yield.Owner)
+    local Ignored = Occupant and Occupant ~= Entry and Occupant.Actor or nil
+    if Target.SeatTop then return CanReachSeat(Actor, Location, Target, Ignored) end
+    if not Actor.SweepLocation then return true end
+    local Destination = FloorUnder(Actor, Target.Position + PlayerCapsuleOffset, Ignored)
+    return not Actor:SweepLocation(Location, Destination, Ignored).BlockingHit
 end
 
 function Town.PlayerTarget(Entry)
@@ -908,6 +976,11 @@ function Town.YieldFacilityToPlayer(Entry, Target)
         if Owner ~= Entry and (Owner == Target.User or Owner == Target.ReservedFor) then
             local Job = Town.Jobs[Owner.Id]
             local WasUsing = Owner == Target.User and Job and Job.Started
+            local StepAside = WasUsing or (Owner == Target.User and Job
+                and PlayerFacilityDistance(Owner.Actor:GetActorLocation(), Target) < 0.85)
+            local Phases = WasUsing and (Job.Social and Job.Social.Phases or Job.Facility.Phases)
+            local Exit = Phases and Phases[#Phases]
+            if Exit and not Exit.Animation:find("Sit To Stand", 1, true) then Exit = nil end
             if Town.Social then Town.Social.CancelEntry(Owner, "플레이어 사용") end
             -- A resident approaching a social slot may still be doing another job.
             if Target.User == Owner then Town.Release(Owner) end
@@ -915,9 +988,9 @@ function Town.YieldFacilityToPlayer(Entry, Target)
                 Owner.WesternTree:SetBlackboardBoolean(Town.Keys.ActionComplete, true)
                 Owner.WesternTree:SetBlackboardBoolean(Town.Keys.Interrupted, true)
             end
-            if WasUsing then
+            if StepAside then
                 Owner.WesternRecovery = nil
-                Shared.Game.YieldNpcFacility(Owner, Target.Position, Entry)
+                Shared.Game.BeginWesternFacilityYield(Owner, Target, Entry, Exit)
             end
         end
     end
@@ -964,6 +1037,9 @@ function Town.Reserve(Entry, Target, PlayerRequested)
     if not Allowed(Entry, Target) then return false, "NotAllowed" end
     local Status = Town.FacilityStatus(Target)
     if PlayerRequested then Town.YieldFacilityToPlayer(Entry, Target) end
+    if Entry.Kind == "NPC" and Target.Yield and Target.Yield.Owner.Actor:IsValid() then
+        return false, "Occupied"
+    end
     if Target.ReservedFor and Target.ReservedFor ~= Entry then return false, "Approaching" end
     if Target.User and Target.User ~= Entry then return false, Status end
     local Current = Town.Jobs[Entry.Id]
@@ -971,7 +1047,7 @@ function Town.Reserve(Entry, Target, PlayerRequested)
     Town.Release(Entry)
     Target.User = Entry
     local TravelTime = Distance(Entry.Actor:GetActorLocation(), Target.Position) / 1.55
-    local Job = {Facility = Target, Owner = Entry, Elapsed = 0, Started = false}
+    local Job = {Facility = Target, Owner = Entry, Elapsed = 0, Started = false, Yield = Target.Yield}
     SetInteractionDuration(Entry, Job)
     Job.LeaseUntil = Town.Clock + math.max(10, TravelTime + Job.Duration + 8)
     Town.Jobs[Entry.Id] = Job
@@ -988,8 +1064,11 @@ end
 -- All listeners, including a player joining mid-speech, follow the speaker's clock.
 -- These are visual gestures; no recorded voice is played.
 local function SpeechClip(Entry, Clip)
-    local Model = ClipModel(Entry)
-    return "TestScenes/WesternInteractionTest/SpeechAnimationsV1/" .. Model .. "/" .. Clip .. ".masset"
+    local Model = ResidentModel(Entry)
+    if Entry.Kind == "NPC" and ExtraResidentModels[Model] and ExtraResidentSpeechClips[Clip] then
+        return "Animations/WesternResidents/" .. Model .. "/Speech/" .. Clip .. ".masset"
+    end
+    return "TestScenes/WesternInteractionTest/SpeechAnimationsV1/" .. ClipModel(Model) .. "/" .. Clip .. ".masset"
 end
 
 function Town.SpeechFacing(FacilityRef)
@@ -1091,8 +1170,14 @@ end
 
 function Town.Start(Entry)
     local Job = Town.Jobs[Entry.Id]
-    if not Job or not Allowed(Entry, Job.Facility)
-        or Distance(Entry.Actor:GetActorLocation(), Job.Facility.Position) > 1.8 then return nil end
+    if not Job or not Allowed(Entry, Job.Facility) then return nil end
+    local Location = Entry.Actor:GetActorLocation()
+    if Entry.Kind == "Player" then
+        if PlayerFacilityDistance(Location, Job.Facility) >= PlayerUseRange
+            or (Job.Yield and Job.Yield.Waiting and Job.Yield.Owner.Actor:IsValid()) then return nil end
+    elseif Distance(Location, Job.Facility.Position) > 1.8 then
+        return nil
+    end
     if Job.Started then return Town.JobAnimation(Entry) end
 
     local PoseValue = Entry.Actor:GetActorTransform()
@@ -1194,12 +1279,25 @@ function Town.UpdateFixedSpeechResident(Entry, FacilityId, DeltaTime)
     return Town.JobAnimation(Entry)
 end
 
+function Town.UpdateFixedSeatedResident(Entry, FacilityId)
+    local Seat = Town.Facilities[FacilityId]
+    if not Seat then return nil end
+    local Job = Town.Jobs[Entry.Id]
+    if not Job then
+        if not Town.Reserve(Entry, Seat) then return nil end
+        return Town.Start(Entry)
+    end
+    Job.LeaseUntil = Town.Clock + 8
+    ApplySeatPose(Entry, Job)
+    return Town.JobAnimation(Entry)
+end
+
 local function Complete(Entry, Job)
     local Id = Job.Facility.Id
     if Id == "Notice" then
         Entry.WesternNotice = Town.NoticeVersion
         if Entry.WesternEvent == "Notice" then
-            Entry.WesternNext = Entry.WesternHome == "Sheriff" and "Lantern" or "Bottle"
+            Entry.WesternNext = Entry.WesternHome == "Sheriff" and "Lantern" or "Awning"
         end
     elseif Id == "Fill1" then
         if Entry.WesternEvent == "Water" and Town.Facilities.Rest then Entry.WesternNext = "Rest" end
@@ -1353,6 +1451,7 @@ function Town.Choose(Entry, Home, Step)
     end
     if Entry.WesternEvent == "Shift" and Town.Facilities.Supply then return Town.Facilities.Supply end
     local Routes = {
+        BarnStorekeeper = {"BarnPorchCrate", "BarnEastRack"},
         EastStoreKeeper = {"EastStoreFrontBench", "EastStoreFrontCart", "EastStoreFrontPot", "EastStoreEndPost"},
         SaloonPlazaWarden = {"SaloonPlazaNotice", "SaloonPlazaLantern", "MainStreetNoticeWall"},
         SouthAlleyKeeper = {"SouthBarrelRack", "SouthYardStand", "SouthStreetCart", "SouthPorchCrate", "SouthRoadWoodrack"},
@@ -1361,8 +1460,8 @@ function Town.Choose(Entry, Home, Step)
         MainStreetCaretaker = {"MainStreetLantern", "MainStreetYardCart", "MainStreetStoreCrate"},
         WaterTowerKeeper = {"WaterTowerCheck", "MainRoadCart", "PorchBarrelCheck"},
         MainRoadPorter = {"AwningCargoCheck", "CornerBarrelCheck", "MainRoadCart"},
-        CaveJunctionMiner = {"CaveEntryCart", "CaveJunctionTools", "CaveWestCart"},
-        CaveWestMiner = {"CaveWestCart", "CaveWestTools", "CaveJunctionTools"},
+        CaveJunctionMiner = {"RailTunnelWatch", "RailTrackCheck", "RailSideCrate"},
+        CaveWestMiner = {"RailOreSort", "MineCart", "MineRest"},
         MidtownHandyman = {"MidtownBootShop", "EastCarpentrySaw", "EastWagonCheck"},
         OutskirtsCaravaner = {"NorthWoodyardAxe", "NorthWestPotatoSacks", "MidtownBootShop"},
         EastMarketVendor = {"EastAwningRope", "EastMarketFlour", "EastMarketCart"},
@@ -1399,7 +1498,8 @@ function Town.Choose(Entry, Home, Step)
     if not Route then return nil end
     local Available = {}
     for _, Id in ipairs(Route) do
-        if Town.Facilities[Id] then Available[#Available + 1] = Town.Facilities[Id] end
+        local Target = Town.Facilities[Id]
+        if Target and Allowed(Entry, Target) then Available[#Available + 1] = Target end
     end
     if #Available == 0 then return nil end
     return Available[(Step - 1) % #Available + 1]
@@ -1650,8 +1750,8 @@ local function Reset()
 end
 
 -- Called by the existing player controller so interaction and locomotion share input.
-function Town.PlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
-    Entry.WesternInputBlocked = WantsMove or BlockInput
+function Town.PlayerTick(Entry, DeltaTime, _, BlockInput)
+    Entry.WesternInputBlocked = BlockInput
     local Job = Town.Jobs[Entry.Id]
     if Shared.Game.IsDown(Entry) then
         Town.Release(Entry)
@@ -1659,6 +1759,24 @@ function Town.PlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
         return nil
     end
     if Job then
+        if not Job.Started and Job.Yield then
+            if BlockInput or Input.WasPressed(Key.E)
+                or PlayerFacilityDistance(Entry.Actor:GetActorLocation(), Job.Facility) >= PlayerUseRange then
+                Town.Release(Entry)
+                return nil
+            end
+            if Job.Yield.Owner.Actor:IsValid() then
+                if Job.Yield.Waiting then return nil end
+                if not Job.Yield.Cleared then
+                    Town.Release(Entry)
+                    Message("시설 자리가 아직 비어 있지 않습니다")
+                    return nil
+                end
+            end
+            local Animation, Loop, Phase = Town.Start(Entry)
+            if not Animation then Town.Release(Entry) end
+            return Animation, Loop, Phase
+        end
         if not BlockInput and Input.WasPressed(Key.E) then
             Town.Cancel(Entry)
             Job = Town.Jobs[Entry.Id]
@@ -1680,7 +1798,7 @@ function Town.PlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
             return Town.Start(Entry)
         end
     end
-    if WantsMove or BlockInput then return nil end
+    if BlockInput then return nil end
     if Input.WasPressed(Key.E) then
         local Target = Town.PlayerTarget(Entry)
         if Target and Town.Reserve(Entry, Target, true) then return Town.Start(Entry) end

@@ -511,13 +511,20 @@ local function Allowed(Entry, FacilityRef)
         and (Entry.Role ~= "Hunter" or FacilityRef.Public == true)
 end
 
+local PlayerUseRange = 2.5
+
+local function PlayerFacilityDistance(Location, Target)
+    local Offset = Location - Target.Position
+    if math.abs(Offset.z - 0.9) >= 0.6 then return math.huge end
+    return Vector.new(Offset.x, Offset.y, 0):Length()
+end
+
 function Town.Nearest(Entry, ReadyOnly)
-    local Best, Range = nil, 1.7
+    local Best, Range = nil, PlayerUseRange
     local Location = Entry.Actor:GetActorLocation()
     for _, Value in pairs(Town.Facilities) do
-        local D = Distance(Value.Position, Location)
-        local HeightDifference = math.abs(Location.z - 0.9 - Value.Position.z)
-        if not Value.Hidden and D < Range and HeightDifference < 0.6 and Allowed(Entry, Value)
+        local D = PlayerFacilityDistance(Location, Value)
+        if not Value.Hidden and D < Range and Allowed(Entry, Value)
             and (not ReadyOnly or Town.CanStartPlayerInteraction(Entry, Value, Location)) then
             Best, Range = Value, D
         end
@@ -567,10 +574,12 @@ end
 function Town.CanStartPlayerInteraction(Entry, Target, Location)
     if Town.Social then Target = Town.Social.Select(Entry, Target, true, true) end
     if not Target or not Allowed(Entry, Target) or not Town.CanPlayerTakeFacility(Entry, Target)
-        or Distance(Location, Target.Position) > 1.8 then return false end
+        or PlayerFacilityDistance(Location, Target) >= PlayerUseRange then return false end
     local Actor = Entry.Actor
-    return not Actor.SweepLocation
-        or not Actor:SweepLocation(Location, Target.Position + Vector.new(0, 0, 0.9)).BlockingHit
+    local Occupant = Target.User or (Target.Yield and Target.Yield.Owner)
+    local Ignored = Occupant and Occupant ~= Entry and Occupant.Actor or nil
+    local Destination = Target.Position + Vector.new(0, 0, 0.9)
+    return not Actor.SweepLocation or not Actor:SweepLocation(Location, Destination, Ignored).BlockingHit
 end
 
 function Town.PlayerTarget(Entry)
@@ -587,6 +596,11 @@ function Town.YieldFacilityToPlayer(Entry, Target)
         if Owner ~= Entry and (Owner == Target.User or Owner == Target.ReservedFor) then
             local Job = Town.Jobs[Owner.Id]
             local WasUsing = Owner == Target.User and Job and Job.Started
+            local StepAside = WasUsing or (Owner == Target.User and Job
+                and PlayerFacilityDistance(Owner.Actor:GetActorLocation(), Target) < 0.85)
+            local Phases = WasUsing and (Job.Social and Job.Social.Phases or Job.Facility.Phases)
+            local Exit = Phases and Phases[#Phases]
+            if Exit and not Exit.Animation:find("Sit To Stand", 1, true) then Exit = nil end
             if Town.Social then Town.Social.CancelEntry(Owner, "플레이어 사용") end
             -- A resident approaching a social slot may still be doing another job.
             if Target.User == Owner then Town.Release(Owner) end
@@ -594,9 +608,9 @@ function Town.YieldFacilityToPlayer(Entry, Target)
                 Owner.WesternTree:SetBlackboardBoolean(Town.Keys.ActionComplete, true)
                 Owner.WesternTree:SetBlackboardBoolean(Town.Keys.Interrupted, true)
             end
-            if WasUsing then
+            if StepAside then
                 Owner.WesternRecovery = nil
-                Shared.Game.YieldNpcFacility(Owner, Target.Position, Entry)
+                Shared.Game.BeginWesternFacilityYield(Owner, Target, Entry, Exit)
             end
         end
     end
@@ -614,6 +628,9 @@ function Town.Reserve(Entry, Target, PlayerRequested)
     if not Allowed(Entry, Target) then return false, "NotAllowed" end
     local Status = Town.FacilityStatus(Target)
     if PlayerRequested then Town.YieldFacilityToPlayer(Entry, Target) end
+    if Entry.Kind == "NPC" and Target.Yield and Target.Yield.Owner.Actor:IsValid() then
+        return false, "Occupied"
+    end
     if Target.ReservedFor and Target.ReservedFor ~= Entry then return false, "Approaching" end
     if Target.User and Target.User ~= Entry then return false, Status end
     local Current = Town.Jobs[Entry.Id]
@@ -621,7 +638,7 @@ function Town.Reserve(Entry, Target, PlayerRequested)
     Town.Release(Entry)
     Target.User = Entry
     local TravelTime = Distance(Entry.Actor:GetActorLocation(), Target.Position) / 1.55
-    Town.Jobs[Entry.Id] = {Facility = Target, Owner = Entry, Elapsed = 0, Started = false,
+    Town.Jobs[Entry.Id] = {Facility = Target, Owner = Entry, Elapsed = 0, Started = false, Yield = Target.Yield,
         LeaseUntil = Town.Clock + math.max(10, TravelTime + Target.Duration + 8)}
     if Town.Social then Town.Social.OnReserved(Entry, Town.Jobs[Entry.Id]) end
     return true
@@ -704,8 +721,18 @@ end
 
 function Town.Start(Entry)
     local Job = Town.Jobs[Entry.Id]
-    if not Job or not Allowed(Entry, Job.Facility)
-        or Distance(Entry.Actor:GetActorLocation(), Job.Facility.Position) > 1.8 then return nil end
+    if not Job or not Allowed(Entry, Job.Facility) then return nil end
+    local Location = Entry.Actor:GetActorLocation()
+    if Entry.Kind == "Player" then
+        if PlayerFacilityDistance(Location, Job.Facility) >= PlayerUseRange
+            or (Job.Yield and Job.Yield.Waiting and Job.Yield.Owner.Actor:IsValid()) then return nil end
+        if Job.Yield and not Job.Started and Entry.Actor.SweepLocation
+            and Entry.Actor:SweepLocation(Location, Job.Facility.Position + Vector.new(0, 0, 0.9)).BlockingHit then
+            return nil
+        end
+    elseif Distance(Location, Job.Facility.Position) > 1.8 then
+        return nil
+    end
     if Job.Started then return Town.JobAnimation(Entry) end
     Job.Started, Job.Elapsed = true, 0
     if Job.Facility.Id == "Queue1" and Entry.WesternEvent == "Water" then
@@ -988,8 +1015,8 @@ local function Reset()
 end
 
 -- Called by the existing player controller so interaction and locomotion share input.
-function Town.PlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
-    Entry.WesternInputBlocked = WantsMove or BlockInput
+function Town.PlayerTick(Entry, DeltaTime, _, BlockInput)
+    Entry.WesternInputBlocked = BlockInput
     local Job = Town.Jobs[Entry.Id]
     if Shared.Game.IsDown(Entry) then
         Town.Release(Entry)
@@ -997,6 +1024,24 @@ function Town.PlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
         return nil
     end
     if Job then
+        if not Job.Started and Job.Yield then
+            if BlockInput or Input.WasPressed(Key.E)
+                or PlayerFacilityDistance(Entry.Actor:GetActorLocation(), Job.Facility) >= PlayerUseRange then
+                Town.Release(Entry)
+                return nil
+            end
+            if Job.Yield.Owner.Actor:IsValid() then
+                if Job.Yield.Waiting then return nil end
+                if not Job.Yield.Cleared then
+                    Town.Release(Entry)
+                    Message("시설 자리가 아직 비어 있지 않습니다")
+                    return nil
+                end
+            end
+            local Animation, Loop, Phase = Town.Start(Entry)
+            if not Animation then Town.Release(Entry) end
+            return Animation, Loop, Phase
+        end
         if not BlockInput and Input.WasPressed(Key.E) then
             Town.Cancel(Entry)
             Job = Town.Jobs[Entry.Id]
@@ -1018,7 +1063,7 @@ function Town.PlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
             return Town.Start(Entry)
         end
     end
-    if WantsMove or BlockInput then return nil end
+    if BlockInput then return nil end
     if Input.WasPressed(Key.E) then
         local Target = Town.PlayerTarget(Entry)
         if Target and Town.Reserve(Entry, Target, true) then return Town.Start(Entry) end

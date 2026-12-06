@@ -36,9 +36,9 @@ local function Initialize()
     Tree = Tree or assert(Actor:StartPatrolStateTree(Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0)))
     assert(Tree:StartResidentRoutine(), "Cannot start resident StateTree")
     Entry.WesternTree = Tree
-    Entry.OnFacilityTaken = function()
+    Entry.OnWesternFacilityYieldAnimation = function(Animation, Loop)
         ActionStarted = false
-        Play(Idle, true, nil, true)
+        Play(Animation, Loop, "YieldFacility")
     end
     Entry.OnMistakenShot = function()
         if AngryLeft > 0 then return end
@@ -92,6 +92,7 @@ local function UpdateResident(DeltaTime)
         if Town and Town.Clock < NextAttempt then return end
         if not Initialize() then return end
     end
+    if Entry.WesternFacilityYield and Shared.Game.UpdateWesternFacilityYield(Entry, DeltaTime) then return end
     if Shared.Game.IsDown(Entry) then return end
     if GetUpLeft > 0 then
         GetUpLeft = math.max(0, GetUpLeft - DeltaTime)
