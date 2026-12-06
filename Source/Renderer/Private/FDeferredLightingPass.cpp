@@ -69,11 +69,16 @@ namespace Renderer {
 
     Uint32 Renderer::FDeferredLightingPass::Render(ID3D11DeviceContext* Context, const Renderer::FDXRenderTarget& Target, const Renderer::FPassTarget& Output, const Engine::FSceneViewFamily& Family, ID3D11RasterizerState* Rasterizer, const FShadowResources* Shadows) {
         FConstants Constants{};
+        FMatrix CameraRelativeView{Family.mView.mView};
+        CameraRelativeView(3, 0) = 0.0f;
+        CameraRelativeView(3, 1) = 0.0f;
+        CameraRelativeView(3, 2) = 0.0f;
 
-        if (!Family.mView.mViewProjection.TryInverse(Constants.mInverseViewProjection)) {
+        if (!(CameraRelativeView * Family.mView.mProjection).TryInverse(Constants.mInverseCameraRelativeViewProjection)) {
             return 0;
         }
 
+        Constants.mViewOrigin = {Family.mView.mLocation, 0.0f};
         const Engine::EViewMode Mode{Family.mViewMode == Engine::EViewMode::Wireframe ? Engine::EViewMode::Unlit : Family.mViewMode};
         Constants.mInverseSize = {1.0f / static_cast<float>(Target.GetWidth()), 1.0f / static_cast<float>(Target.GetHeight())};
         Constants.mViewMode = static_cast<Uint32>(Mode);
