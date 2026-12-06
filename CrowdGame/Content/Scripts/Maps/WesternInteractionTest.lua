@@ -1,4 +1,4 @@
--- Fixed-prop sandbox: E plays character animations; props never move.
+-- E plays character interactions. Scenery is fixed; test revolvers follow hands.
 -- Isolated flat-floor interaction sandbox, cloned from the western prototype.
 -- The production map and scripts remain unchanged. No terrain or imported props are required.
 -- Facilities and scenery are authored in the map, never recreated or repositioned here.
@@ -10,13 +10,30 @@ local Pick = "Animations/Mixamo/Picking Up Object.masset"
 local Ready = false
 local PlayerAttempted = false
 local PlacementRetry = 0
-local Homes = {"Water", "Neighbour", "Warehouse", "Saloon", "Shop", "Sheriff"}
+local Homes = {"Water", "Neighbour", "Warehouse", "Saloon", "Shop", "Sheriff",
+    "ChairRest", "BenchRest", "SpeechSpeaker", "SpeechAudience1", "SpeechAudience2",
+    "SpeechAudience3", "SpeechAudience4", "Gunslinger"}
 Town.ResidentHomes, Town.ResidentIndices = {}, {}
 for Index, Home in ipairs(Homes) do
     local Name = "NPC_Western_" .. Index
     Town.ResidentHomes[Name], Town.ResidentIndices[Name] = Home, Index
 end
 local Definitions = {
+    {"RevolverRange", "과녁을 향해 계속 사격하기", "Shooting", 12, nil, true},
+    {"QuickDraw", "권총 사격 계속하기", "Shooting", 12, nil, true},
+    {"SpeechPodium", "연단에서 연설하기", "SpeechSpeaker", 24, "Animations/Mixamo/Talking.masset"},
+    {"SpeechAudience1", "연설 듣기 · 박수와 호응", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience2", "연설 듣기 · 박수와 호응", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience3", "연설 듣기 · 박수와 호응", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience4", "연설 듣기 · 박수와 호응", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience5", "연설 듣기 · 박수와 호응", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience6", "연설 듣기 · 박수와 호응", "SpeechAudience", 24, Idle, true},
+    {"Chair01Rest", "마을 의자 1에 앉아 쉬기", "Rest", 6, nil, true},
+    {"Chair02Rest", "마을 의자 2에 앉아 쉬기", "Rest", 6, nil, true},
+    {"Bench01Left", "등받이 벤치 왼쪽에 앉기", "Rest", 6, nil, true},
+    {"Bench01Right", "등받이 벤치 오른쪽에 앉기", "Rest", 6, nil, true},
+    {"Bench02Left", "평벤치 왼쪽에 앉기", "Rest", 6, nil, true},
+    {"Bench02Right", "평벤치 오른쪽에 앉기", "Rest", 6, nil, true},
     {"WaterHelp", "급수 도와주기", "Daily", 4, Inspect},
     {"WaterWipe", "흘린 물 닦기", "Daily", 4, Inspect},
     {"BucketLid", "물통 뚜껑 맞추기", "Daily", 4, Inspect},
@@ -124,6 +141,11 @@ local ClipDurations = {
     ["Head Nod Yes"] = 2.6,
     ["Cards"] = 9.1,
     ["Piano Playing"] = 22.833333333333332,
+    ["Drawing Gun"] = 2,
+    ["Pistol Aim"] = 7.1,
+    ["Shooting Pistol"] = 2.6666666666666665,
+    ["Reloading"] = 3.6666666666666665,
+    ["Lower Pistol"] = 5.366666666666666,
     ["Holding Idle"] = 6,
     ["Writing"] = 5,
     ["Push Start"] = 4.733333333333333,
@@ -171,6 +193,14 @@ local function Clip(Name, Duration, Loop)
         Loop = Loop == true or SustainedClips[Name] == true}
 end
 local ActionProfiles = {
+    RevolverRange = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
+    QuickDraw = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
+    Chair01Rest = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
+    Chair02Rest = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
+    Bench01Left = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
+    Bench01Right = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
+    Bench02Left = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
+    Bench02Right = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
     WaterHelp = {Clip("Arm Gesture", 3.4), Clip("Inspecting", 3.17)},
     WaterWipe = {Clip("Kneeling Inspecting", 4.94), Clip("Picking Up Object", 3.44)},
     BucketLid = {Clip("Inspecting", 3.17)},
@@ -200,14 +230,14 @@ local ActionProfiles = {
     Hat = {Clip("Standing Greeting", 5.1)},
     Boot = {Clip("Check Shoe", 4.7)},
     Handkerchief = {Clip("Picking Up Object", 2.6), Clip("Reaching Out", 4)},
-    Order = {Clip("Stand To Sit", 2.24), Clip("Sitting Talking", 4), Clip("Sit To Stand", 2.27)},
+    Order = {Clip("Sitting Talking", 4), Clip("Sit To Stand", 2.27)},
     Toast = {Clip("Arm Gesture", 2.6), Clip("Drinking", 2.6)},
-    Cards = {Clip("Stand To Sit", 2.6), Clip("Cards", 5), Clip("Sit To Stand", 2.6)},
+    Cards = {Clip("Cards", 5), Clip("Sit To Stand", 2.6)},
     Serve = {Clip("Holding Idle", 6), Clip("Holding Down", 1.9)},
     ClearCups = {Clip("Picking Up Object", 3.44), Clip("Holding Down", 1.9)},
     Menu = {Clip("Writing", 5)},
     WipeTable = {Clip("Inspecting", 2.6)},
-    Piano = {Clip("Stand To Sit", 2.6), Clip("Piano Playing", 6), Clip("Sit To Stand", 2.6)},
+    Piano = {Clip("Piano Playing", 6), Clip("Sit To Stand", 2.6)},
     Door = {Clip("Push Start", 4.74), Clip("Push Stop", 2.6)},
     Cloth = {Clip("Picking Up Object", 2.6), Clip("Inspecting", 2.6)},
     Stock = {Clip("Picking Up Object", 2.6), Clip("Inspecting", 2.6)},
@@ -235,14 +265,14 @@ local ActionProfiles = {
     Pour = {Clip("Watering", 5.6)},
     ReturnBucket = {Clip("Holding Down", 1.9)},
     Delivery = {Clip("Holding Down", 1.9)},
-    Rest = {Clip("Stand To Sit", 2.24), Clip("Sitting Idle", 4, true),
+    Rest = {Clip("Sitting Idle", 4, true),
         Clip("Sit To Stand", 2.27)},
     Supply = {Clip("Picking Up Object", 3.44), Clip("Holding Idle", 6)},
     ReturnCrate = {Clip("Wiping Sweat", 2.64)},
     CrateInspect = {Clip("Inspecting", 3.17)},
     Cart = {Clip("Kneeling Inspecting", 4.94)},
     Drink = {Clip("Drinking", 8.87)},
-    SaloonRest = {Clip("Stand To Sit", 2.24), Clip("Sitting Drinking", 15.2),
+    SaloonRest = {Clip("Sitting Drinking", 15.2),
         Clip("Sit To Stand", 2.27)},
     Bottle = {Clip("Inspecting", 3.17)},
     Sack = {Clip("Picking Up Object", 3.44)},
@@ -252,7 +282,7 @@ local ActionProfiles = {
     TalkA = {Clip("Talking", 10.27)},
     TalkB = {Clip("Head Nod Yes", 2.6)},
 }
-local NpcOnly = {TalkA = true, TalkB = true, PassA = true, PassB = true,
+local NpcOnly = {SpeechPodium = true, TalkA = true, TalkB = true, PassA = true, PassB = true,
     PassExit = true, PassAside = true, PassResume = true}
 
 -- BEGIN TEST ANIMATION COPIES
@@ -281,6 +311,11 @@ local AnimationCopies = {
         ["Animations/Mixamo/Head Nod Yes.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Head Nod Yes.masset",
         ["Animations/Mixamo/Cards.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Cards.masset",
         ["Animations/Mixamo/Piano Playing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Piano Playing.masset",
+        ["Animations/Mixamo/Drawing Gun.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Drawing Gun.masset",
+        ["Animations/Mixamo/Pistol Aim.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Pistol Aim.masset",
+        ["Animations/Mixamo/Shooting Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Shooting Pistol.masset",
+        ["Animations/Mixamo/Reloading.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Reloading.masset",
+        ["Animations/Mixamo/Lower Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Lower Pistol.masset",
         ["Animations/Mixamo/Holding Idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Holding Idle.masset",
         ["Animations/Mixamo/Writing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Writing.masset",
         ["Animations/Mixamo/Push Start.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch02_nonPBR/Mixamo/Push Start.masset",
@@ -349,6 +384,11 @@ local AnimationCopies = {
         ["Animations/Mixamo/Head Nod Yes.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Head Nod Yes.masset",
         ["Animations/Mixamo/Cards.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Cards.masset",
         ["Animations/Mixamo/Piano Playing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Piano Playing.masset",
+        ["Animations/Mixamo/Drawing Gun.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Drawing Gun.masset",
+        ["Animations/Mixamo/Pistol Aim.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Pistol Aim.masset",
+        ["Animations/Mixamo/Shooting Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Shooting Pistol.masset",
+        ["Animations/Mixamo/Reloading.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Reloading.masset",
+        ["Animations/Mixamo/Lower Pistol.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Lower Pistol.masset",
         ["Animations/Mixamo/Holding Idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Holding Idle.masset",
         ["Animations/Mixamo/Writing.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Writing.masset",
         ["Animations/Mixamo/Push Start.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Mixamo/Push Start.masset",
@@ -396,10 +436,15 @@ local AnimationCopies = {
 }
 function Town.AnimationFor(Entry, Animation)
     local Model = Entry and Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
+    if Animation == "Animations/Mixamo/Shooting Pistol.masset" then
+        return "TestScenes/WesternInteractionTest/ShootingAnimationsV1/" .. Model
+            .. "/Mixamo/Shooting Pistol.masset"
+    end
     local Copies = AnimationCopies[Model]
     return Copies and Copies[Animation] or Animation
 end
 -- END TEST ANIMATION COPIES
+
 
 
 -- Public IDs match the named Blackboard keys in StartResidentRoutine.
@@ -455,7 +500,9 @@ function Town.Release(Entry)
     Shared.Game.SetAction(Entry, nil)
     if Job and Job.Facility.User == Entry then
         Job.Facility.User = nil
+        if Job.Facility.Kind == "SpeechSpeaker" then Town.SpeechStartedAt = nil end
     end
+    if Job and Town.Shooting then Town.Shooting.Release(Job) end
     if Job and Town.Social then Town.Social.OnReleased(Entry, Job) end
 end
 
@@ -545,9 +592,58 @@ local function StartedAt(Id)
     return Job and Job.Started
 end
 
+-- All listeners, including a player joining mid-speech, follow the speaker's clock.
+-- These are visual gestures; no recorded voice is played.
+local function SpeechClip(Entry, Clip)
+    local Model = Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
+    return "TestScenes/WesternInteractionTest/SpeechAnimationsV1/" .. Model .. "/" .. Clip .. ".masset"
+end
+
+function Town.SpeechFacing(FacilityRef)
+    local X, Y = 0, 0
+    if FacilityRef.Kind == "Shooting" then
+        -- The shooting clip aims along local +X; speech's -Y offset turns it away.
+        return FacilityRef.Rotation
+    elseif FacilityRef.Kind == "SpeechSpeaker" then
+        for Index = 1, 6 do
+            local Position = Town.Facilities["SpeechAudience" .. Index].Position
+            X, Y = X + Position.x / 6, Y + Position.y / 6
+        end
+    elseif FacilityRef.Kind == "SpeechAudience" then
+        local Position = Town.Facilities.SpeechPodium.Position
+        X, Y = Position.x, Position.y
+    else
+        return FacilityRef.Rotation
+    end
+    local DeltaX, DeltaY = X - FacilityRef.Position.x, Y - FacilityRef.Position.y
+    if DeltaX * DeltaX + DeltaY * DeltaY < 0.0001 then return FacilityRef.Rotation end
+    -- These copied Mixamo models face local -Y. The marker arrow uses +X.
+    return Quat.new(Vector.new(0, 0, 1), math.atan2(DeltaY, DeltaX) + math.pi / 2)
+end
+
+local function SpeechAnimation(Entry, Job)
+    local Speaker = Town.Facilities.SpeechPodium.User
+    local Speaking = Speaker and Speaker.Actor:IsValid() and not Shared.Game.IsDown(Speaker)
+        and Town.Jobs[Speaker.Id] and Town.Jobs[Speaker.Id].Started and Town.SpeechStartedAt
+    if not Speaking then
+        return SpeechClip(Entry, "ActionAdventure/idle"), true, 0
+    end
+    local Elapsed = math.max(0, Town.Clock - Town.SpeechStartedAt)
+    local Within = Elapsed % 24
+    local Phase = Within < 12 and 1 or (Within < 18 and 2 or 3)
+    local SpeakerClips = {"Mixamo/Talking", "Mixamo/Arm Gesture", "Mixamo/Pointing Gesture"}
+    local AudienceClips = {"ActionAdventure/idle", "Mixamo/Clapping", "Mixamo/Arm Gesture"}
+    local Clips = Job.Facility.Kind == "SpeechSpeaker" and SpeakerClips or AudienceClips
+    return SpeechClip(Entry, Clips[Phase]),
+        true, math.floor(Elapsed / 24) * 3 + Phase
+end
+
 function Town.JobAnimation(Entry)
     local Job = Town.Jobs[Entry.Id]
     if not Job then return nil end
+    if Job.Facility.Kind == "SpeechSpeaker" or Job.Facility.Kind == "SpeechAudience" then
+        return SpeechAnimation(Entry, Job)
+    end
     if Town.Social and Job.Social then return Town.Social.Animation(Entry, Job) end
     local Elapsed = Job.Elapsed
     if Job.Facility.Kind == "Talk" and not (Town.Pair and Town.Pair.TalkStart) then
@@ -580,9 +676,11 @@ function Town.Start(Entry)
     -- Align feet to the authored station before playing a contact animation.
     PoseValue.Location = Vector.new(Job.Facility.Position.x, Job.Facility.Position.y,
         Job.Facility.Position.z + 0.9)
-    PoseValue.Rotation = Job.Facility.Rotation or PoseValue.Rotation
+    PoseValue.Rotation = Town.SpeechFacing(Job.Facility) or PoseValue.Rotation
     Entry.Actor:SetActorTransform(PoseValue)
     Shared.Game.SetAction(Entry, "WesternInteraction")
+    if Town.Shooting then Town.Shooting.Start(Job) end
+    if Job.Facility.Kind == "SpeechSpeaker" then Town.SpeechStartedAt = Town.Clock end
     if Town.Social then Town.Social.OnStart(Entry, Job) end
     return Town.JobAnimation(Entry)
 end
@@ -621,6 +719,15 @@ function Town.Advance(Entry, DeltaTime)
         or not Allowed(Entry, Job.Facility) then return nil end
     if Town.Social and Job.Social then return Town.Social.Advance(Entry, Job) end
     local Id, Kind = Job.Facility.Id, Job.Facility.Kind
+    if Kind == "SpeechSpeaker" or Kind == "SpeechAudience" then
+        if Entry.Actor.StopMovement then Entry.Actor:StopMovement() end
+        local Pose = Entry.Actor:GetActorTransform()
+        Pose.Rotation = Town.SpeechFacing(Job.Facility)
+        Entry.Actor:SetActorTransform(Pose)
+        Job.LeaseUntil = Town.Clock + 8
+        Job.Elapsed = Job.Elapsed + DeltaTime
+        return false
+    end
     if Kind == "Queue" then
         if Entry.WesternEvent == "Water" then
             local Next = Town.WaterTarget(Entry)
@@ -654,12 +761,12 @@ function Town.Advance(Entry, DeltaTime)
         if Id == "PassB" and not StartedAt("PassA") then return false end
         if Id == "PassAside" and not Town.Pair.Passed then return false end
     end
-    Job.Elapsed = Job.Elapsed + DeltaTime
-    if Job.FinishAfterSit and Job.Elapsed >= Job.Facility.Phases[1].Duration then
-        local ExitStart = Job.Facility.Duration - Job.Facility.Phases[#Job.Facility.Phases].Duration
-        Job.Elapsed = ExitStart + Job.Elapsed - Job.Facility.Phases[1].Duration
-        Job.FinishAfterSit = nil
+    if Kind == "Shooting" and Town.Shooting then
+        Town.Shooting.Advance(Entry, Job, DeltaTime)
+        Job.LeaseUntil = Town.Clock + 8
+        return false
     end
+    Job.Elapsed = Job.Elapsed + DeltaTime
     if Job.Elapsed >= Job.Facility.Duration then return Complete(Entry, Job) end
     return false
 end
@@ -669,14 +776,9 @@ function Town.Cancel(Entry)
     local Job = Town.Jobs[Entry.Id]
     if not Job or Job.Finishing then return end
     local Phases = Job.Facility.Phases
-    if Job.Started and not Job.Social and Phases and #Phases >= 3
-        and Phases[1].Animation:find("Stand To Sit", 1, true)
+    if Job.Started and not Job.Social and Phases and #Phases >= 2
         and Phases[#Phases].Animation:find("Sit To Stand", 1, true) then
-        if Job.Elapsed < Phases[1].Duration then
-            Job.FinishAfterSit = true
-        else
-            Job.Elapsed = math.max(Job.Elapsed, Job.Facility.Duration - Phases[#Phases].Duration)
-        end
+        Job.Elapsed = math.max(Job.Elapsed, Job.Facility.Duration - Phases[#Phases].Duration)
         Job.Finishing = true
         return
     end
@@ -718,6 +820,14 @@ function Town.Choose(Entry, Home, Step)
     if Entry.WesternEvent == "Water" then return Town.WaterTarget(Entry) end
     if Entry.WesternEvent == "Shift" then return Town.Facilities.Supply end
     local Routes = {
+        Gunslinger = {"RevolverRange", "QuickDraw"},
+        SpeechSpeaker = {"SpeechPodium"},
+        SpeechAudience1 = {"SpeechAudience1"},
+        SpeechAudience2 = {"SpeechAudience2"},
+        SpeechAudience3 = {"SpeechAudience3"},
+        SpeechAudience4 = {"SpeechAudience4"},
+        ChairRest = {"Chair01Rest", "Chair02Rest"},
+        BenchRest = {"Bench01Left", "Bench02Left", "Bench01Right", "Bench02Right"},
         Water = {"Bucket", "Pour", "ReturnBucket", "WaterHelp", "WaterWipe", "BucketLid", "Rest"},
         Neighbour = {"Hat", "Boot", "Handkerchief", "Groom", "Hay", "Reins", "HoldDoor", "AlleyCrate", "PathChoice", "Broom", "HoldSign", "ChickenWait", "CornerParcel"},
         Warehouse = {"Supply", "Delivery", "CrateInspect", "Cart", "Stack", "CratePass", "FixCrate", "Chalk", "WorkBoard", "CartAlign", "Sweep"},
@@ -805,6 +915,7 @@ end
 
 local function Reset()
     EndPair(false)
+    if Town.Shooting then Town.Shooting.Reset() end
     if Town.Social then Town.Social.Reset() end
     for Entry in Shared.Game.Each() do
         Town.Release(Entry)
@@ -896,6 +1007,7 @@ local function ExpireReservations()
 end
 
 local function PlacementsReady()
+    if not Town.Shooting then return false, "서부 사격 구역을 준비하고 있습니다" end
     if not Town.Social then return false, "주민 공동 행동을 준비하고 있습니다" end
     if not World.FindActor("TestFloor") then return false, "TestFloor가 없습니다" end
     for _, Definition in ipairs(Definitions) do
@@ -1014,6 +1126,12 @@ function TestDiagnostics(DeltaTime)
             Lines[#Lines + 1] = "NPC " .. Index .. " | 준비 대기"
         end
     end
+    local Gunner = World.FindActor("NPC_Western_14")
+    local GunnerEntry = Gunner and Shared.Game and Shared.Game.Find(Gunner)
+    local GunnerJob = GunnerEntry and Town.Jobs[GunnerEntry.Id]
+    Lines[#Lines + 1] = "NPC 14 | 총잡이 | " .. (GunnerJob and
+        (GunnerJob.Facility.Id .. (GunnerJob.Facility.Kind == "Shooting"
+            and " · 사격 중" or " · 주민 동작 중")) or "사격 준비")
     UI.SetText("FlatTestDiagnostics", table.concat(Lines, "\n"),
         {AnchorX = 1, AnchorY = 0, AlignX = 1, AlignY = 0, Align = "Left",
             X = -20, Y = 110, Width = 700, Height = 420, Size = 17})
@@ -1022,6 +1140,7 @@ end
 function BeginPlay()
     assert(World.GetNetMode() == "Standalone", "Western town setup currently requires standalone PIE")
     Shared.Western = Town
+    assert(World.SpawnScriptActor("Western Shooting Behaviors", "Scripts/WesternTestShooting.lua"))
     assert(World.SpawnScriptActor("Western Social Behaviors", "Scripts/WesternTestSocial.lua"))
     if World.EnsureHUD then assert(World.EnsureHUD(), "Cannot create the western HUD") end
     assert(World.SpawnScriptActor("Western Game Mode", "Scripts/GameMode.lua"))
@@ -1069,6 +1188,7 @@ local function UpdateTest(DeltaTime)
     end
     if Shared.Round.State ~= "Playing" then return end
     Town.Clock = Town.Clock + DeltaTime
+    if Town.Shooting then Town.Shooting.Update() end
     ExpireReservations()
     UpdatePair()
     if not Town.Previewed and Town.Clock >= Town.NextWater - 5 then
@@ -1121,5 +1241,6 @@ function Tick(DeltaTime)
 end
 
 function EndPlay()
+    if Town.Shooting then Town.Shooting.Reset() end
     Shared.Western = nil
 end
