@@ -102,6 +102,8 @@ namespace Engine {
 		// 현재 위치에서 아래로 SweepDistance만큼 캡슐을 쓸어 바닥을 찾고, 가장자리에 걸리면 중심 라인 트레이스로 다시 확인
 		Engine::FFindFloorResult FindFloor(float SweepDistance) const;
 		bool IsWithinEdgeTolerance(const FVector& CapsuleLocation, const FVector& ImpactPoint) const;
+		// 스윕이 모서리에 닿으면 접촉 법선이 기울어지므로, 닿은 점 바로 안쪽 면을 위에서 트레이스해 면 자체의 법선을 구함
+		FVector FindSurfaceNormal(const FVector& CapsuleLocation, const FVector& ImpactPoint, const FVector& ContactNormal) const;
 		// 걷기 불가 면에 막힌 수평 이동을 위로-앞으로-아래로 나눠 턱을 넘고, 실패하면 원위치로 되돌림
 		bool StepUp(const FVector& Delta, const Engine::FHitResult& Hit, const FQuat& Rotation);
 

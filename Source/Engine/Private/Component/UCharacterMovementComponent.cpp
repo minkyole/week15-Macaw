@@ -28,6 +28,17 @@ namespace Engine {
 		constexpr float FloorLineTraceRadius{0.005f};
 		constexpr float DegreesToRadians{3.14159265358979f / 180.0f};
 
+		// 이동하는 캐릭터 자신과 같은 액터의 다른 바디는 바닥·면 쿼리에서 뺍니다.
+		PhysicsRuntime::FIgnoreBodyPredicate MakeIgnoreOwnActor(const Engine::UPrimitiveComponent* Primitive) {
+			const Engine::AActor* Owner{Primitive != nullptr ? Primitive->GetOwner() : nullptr};
+
+			return [Primitive, Owner](const PhysicsRuntime::FBodyInstance& Body) {
+				const Engine::UPrimitiveComponent* Component{Body.GetOwnerComponent()};
+
+				return Component == Primitive || (Component != nullptr && Owner != nullptr && Component->GetOwner() == Owner);
+			};
+		}
+
 		FVector MakeFloorMoveDelta(const FVector& HorizontalDelta, const FVector& FloorNormal) {
 			if (FloorNormal.z <= 0.0001f) {
 				return HorizontalDelta;
@@ -433,12 +444,7 @@ namespace Engine {
 			return Result;
 		}
 
-		const Engine::AActor* Owner{Primitive->GetOwner()};
-		const PhysicsRuntime::FIgnoreBodyPredicate IgnoreOwnActor{[Primitive, Owner](const PhysicsRuntime::FBodyInstance& Body) {
-			const Engine::UPrimitiveComponent* Component{Body.GetOwnerComponent()};
-
-			return Component == Primitive || (Component != nullptr && Owner != nullptr && Component->GetOwner() == Owner);
-		}};
+		const PhysicsRuntime::FIgnoreBodyPredicate IgnoreOwnActor{MakeIgnoreOwnActor(Primitive)};
 		const FVector Location{Primitive->GetTransform().mLocation};
 		PhysicsRuntime::FBodySweepHit SweepHit{};
 
@@ -453,9 +459,20 @@ namespace Engine {
 		Result.mNormal = SweepHit.mImpactNormal;
 
 		const FVector HitLocation{Location.x, Location.y, Location.z - Result.mFloorDist};
-		if (SweepHit.mImpactNormal.z >= mWalkableFloorZ && (SweepHit.mStartPenetrating || IsWithinEdgeTolerance(HitLocation, SweepHit.mImpactPoint))) {
+		const bool WithinEdge{SweepHit.mStartPenetrating || IsWithinEdgeTolerance(HitLocation, SweepHit.mImpactPoint)};
+		if (WithinEdge && SweepHit.mImpactNormal.z >= mWalkableFloorZ) {
 			Result.mWalkableFloor = true;
 			return Result;
+		}
+
+		// 계단 모서리에 걸쳐 서 있으면 접촉 법선은 기울어도 디딘 면은 평평합니다. 면 법선으로 다시 판정합니다.
+		if (WithinEdge && !SweepHit.mStartPenetrating) {
+			const FVector SurfaceNormal{FindSurfaceNormal(HitLocation, SweepHit.mImpactPoint, SweepHit.mImpactNormal)};
+			if (SurfaceNormal.z >= mWalkableFloorZ) {
+				Result.mWalkableFloor = true;
+				Result.mNormal = SurfaceNormal;
+				return Result;
+			}
 		}
 
 		// 스윕이 턱 모서리나 옆면에 먼저 닿으면 법선이 기울어 걷기 불가로 나옵니다.
@@ -485,6 +502,31 @@ namespace Engine {
 		}
 
 		return Result;
+	}
+
+	FVector UCharacterMovementComponent::FindSurfaceNormal(const FVector& CapsuleLocation, const FVector& ImpactPoint, const FVector& ContactNormal) const {
+		// 우리 스윕은 접촉 법선만 돌려주어 계단 모서리에서는 캡슐 쪽으로 기울어집니다(언리얼은 면 법선 ImpactNormal을 따로 줍니다).
+		// 닿은 점에서 캡슐 반대쪽으로 1 cm 들어간 곳을 5 cm 위에서 아래로 트레이스해 그 면의 법선을 얻습니다.
+		const Engine::UPrimitiveComponent* Primitive{GetUpdatedPrimitive()};
+		const Engine::UWorld* World{GetWorld()};
+		const PhysicsRuntime::FPhysicsScene* PhysicsScene{World != nullptr ? World->GetPhysicsScene() : nullptr};
+		FVector Outward{ImpactPoint.x - CapsuleLocation.x, ImpactPoint.y - CapsuleLocation.y, 0.0f};
+		const float OutwardLength{Outward.Length()};
+
+		if (Primitive == nullptr || PhysicsScene == nullptr || OutwardLength < 0.0001f) {
+			return ContactNormal;
+		}
+
+		Outward = Outward / OutwardLength;
+		const FVector Start{ImpactPoint + Outward * 0.01f + FVector{0.0f, 0.0f, 0.05f}};
+		PhysicsRuntime::FBodySweepHit SurfaceHit{};
+
+		if (!PhysicsScene->SweepSphere(Start, {0.0f, 0.0f, -0.1f}, Core::FLength::FromBase(FloorLineTraceRadius), SurfaceHit, MakeIgnoreOwnActor(Primitive)) || SurfaceHit.mStartPenetrating) {
+			return ContactNormal;
+		}
+
+		// 닿은 높이가 원래 접촉점과 2 cm 넘게 다르면 다른 면이므로 쓰지 않습니다.
+		return std::abs(SurfaceHit.mImpactPoint.z - ImpactPoint.z) <= 0.02f ? SurfaceHit.mImpactNormal : ContactNormal;
 	}
 
 	bool UCharacterMovementComponent::StepUp(const FVector& Delta, const Engine::FHitResult& Hit, const FQuat& Rotation) {
@@ -571,8 +613,10 @@ namespace Engine {
 				return RevertMove();
 			}
 
-			if (DownHit.mImpactNormal.z < mWalkableFloorZ) {
-				if (Delta.Dot(DownHit.mImpactNormal) < 0.0f || DownHit.mLocation.z > OldLocation.z) {
+			// 계단 윗면 모서리에 내려 디디면 접촉 법선이 기울어 있으므로 면 법선으로 판정합니다(언리얼 IsWalkable은 ImpactNormal 사용).
+			const FVector DownSurfaceNormal{FindSurfaceNormal(DownHit.mLocation, DownHit.mImpactPoint, DownHit.mImpactNormal)};
+			if (DownSurfaceNormal.z < mWalkableFloorZ) {
+				if (Delta.Dot(DownSurfaceNormal) < 0.0f || DownHit.mLocation.z > OldLocation.z) {
 					return RevertMove();
 				}
 			}
