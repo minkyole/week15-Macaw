@@ -41,8 +41,7 @@ local function Initialize()
         SpeechFacilityId = Home
     elseif Home == "GunfightA" or Home == "GunfightB" then
         GunfightFacilityId = Home
-    end
-    if not GunfightFacilityId then
+    else
         Tree = Tree or assert(Actor:StartPatrolStateTree(
             Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0)))
         assert(Tree:StartResidentRoutine(), "Cannot start resident StateTree")
@@ -124,6 +123,12 @@ local function UpdateResident(DeltaTime)
         LastAnimation, LastPhase, LastLoop = nil, nil, nil
         if Tree then Tree:SetPatrolPaused(false) end
     end
+    if SpeechFacilityId then
+        if Shared.Round.State ~= "Playing" or Town.Clock < NextAttempt then return end
+        local Animation, Loop, Phase = Town.UpdateFixedSpeechResident(Entry, SpeechFacilityId, DeltaTime)
+        if Animation then Play(Animation, Loop, Phase) end
+        return
+    end
     if GunfightFacilityId then
         if Shared.Round.State ~= "Playing" or Town.Clock < NextAttempt then return end
         local Animation, Loop, Phase = Town.UpdateFixedGunfightResident(Entry, GunfightFacilityId, DeltaTime)
@@ -181,7 +186,7 @@ local function UpdateResident(DeltaTime)
             -- A previous interrupt must not cancel the destination selected now.
             Tree:SetBlackboardBoolean(Keys.Interrupted, false)
             NextAttempt = Town.Clock + 0.5
-            local Specific = SpeechFacilityId or Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
+            local Specific = Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
                 or Entry.WesternSocial or Entry.WesternRecovery
                 or (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1])
             if Specific then
