@@ -102,7 +102,7 @@ namespace Renderer {
          * @param[in] Candidates nullptr가 아니면 장면 전체 대신 이 장면 배열 위치(오름차순)만 검사합니다.
          * @return 패스에 필요한 기본 파이프라인을 준비하면 true입니다.
          */
-        bool BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives, Renderer::EShadowCasterMobility CasterMobility = Renderer::EShadowCasterMobility::All, const Core::TArray<Index_t>* Candidates = nullptr);
+        bool BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives, Renderer::EShadowCasterMobility CasterMobility = Renderer::EShadowCasterMobility::All, const Core::TArray<Index_t>* Candidates = nullptr, bool CandidatesCulled = false);
 
     protected:
         /**

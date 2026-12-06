@@ -81,6 +81,13 @@ namespace RenderCore {
          *          정적 캐스터가 적은 장면은 블록 복사 비용이 더 커서 나누지 않고 매 프레임 모두 그립니다.
          */
         bool mThrottleFarCascades{true};
+
+        bool mDynamicCasterLod{true};
+        bool mCullEmptyDynamicFaces{true};
+        bool mScaleBakedLocalMaps{};
+        bool mScaleBakedCsm{};
+        bool mCompactAtlas{true};
+        bool mMergeDepthSections{true};
     };
 
 }

@@ -11,6 +11,7 @@
 #include "FMeshPass.h"
 #include "FScene.h"
 #include "FScenePrimitive.h"
+#include "Asset/UStaticMesh.h"
 #include "Engine/FStaticLightmap.h"
 #include "FViewVisibility.h"
 #include "FLandscapeViewLods.h"
@@ -42,11 +43,100 @@ namespace Renderer {
          * @brief Direct3D 11에서 지원하는 그림자 아틀라스 한 변의 최대 픽셀 수입니다.
          */
         constexpr Uint32 AtlasSize{D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION};
+        constexpr Uint32 CompactAtlasSize{8192};
+        const Core::TStaticArray<FVector, 6> CubeDirections{{{1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}}};
 
         /**
          * @brief 그림자 타일의 각 가장자리에 확보하는 보호 픽셀 수입니다.
          */
         constexpr Uint32 Guard{4};
+
+        FVector LightUp(const FVector& Direction);
+
+        bool IsLocalShadowFaceInView(const Engine::FSceneView& View, const Engine::FLightSceneProxy& Light, const FVector& Direction, Core::FAngle FieldOfView) {
+            const float Range{Light.mAttenuationRadius.GetBase()};
+            const FVector Right{LightUp(Direction).Cross(Direction).Normalized()};
+            const FVector Up{Direction.Cross(Right)};
+            const FVector End{Light.mPosition + Direction * Range};
+            const float Extent{Range * Core::Math::Tan(FieldOfView * 0.5f)};
+            const Core::TStaticArray<FVector, 5> Corners{{Light.mPosition, End + (Right + Up) * Extent, End + (Right - Up) * Extent, End - (Right - Up) * Extent, End - (Right + Up) * Extent}};
+            Uint32 Outside{63u};
+
+            for (const FVector& Corner : Corners) {
+                const FVector4 Clip{FVector4{Corner, 1.0f} * View.mViewProjection};
+                const float Limit{Clip.w + std::abs(Clip.w) * 0.12f};
+                Outside &= (Clip.x < -Limit ? 1u : 0u) | (Clip.x > Limit ? 2u : 0u) | (Clip.y < -Limit ? 4u : 0u) | (Clip.y > Limit ? 8u : 0u) | (Clip.z < 0.0f ? 16u : 0u) | (Clip.z > Clip.w ? 32u : 0u);
+
+                if (Outside == 0) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        Uint32 SelectLocalShadowResolution(const Engine::FSceneView& View, const Engine::FLightSceneProxy& Light, Uint32 Requested, Uint32 Previous) {
+            const float Radius{Light.mAttenuationRadius.GetBase()};
+            const float Distance{(View.mLocation - Light.mPosition).Length()};
+            const float NearLimit{std::min(Radius * 0.65f, (7.0_m).GetBase())};
+            if (Distance <= NearLimit * (Previous == Requested ? 1.15f : 1.0f)) {
+                return Requested;
+            }
+
+            const float Brightness{Light.mIntensity * std::max({Light.mColor.x, Light.mColor.y, Light.mColor.z})};
+            const float IntensityWeight{std::sqrt(std::clamp(Brightness, 0.125f, 1.0f))};
+            const float ScreenRadius{View.mProjection(1, 1) * 0.5f * View.mSize.y * Radius / (View.mOrthographic ? 1.0f : std::max((1.0_m).GetBase(), Distance - Radius))};
+            const float Importance{ScreenRadius * IntensityWeight};
+            const float LargeThreshold{Previous >= 512u ? 425.0f : 500.0f};
+            const float MediumThreshold{Previous >= 256u ? 85.0f : 100.0f};
+            const Uint32 Limit{Importance >= LargeThreshold ? 512u : Importance >= MediumThreshold ? 256u : 128u};
+            return std::min(Requested, Limit);
+        }
+
+        Index_t SelectDynamicCasterLod(const FScenePrimitive& Primitive, const Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family, const FGpuShadow& Map, const FVector& LightPosition, Uint32 Resolution, Index_t Face, Index_t PreviousLod) {
+            const auto& View{Family.mView};
+            const FBox& Bounds{Primitive.mProxy->mBounds};
+            const FVector Center{(Bounds.mMinimum + Bounds.mMaximum) * 0.5f};
+            const float Radius{(Bounds.mMaximum - Bounds.mMinimum).Length() * 0.5f};
+            const float Distance{std::max((Center - View.mLocation).Length() - Radius, (0.01_m).GetBase())};
+            const bool MatchSurface{!View.mOrthographic && Distance < (7.0_m).GetBase()};
+
+            const FMatrix& World{Primitive.mObjectConstants.mWorld};
+            const float Scale{std::sqrt(std::max({FVector{World(0, 0), World(0, 1), World(0, 2)}.LengthSquared(), FVector{World(1, 0), World(1, 1), World(1, 2)}.LengthSquared(), FVector{World(2, 0), World(2, 1), World(2, 2)}.LengthSquared()}))};
+            const float ViewProjectionScale{View.mProjection(1, 1) * 0.5f * View.mSize.y};
+            const float SurfacePixelsPerUnit{ViewProjectionScale / (View.mOrthographic ? 1.0f : Distance)};
+            const float SurfaceError{Asset::GetMeshLodPreset(Mesh.GetLodGroup()).mPixelError};
+            const bool LocalLight{Map.mSoftness.z > 0.0f};
+            const float LightDepth{LocalLight ? std::max(Map.mSoftness.z, (FVector4{Center, 1.0f} * Map.mViewProjection).w - Radius) : 1.0f};
+            const float TexelsPerUnit{Map.mSoftness.y * static_cast<float>(Resolution) / LightDepth};
+            float ScreenDistance{LocalLight ? Distance : std::min(Distance, std::max(Map.mCascade.x, (7.0_m).GetBase()))};
+            float Magnification{1.0f};
+
+            if (LocalLight) {
+                const FVector LightToCaster{Center - LightPosition};
+                const float LightDistance{std::max(LightToCaster.Length(), Map.mSoftness.z)};
+                const FVector ShadowDirection{LightToCaster / LightDistance};
+                const float ReceiverDepth{std::clamp((View.mLocation - LightPosition).Dot(ShadowDirection), LightDistance, std::max(LightDistance, Map.mSoftness.w))};
+                Magnification = ReceiverDepth / LightDistance;
+                const float ReceiverDistance{(LightPosition + ShadowDirection * ReceiverDepth - View.mLocation).Length() - Radius * Magnification};
+                ScreenDistance = std::min(Distance, std::max(ReceiverDistance, (1.0_m).GetBase()));
+            }
+
+            const float PixelsPerUnit{ViewProjectionScale * Magnification / (View.mOrthographic ? 1.0f : ScreenDistance)};
+            const float ScreenBudget{LocalLight ? 4.0f : Face == 0 ? 2.0f : 3.0f};
+            const float TexelBudget{LocalLight ? 2.0f : Face == 0 ? 1.0f : 1.5f};
+            const float ErrorScale{Scale * std::max(PixelsPerUnit / ScreenBudget, TexelsPerUnit / TexelBudget)};
+
+            for (Index_t Lod{Mesh.GetLodCount() - 1}; Lod > 0; --Lod) {
+                const float Threshold{PreviousLod != InvalidIndex && Lod > PreviousLod ? 0.8f : 1.0f};
+                const float Error{Mesh.GetLodError(Lod)};
+                if (Error * Scale * SurfacePixelsPerUnit <= SurfaceError || (!MatchSurface && Error * ErrorScale <= Threshold)) {
+                    return Lod;
+                }
+            }
+
+            return 0;
+        }
 
         /**
          * @brief 그림자 아틀라스 미리보기 패스의 내장 HLSL 소스입니다.
@@ -386,14 +476,26 @@ namespace Renderer {
      * @brief 그림자 아틀라스·미리보기·셰이더·버퍼·깊이 상태를 필요할 때 생성합니다.
      */
     bool Renderer::FShadowResources::CreateResources(ID3D11Device* Device) {
-        if (mAtlas != nullptr && mPreview != nullptr && mSampler != nullptr && mViewBuffer.IsCreated() && mPreviewDepthState != nullptr && mPreviewVertexShader != nullptr && mPreviewPixelShader != nullptr) {
+        const bool ResourcesReady{mPreview != nullptr && mSampler != nullptr && mViewBuffer.IsCreated() && mPreviewDepthState != nullptr && mPreviewVertexShader != nullptr && mPreviewPixelShader != nullptr};
+        if (ResourcesReady && mAtlas != nullptr && mAtlas->GetSizeX() == mAtlasSize) {
             return true;
         }
 
         auto Atlas{CoreUObject::NewObject<Asset::UTexture2D>()};
+        if (!Atlas->Configure(mAtlasSize, mAtlasSize, Asset::ETextureFormat::D24S8, Asset::ETextureUsage::DepthStencil | Asset::ETextureUsage::ShaderResource) || !Atlas->CreateResources(Device)) {
+            return false;
+        }
+
+        if (ResourcesReady) {
+            mAtlas = std::move(Atlas);
+            mTileCache.Clear();
+            mPreviewDirty = true;
+            return true;
+        }
+
         auto Preview{CoreUObject::NewObject<Asset::UTexture2D>()};
 
-        if (!Atlas->Configure(AtlasSize, AtlasSize, Asset::ETextureFormat::D24S8, Asset::ETextureUsage::DepthStencil | Asset::ETextureUsage::ShaderResource) || !Atlas->CreateResources(Device) || !Preview->Configure(2048, 2048, Asset::ETextureFormat::RGBA8, Asset::ETextureUsage::RenderTarget | Asset::ETextureUsage::ShaderResource) || !Preview->CreateResources(Device)) {
+        if (!Preview->Configure(2048, 2048, Asset::ETextureFormat::RGBA8, Asset::ETextureUsage::RenderTarget | Asset::ETextureUsage::ShaderResource) || !Preview->CreateResources(Device)) {
             return false;
         }
 
@@ -444,6 +546,11 @@ namespace Renderer {
      */
     void Renderer::FShadowResources::Build(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, RenderCore::FRenderStats& Stats) {
         mAllocator.Reset();
+        mAtlasNeedsCapacity = false;
+        Stats.mShadowAllocatedBytes = 0;
+        Stats.mShadowDroppedLights = 0;
+        Stats.mShadowReducedLights = 0;
+        Stats.mShadowSkippedLights = 0;
         mMaps.clear();
         mTileDepths.clear();
         mTiles.clear();
@@ -614,41 +721,69 @@ namespace Renderer {
                 continue;
             }
             const Uint32 Requested{std::bit_ceil(static_cast<Uint32>(std::clamp(Light.mShadowResolution * Light.mShadowResolutionScale, 64.0f, 8192.0f)))};
-            Uint32 Size{Requested};
-            Core::TArray<Renderer::FShadowAtlasBlock> Blocks{};
+            const Core::FAngle FieldOfView{CubeShadow ? 90_deg : std::clamp(Light.mOuterConeAngle * 2.0f, 1_deg, 179_deg)};
+            const bool ScaleMaps{DynamicCastersOnly && (Directional ? mSettings.mScaleBakedCsm : mSettings.mScaleBakedLocalMaps)};
+            Uint32 Desired{Requested};
+            if (ScaleMaps && !Directional) {
+                FLightCasters& Casters{mLightCasters[Light.mId]};
+                Desired = SelectLocalShadowResolution(View, Light, Requested, Casters.mDynamicResolution);
+                Casters.mDynamicResolution = Desired;
+                Casters.mLastFrame = mFrameNumber;
+            }
+            Uint32 Size{Desired};
+            Core::TStaticArray<Renderer::FShadowAtlasBlock, 14> Blocks{};
+            Core::TStaticArray<bool, 14> ActiveFaces{};
+            bool HasFace{};
+            for (Index_t Face{}; Face < Count; ++Face) {
+                const FVector& Direction{CubeShadow ? CubeDirections[Face] : Light.mDirection};
+                ActiveFaces[Face] = Directional || !mSettings.mCullEmptyDynamicFaces || IsLocalShadowFaceInView(View, Light, Direction, FieldOfView);
+                HasFace |= ActiveFaces[Face];
+            }
+
+            if (!HasFace) {
+                ++Stats.mShadowSkippedLights;
+                continue;
+            }
+
             // 모든 면이 들어가지 않으면 이 광원의 할당을 되돌립니다. 할당기 전체를 복사하지 않고 바뀐 노드만 되돌립니다.
             const Renderer::FShadowAtlasAllocator::FCheckpoint Saved{mAllocator.Checkpoint()};
+            bool Allocated{};
 
             while (Size >= 64) {
                 mAllocator.Rollback(Saved);
-
-                Blocks.clear();
+                Allocated = true;
 
                 for (Index_t Face{}; Face < Count; ++Face) {
-                    const auto Block{mAllocator.Allocate(Size)};
-
-                    if (!Block.has_value()) {
-                        break;
+                    if (!ActiveFaces[Face]) {
+                        continue;
                     }
 
-                    Blocks.push_back(*Block);
+                    const Uint32 FaceSize{ScaleMaps && Directional ? std::max(64u, Size >> std::min<Index_t>(Face, 2)) : Size};
+                    const auto Block{mAllocator.Allocate(FaceSize)};
+
+                    if (!Block.has_value()) {
+                        Allocated = false;
+                        break;
+                    }
+                    Blocks[Face] = *Block;
                 }
 
-                if (Blocks.size() == Count) {
+                if (Allocated) {
                     break;
                 }
 
                 Size /= 2;
             }
 
-            if (Blocks.size() != Count) {
+            mAtlasNeedsCapacity |= Size < Desired;
+            if (!Allocated) {
                 mAllocator.Rollback(Saved);
                 ++Stats.mShadowDroppedLights;
 
                 continue;
             }
 
-            Stats.mShadowReducedLights += Size < Requested;
+            Stats.mShadowReducedLights += Size < Desired;
             HasDirectional = HasDirectional || Light.mType == Engine::ELightType::Directional;
             mLightRanges[LightIndex] = {static_cast<Uint32>(mMaps.size()) + 1, Count};
 
@@ -666,11 +801,18 @@ namespace Renderer {
 
             for (Index_t Face{}; Face < Count; ++Face) {
                 const Renderer::FShadowAtlasBlock& Block{Blocks[Face]};
+                if (!ActiveFaces[Face]) {
+                    mMaps.emplace_back();
+                    mTileDepths.emplace_back();
+                    mTiles.push_back({Light.mId, {}, Face, 0});
+                    continue;
+                }
+
                 const Uint32 Resolution{Block.mSize - Guard * 2};
                 Renderer::FGpuShadow Map{};
-                Map.mAtlasRectangle = {static_cast<float>(Block.mX + Guard) / AtlasSize, static_cast<float>(Block.mY + Guard) / AtlasSize, static_cast<float>(Resolution) / AtlasSize, static_cast<float>(Resolution) / AtlasSize};
+                Map.mAtlasRectangle = {static_cast<float>(Block.mX + Guard) / mAtlasSize, static_cast<float>(Block.mY + Guard) / mAtlasSize, static_cast<float>(Resolution) / mAtlasSize, static_cast<float>(Resolution) / mAtlasSize};
                 Map.mSharpen = Light.mShadowSharpen;
-                Map.mInverseAtlasSize = 1.0f / AtlasSize;
+                Map.mInverseAtlasSize = 1.0f / mAtlasSize;
 
                 FTileDepth Tile{Block, BiasPreset, SlopeBiasPreset};
                 Tile.mDynamicCastersOnly = DynamicCastersOnly;
@@ -710,10 +852,8 @@ namespace Renderer {
                         }
                     }
                 } else {
-                    const Core::TStaticArray<FVector, 6> Directions{{{1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}}};
-                    const FVector Direction{CubeShadow ? Directions[Face] : Light.mDirection};
+                    const FVector Direction{CubeShadow ? CubeDirections[Face] : Light.mDirection};
                     const Core::FLength NearPlane{std::min(0.05_m, Light.mAttenuationRadius * 0.01f)};
-                    const Core::FAngle FieldOfView{CubeShadow ? 90_deg : std::clamp(Light.mOuterConeAngle * 2.0f, 1_deg, 179_deg)};
 
                     Map.mViewProjection = FMatrix::LookTo(Light.mPosition, Direction, LightUp(Direction)) * FMatrix::Perspective(FieldOfView, 1.0f, NearPlane, Light.mAttenuationRadius);
                     Tile.mLightPosition = Light.mPosition;
@@ -723,13 +863,17 @@ namespace Renderer {
 
                 mMaps.push_back(Map);
                 mTileDepths.push_back(std::move(Tile));
-                mTiles.push_back({Light.mId, {static_cast<float>(Block.mX) / AtlasSize, static_cast<float>(Block.mY) / AtlasSize, static_cast<float>(Block.mSize) / AtlasSize, static_cast<float>(Block.mSize) / AtlasSize}, Face, Resolution});
+                mTiles.push_back({Light.mId, {static_cast<float>(Block.mX) / mAtlasSize, static_cast<float>(Block.mY) / mAtlasSize, static_cast<float>(Block.mSize) / mAtlasSize, static_cast<float>(Block.mSize) / mAtlasSize}, Face, Resolution});
 
                 Stats.mShadowAllocatedBytes += static_cast<std::size_t>(Block.mSize) * Block.mSize * 4;
             }
 
             if (AutomaticBias) {
                 for (Index_t Index{FirstMap}; Index < mMaps.size(); ++Index) {
+                    if (!HasTileDepth(Index)) {
+                        continue;
+                    }
+
                     const Renderer::FGpuShadow& Map{mMaps[Index]};
                     FTileDepth& Tile{mTileDepths[Index]};
                     Tile.mBiasPreset = SelectDepthBiasPreset(Map, mTiles[Index].mResolution);
@@ -758,8 +902,19 @@ namespace Renderer {
     /**
      * @brief 현재 뷰에 필요한 광원별 그림자 타일과 행렬을 구성하고 샘플링 정보를 업로드합니다.
      */
-    bool Renderer::FShadowResources::Prepare(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, const RenderCore::FShadowSettings& Settings, RenderCore::FRenderStats& Stats) {
+    bool Renderer::FShadowResources::Prepare(ID3D11Device* Device, ID3D11DeviceContext* Context, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, const RenderCore::FShadowSettings& Settings, RenderCore::FRenderStats& Stats, bool MeshLodEnabled) {
         Unbind(Context);
+
+        if (mSettings.mCompactAtlas != Settings.mCompactAtlas) {
+            mAtlasSize = Settings.mCompactAtlas ? CompactAtlasSize : AtlasSize;
+            mAllocator = Renderer::FShadowAtlasAllocator{mAtlasSize};
+        }
+
+        if (mSceneIdentity != Scene.GetIdentity()) {
+            mSceneIdentity = Scene.GetIdentity();
+            mCasterSignatures.clear();
+            mLightCasters.clear();
+        }
 
         mSettings = Settings;
         mEnabled = false;
@@ -812,6 +967,11 @@ namespace Renderer {
 
         if (SupportsShadows && Family.mShowFlags.mShadows && Family.mShowFlags.mPrimitives) {
             Build(Scene, Family, Visibility, Stats);
+            if (mAtlasNeedsCapacity && mAtlasSize < AtlasSize) {
+                mAtlasSize = AtlasSize;
+                mAllocator = Renderer::FShadowAtlasAllocator{mAtlasSize};
+                Build(Scene, Family, Visibility, Stats);
+            }
         }
 
         if (mMaps.empty()) {
@@ -820,7 +980,16 @@ namespace Renderer {
             return true;
         }
 
-        if (!CreateResources(Device) || !Upload(Device, Context)) {
+        const bool ResourcesCreated{CreateResources(Device)};
+        if (ResourcesCreated) {
+            mCasterRevision = Scene.GetCasterRevision();
+            UpdateCasterSignatures(Scene, Family, MeshLodEnabled);
+            Stats.mShadowMaps = static_cast<Uint32>(std::ranges::count_if(mMaps, [](const FGpuShadow& Map) {
+                return Map.mAtlasRectangle.z > 0.0f;
+            }));
+        }
+
+        if (!ResourcesCreated || !Upload(Device, Context)) {
             mMaps.clear();
             mTileDepths.clear();
             mTiles.clear();
@@ -835,10 +1004,6 @@ namespace Renderer {
         for (const FCascadeCache& Cached : mCascadeCache) {
             Stats.mShadowAtlasBytes += Cached.mDepth != nullptr ? Cached.mDepth->GetResourceBytes() : 0;
         }
-        mSceneIdentity = Scene.GetIdentity();
-        mCasterRevision = Scene.GetCasterRevision();
-        UpdateCasterSignatures(Scene);
-
         return true;
     }
 
@@ -910,7 +1075,7 @@ namespace Renderer {
         std::sort(Candidates.begin(), Candidates.end());
     }
 
-    void Renderer::FShadowResources::UpdateCasterSignatures(const Renderer::FScene& Scene) {
+    void Renderer::FShadowResources::UpdateCasterSignatures(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, bool MeshLodEnabled) {
         static Core::FStat Rebuilds{"shadow", "Caster hash rebuilt lights"};
         static Core::FStat StaticRebuilds{"shadow", "Static caster candidates rebuilt lights"};
         const auto& Primitives{Scene.GetPrimitives()};
@@ -928,7 +1093,24 @@ namespace Renderer {
                 ++End;
             }
 
-            if (mTileDepths[First].mDirectionalCull.has_value()) {
+            Index_t FirstActive{First};
+            while (FirstActive < End && !HasTileDepth(FirstActive)) {
+                ++FirstActive;
+            }
+
+            if (FirstActive == End) {
+                First = End;
+                continue;
+            }
+
+            const FTileDepth& FirstTile{mTileDepths[FirstActive]};
+            if (FirstTile.mDirectionalCull.has_value()) {
+                if (FirstTile.mDynamicCastersOnly && (mSettings.mDynamicCasterLod || mSettings.mCullEmptyDynamicFaces)) {
+                    for (Index_t Index{First}; Index < End; ++Index) {
+                        UpdateTileCasters(Index, Scene, Family, Scene.GetDynamicDirectionalCasters(), MeshLodEnabled);
+                    }
+                }
+
                 First = End;
 
                 continue;
@@ -937,12 +1119,12 @@ namespace Renderer {
             // 광원 구 밖의 캐스터는 어느 면에도 들어갈 수 없으므로 후보에서 뺍니다.
             // 정적 캐스터는 배치나 광원 구가 바뀔 때만 장면을 훑고, 지형은 지형 배치나 광원 구가 바뀔 때만 지형 목록을 훑습니다.
             // 위치나 포즈가 실제로 바뀌는 나머지 움직이는 캐스터만 매 프레임 그 목록에서 고릅니다.
-            const FVector& Center{mTileDepths[First].mLightPosition};
-            const float Radius{mTileDepths[First].mLightRadius};
+            const FVector& Center{FirstTile.mLightPosition};
+            const float Radius{FirstTile.mLightRadius};
             FLightCasters& Casters{mLightCasters[mTiles[First].mLightId]};
             Casters.mLastFrame = mFrameNumber;
 
-            const bool DynamicCastersOnly{mTileDepths[First].mDynamicCastersOnly};
+            const bool DynamicCastersOnly{FirstTile.mDynamicCastersOnly};
             const bool SphereChanged{!(Casters.mCenter == Center) || Casters.mRadius != Radius};
 
             if (DynamicCastersOnly) {
@@ -994,52 +1176,14 @@ namespace Renderer {
                 std::merge(Casters.mStatic.begin(), Casters.mStatic.end(), DynamicCandidates.begin(), DynamicCandidates.end(), Casters.mAll.begin());
             }
 
-            bool Reused{true};
-
+            bool Rebuilt{};
             for (Index_t Index{First}; Index < End; ++Index) {
-                const auto Found{mCasterSignatures.find(MakeTileKey(Index))};
-                const bool Current{Found != mCasterSignatures.end() && Found->second.mSceneCasters == mCasterRevision && Found->second.mViewProjection == mMaps[Index].mViewProjection && Found->second.mDynamicCastersOnly == DynamicCastersOnly};
-
-                if (!Current) {
-                    Reused = false;
-
-                    break;
+                if (HasTileDepth(Index)) {
+                    Rebuilt |= UpdateTileCasters(Index, Scene, Family, Casters.mAll, MeshLodEnabled);
                 }
-
-                mTileDepths[Index].mCasterSignature = Found->second.mSignature;
             }
-
-            if (Reused) {
-                First = End;
-
-                continue;
-            }
-
-            Rebuilds.Add();
-
-            for (Index_t Index{First}; Index < End; ++Index) {
-                const FMatrix& ViewProjection{mMaps[Index].mViewProjection};
-                const Renderer::FViewFrustum Frustum{ViewProjection};
-                Uint64 Sum{};
-                Uint64 Count{};
-
-                // 깊이 패스와 같은 절두체 검사를 써서, 실제로 그려지는 캐스터 집합과 해시 대상이 같게 합니다.
-                // 합은 순서와 무관하므로 장면 배열 순서가 바뀌어도(제거 시 swap) 해시가 같습니다.
-                for (const Index_t Candidate : Casters.mAll) {
-                    const Renderer::FScenePrimitive& Primitive{Primitives[Candidate]};
-
-                    if (!Frustum.Intersects(Primitive.mProxy->mBounds)) {
-                        continue;
-                    }
-
-                    const Uint64 Identity{static_cast<Uint64>(Core::FGuidHash{}(Primitive.mProxy->mId))};
-                    Sum += MixBits(Identity ^ MixBits(Renderer::FScene::GetShadowStateRevision(Primitive)));
-                    ++Count;
-                }
-
-                const Uint64 Signature{MixBits(Sum + MixBits(Count + 1))};
-                mTileDepths[Index].mCasterSignature = Signature;
-                mCasterSignatures[MakeTileKey(Index)] = {mCasterRevision, ViewProjection, Signature, DynamicCastersOnly};
+            if (Rebuilt) {
+                Rebuilds.Add();
             }
 
             First = End;
@@ -1050,10 +1194,106 @@ namespace Renderer {
         std::erase_if(mLightCasters, [this](const auto& Entry) {
             return Entry.second.mLastFrame + LightCasterLifetime < mFrameNumber;
         });
+
+        if (mFrameNumber % 64 == 0) {
+            std::erase_if(mCasterSignatures, [this](const auto& Entry) {
+                return Entry.second.mLastFrame + 600 < mFrameNumber;
+            });
+        }
+    }
+
+    bool Renderer::FShadowResources::UpdateTileCasters(Index_t Index, const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, std::span<const Index_t> Candidates, bool MeshLodEnabled) {
+        FGpuShadow& Map{mMaps[Index]};
+        FTileDepth& Tile{mTileDepths[Index]};
+        const bool Directional{Tile.mDirectionalCull.has_value()};
+        const bool Cull{Tile.mDynamicCastersOnly && mSettings.mCullEmptyDynamicFaces};
+        const bool SelectLod{Tile.mDynamicCastersOnly && mSettings.mDynamicCasterLod && MeshLodEnabled && Family.mForcedMeshLod == InvalidIndex};
+        const Uint64 LodConfiguration{MixBits(static_cast<Uint64>(Family.mForcedMeshLod)) ^ static_cast<Uint64>(MeshLodEnabled)};
+        const Core::FRevision PrimitiveLayout{Cull ? Scene.GetStaticCasterLayoutRevision() : Core::FRevision{}};
+        FCasterSignature& Cached{mCasterSignatures[MakeTileKey(Index)]};
+        Cached.mLastFrame = mFrameNumber;
+
+        if (!SelectLod && !Directional && Cached.mSceneCasters == mCasterRevision && Cached.mPrimitiveLayout == PrimitiveLayout && Cached.mViewProjection == Map.mViewProjection && Cached.mDynamicCastersOnly == Tile.mDynamicCastersOnly && Cached.mLodConfiguration == LodConfiguration && Cached.mPrepared == Cull && Cached.mLods.empty()) {
+            Tile.mCasterSignature = Cached.mSignature;
+            if (Cull && Cached.mCandidates.empty()) {
+                Map.mAtlasRectangle.z = 0.0f;
+            }
+            return false;
+        }
+
+        const Renderer::FViewFrustum Frustum{Map.mViewProjection};
+        const auto& Primitives{Scene.GetPrimitives()};
+        Cached.mCandidates.clear();
+        mNextCasterLods.clear();
+        Uint64 Sum{};
+        Uint64 Count{};
+        auto Previous{Cached.mLods.begin()};
+
+        // 깊이 패스와 같은 절두체 검사를 써서, 실제로 그려지는 캐스터 집합과 해시 대상이 같게 합니다.
+        // 합은 순서와 무관하므로 장면 배열 순서가 바뀌어도(제거 시 swap) 해시가 같습니다.
+        for (const Index_t Candidate : Candidates) {
+            const FScenePrimitive& Primitive{Primitives[Candidate]};
+            const auto& Proxy{*Primitive.mProxy};
+            const bool Intersects{Directional ? Tile.mDirectionalCull->Intersects(Proxy.mBounds, Proxy.mCastFarShadow) : Frustum.Intersects(Proxy.mBounds)};
+            if (!Intersects || !FScene::IsShadowDepthCaster(Primitive)) {
+                continue;
+            }
+
+            if (Cull) {
+                Cached.mCandidates.push_back(Candidate);
+            }
+
+            Uint64 LodSignature{};
+            const Engine::EVertexFactoryType Factory{Proxy.GetVertexFactoryType()};
+            if (SelectLod && (Factory == Engine::EVertexFactoryType::Skinned || Factory == Engine::EVertexFactoryType::SkinCached) && Proxy.mMesh != nullptr && Proxy.mMesh->GetLodCount() > 1) {
+                while (Previous != Cached.mLods.end() && Previous->mPrimitive < Candidate) {
+                    ++Previous;
+                }
+
+                const Asset::UStaticMesh* Mesh{Proxy.mMesh.Get()};
+                const Index_t PreviousLod{Previous != Cached.mLods.end() && Previous->mPrimitive == Candidate && Previous->mId == Proxy.mId && Previous->mMesh == Mesh ? Previous->mLod : InvalidIndex};
+                const Index_t Lod{SelectDynamicCasterLod(Primitive, *Mesh, Family, Map, Tile.mLightPosition, mTiles[Index].mResolution, mTiles[Index].mFace, PreviousLod)};
+                mNextCasterLods.push_back({Candidate, Proxy.mId, Mesh, Lod});
+                LodSignature = static_cast<Uint64>(Lod) + 1;
+            }
+
+            if (!Directional) {
+                const Uint64 Identity{static_cast<Uint64>(Core::FGuidHash{}(Proxy.mId))};
+                Sum += MixBits(Identity ^ MixBits(Renderer::FScene::GetShadowStateRevision(Primitive)) ^ MixBits(LodSignature));
+                ++Count;
+            }
+        }
+
+        Cached.mLods.swap(mNextCasterLods);
+        Cached.mSceneCasters = mCasterRevision;
+        Cached.mPrimitiveLayout = PrimitiveLayout;
+        Cached.mViewProjection = Map.mViewProjection;
+        Cached.mDynamicCastersOnly = Tile.mDynamicCastersOnly;
+        Cached.mPrepared = Cull;
+        Cached.mLodConfiguration = LodConfiguration;
+        Cached.mSignature = Directional ? 0 : MixBits(Sum + MixBits(Count + 1)) ^ LodConfiguration;
+        Tile.mCasterSignature = Cached.mSignature;
+
+        if (Cull && Cached.mCandidates.empty()) {
+            Map.mAtlasRectangle.z = 0.0f;
+        }
+
+        return true;
     }
 
     const Core::TArray<Index_t>* Renderer::FShadowResources::GetTileCasters(Index_t Index) const {
-        if (Index >= mTileDepths.size() || mTileDepths[Index].mDirectionalCull.has_value()) {
+        if (Index >= mTileDepths.size()) {
+            return nullptr;
+        }
+
+        if (mSettings.mCullEmptyDynamicFaces && mTileDepths[Index].mDynamicCastersOnly) {
+            const auto Prepared{mCasterSignatures.find(MakeTileKey(Index))};
+            if (Prepared != mCasterSignatures.end() && Prepared->second.mLastFrame == mFrameNumber && Prepared->second.mPrepared) {
+                return &Prepared->second.mCandidates;
+            }
+        }
+
+        if (mTileDepths[Index].mDirectionalCull.has_value()) {
             return nullptr;
         }
 
@@ -1153,6 +1393,19 @@ namespace Renderer {
 
     const FVector& FShadowResources::GetDirectionalShadowDirection() const {
         return mDirectionalShadowDirection;
+    }
+
+    bool FShadowResources::HasTileDepth(Index_t Index) const {
+        return mMaps[Index].mAtlasRectangle.z > 0.0f;
+    }
+
+    std::span<const FShadowDepthPass::FCasterLod> FShadowResources::GetTileCasterLods(Index_t Index) const {
+        if (!mSettings.mDynamicCasterLod || !mTileDepths[Index].mDynamicCastersOnly) {
+            return {};
+        }
+
+        const auto Found{mCasterSignatures.find(MakeTileKey(Index))};
+        return Found != mCasterSignatures.end() && Found->second.mLastFrame == mFrameNumber ? std::span<const FShadowDepthPass::FCasterLod>{Found->second.mLods} : std::span<const FShadowDepthPass::FCasterLod>{};
     }
 
     /**
@@ -1277,7 +1530,7 @@ namespace Renderer {
         const FVector4& Rectangle{mMaps[Index].mAtlasRectangle};
         Renderer::FPassTarget Target{};
         Target.mDepth = mAtlas->GetDepthStencilView();
-        Target.mViewport = {Rectangle.x * AtlasSize, Rectangle.y * AtlasSize, Rectangle.z * AtlasSize, Rectangle.w * AtlasSize, 0.0f, 1.0f};
+        Target.mViewport = {Rectangle.x * mAtlasSize, Rectangle.y * mAtlasSize, Rectangle.z * mAtlasSize, Rectangle.w * mAtlasSize, 0.0f, 1.0f};
         Target.mScissor = D3D11_RECT{static_cast<LONG>(Target.mViewport.TopLeftX), static_cast<LONG>(Target.mViewport.TopLeftY), static_cast<LONG>(Target.mViewport.TopLeftX + Target.mViewport.Width), static_cast<LONG>(Target.mViewport.TopLeftY + Target.mViewport.Height)};
 
         return Target;
@@ -1357,7 +1610,16 @@ namespace Renderer {
     RenderCore::FShadowAtlasView Renderer::FShadowResources::GetView() {
         mPreviewRequested = mPreviewRequested || mEnabled;
 
-        return {mEnabled && mPreview != nullptr ? mPreview->GetShaderResourceView() : nullptr, AtlasSize, mTiles, mEnabled ? mAtlas->GetShaderResourceView() : nullptr};
+        RenderCore::FShadowAtlasView View{mEnabled && mPreview != nullptr ? mPreview->GetShaderResourceView() : nullptr, mAtlasSize, {}, mEnabled ? mAtlas->GetShaderResourceView() : nullptr};
+        View.mTiles.reserve(mTiles.size());
+
+        for (Index_t Index{}; Index < mTiles.size(); ++Index) {
+            if (HasTileDepth(Index)) {
+                View.mTiles.push_back(mTiles[Index]);
+            }
+        }
+
+        return View;
     }
 
     /**
