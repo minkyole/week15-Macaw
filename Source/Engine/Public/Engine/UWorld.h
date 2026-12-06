@@ -24,6 +24,7 @@
 #include "Core/Math/FBox.h"
 
 #include <concepts>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -119,6 +120,24 @@ namespace Engine {
              * @brief 전달 깊이를 관리하는 월드의 비소유 주소입니다.
              */
             Engine::UWorld* mWorld{};
+        };
+
+    private:
+        /**
+         * @brief 광선 검사 후보 하나입니다. 월드 경계로 먼저 거르고, 통과한 것만 메시 삼각형을 검사합니다.
+         */
+        struct FRaycastEntry {
+            FBox mBounds{};
+            Engine::UPrimitiveComponent* mComponent{};
+            Engine::AActor* mActor{};
+            Uint32 mLeaf{std::numeric_limits<Uint32>::max()};
+        };
+
+        struct FRaycastNode {
+            FBox mBounds{};
+            Uint32 mParent{};
+            Uint32 mFirst{};
+            Uint32 mCount{};
         };
 
     public:
@@ -462,7 +481,7 @@ namespace Engine {
          * @note 입력 방향을 내부에서 정규화합니다. 원점이 유한하지 않거나 방향을 정규화할 수 없으면 실패합니다.
          * @param[in] Ignored 광선 충돌에서 제외할 액터이며 nullptr이면 제외하지 않습니다.
          */
-        bool Raycast(const FRay& Ray, Engine::FWorldHit& Hit, const Engine::AActor* Ignored = nullptr) const;
+        bool Raycast(const FRay& Ray, Engine::FWorldHit& Hit, const Engine::AActor* Ignored = nullptr, float MaxDistance = std::numeric_limits<float>::infinity()) const;
 
         /**
          * @brief 광선과 처음 만나는 메시를 찾아 값으로 반환합니다.
@@ -471,7 +490,7 @@ namespace Engine {
          * @param[in] Ignored 건너뛸 액터이며 nullptr이면 모두 검사합니다.
          * @return 찾은 결과이며, 맞은 것이 없으면 액터 핸들이 유효하지 않습니다.
          */
-        Engine::FWorldHit Raycast(const FVector& Origin, const FVector& Direction, const Engine::AActor* Ignored) const;
+        Engine::FWorldHit Raycast(const FVector& Origin, const FVector& Direction, const Engine::AActor* Ignored, float MaxDistance = std::numeric_limits<float>::infinity()) const;
 
         /**
          * @brief 레벨·액터·컴포넌트 구성이나 프리미티브 메시가 바뀌어 모든 월드의 광선 검사 경계 캐시를 다시 모아야 함을 알립니다.
@@ -540,6 +559,10 @@ namespace Engine {
          * @brief 레벨이 액터 추가와 제거를 월드 생명주기에 연결하도록 허용합니다.
          */
         friend class ULevel;
+
+        void BuildRaycastNode(Uint32 NodeIndex, Uint32 Parent, Uint32 First, Uint32 Count) const;
+        void RefitRaycastLeaf(Uint32 NodeIndex) const;
+        void CollectRaycastCandidates(const FRayBoxIntersection& Intersection, float Distance) const;
 
         /**
          * @brief 전달 깊이를 줄이고 안전한 경계에서 지연 작업을 처리합니다.
@@ -741,14 +764,11 @@ namespace Engine {
          */
         Core::TArray<CoreUObject::TObjectRef<Engine::UPrimitiveComponent>> mDirtyComponents{};
 
-        /**
-         * @brief 광선 검사 후보 하나입니다. 월드 경계로 먼저 거르고, 통과한 것만 메시 삼각형을 검사합니다.
-         */
-        struct FRaycastEntry {
-            FBox mBounds{};
-            Engine::UPrimitiveComponent* mComponent{};
-            Engine::AActor* mActor{};
-        };
+        static constexpr Uint32 InvalidRaycastNode{std::numeric_limits<Uint32>::max()};
+        mutable Core::TArray<FRaycastNode> mRaycastNodes{};
+        mutable Core::TArray<Uint32> mRaycastNodeEntries{};
+        mutable Core::TArray<Uint32> mRaycastDynamicEntries{};
+        mutable Core::TArray<Uint32> mRaycastCandidates{};
 
         /**
          * @brief 활성 레벨의 프리미티브 컴포넌트를 장면 순회 순서대로 담은 광선 검사 후보입니다.
@@ -769,6 +789,7 @@ namespace Engine {
          * @brief mRaycastEntries를 모을 때의 구성 리비전이며, 0이면 아직 모으지 않았습니다.
          */
         mutable Uint64 mRaycastBuiltRevision{};
+        mutable Uint64 mRaycastMeshRevision{};
 
         /**
          * @brief 활성 레벨에서 겹침 이벤트를 켠 프리미티브이며, 장면 전체를 매 프레임 순회하지 않으려고 캐시합니다.
