@@ -67,6 +67,21 @@ namespace Asset {
     class UStaticMesh final : public CoreUObject::UObject {
         GENERATED_BODY()
 
+    private:
+        /**
+         * @brief 원소 타입 T를 담는 불변 정점 버퍼입니다.
+         */
+        template <typename T>
+        using TMeshVertexBuffer = RenderCore::TVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
+
+        /**
+         * @brief 컴퓨트 셰이더도 읽을 수 있는 불변 정점 버퍼입니다.
+         */
+        template <typename T>
+        using TMeshShaderVertexBuffer = RenderCore::TShaderVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
+
+        friend class FAssetManager;
+
     public:
         /**
          * @brief UStaticMesh의 초기 상태를 구성합니다.
@@ -108,6 +123,7 @@ namespace Asset {
          *       이미 만든 물리 바디는 컴포넌트가 물리 상태를 다시 만들 때 반영됩니다.
          */
         bool SetMeshData(Asset::FMeshData MeshData);
+        static Uint64 GetGeometryRevision();
 
         /**
          * @brief 이 메시로 물리 바디를 만들 때 사용할 충돌 형상을 반환합니다.
@@ -310,19 +326,8 @@ namespace Asset {
         void BindAttributes(ID3D11DeviceContext* Context) const;
 
     private:
-        /**
-         * @brief 원소 타입 T를 담는 불변 정점 버퍼입니다.
-         */
-        template <typename T>
-        using TMeshVertexBuffer = RenderCore::TVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
+        void ApplyMeshData(Asset::FMeshData&& MeshData);
 
-        /**
-         * @brief 컴퓨트 셰이더도 읽을 수 있는 불변 정점 버퍼입니다.
-         */
-        template <typename T>
-        using TMeshShaderVertexBuffer = RenderCore::TShaderVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
-
-    private:
         /**
          * @brief 볼록 충돌 형상이 있으면 그것으로, 없으면 메시 경계 상자로 바디 셋업을 다시 만듭니다.
          */

@@ -693,8 +693,9 @@ local function UpdateCamera(Step)
         Distance = 1.2
     end
 
-    local Obstacle = World.Raycast(Target, Direction, Actor)
-    local Limit = Obstacle.IsHit and Clamp(Obstacle.Distance - 0.20, 0.20, Distance) or Distance
+    local Clearance = 0.20
+    local Obstacle = World.Raycast(Target, Direction, Actor, Distance + Clearance)
+    local Limit = Obstacle.IsHit and Clamp(Obstacle.Distance - Clearance, Clearance, Distance) or Distance
     State.mCameraArm = State.mCameraArm <= 0 and Limit or math.min(Limit, State.mCameraArm + Step * 8)
 
     local Camera = State.mCamera:GetActorTransform()

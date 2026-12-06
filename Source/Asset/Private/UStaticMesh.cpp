@@ -15,6 +15,7 @@
 #include "Core/Stats.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -27,6 +28,10 @@
 using namespace Core::Literals;
 
 namespace Asset {
+
+    namespace {
+        std::atomic<Uint64> GStaticMeshGeometryRevision{};
+    }
 
     /**
      * @brief 메시 충돌 형상을 만드는 고정 설정입니다.
@@ -128,6 +133,15 @@ namespace Asset {
             return false;
         }
 
+        ApplyMeshData(std::move(MeshData));
+        return true;
+    }
+
+    void Asset::UStaticMesh::ApplyMeshData(Asset::FMeshData&& MeshData) {
+        if (!std::as_const(mMeshData).GetIndices().empty()) {
+            GStaticMeshGeometryRevision.fetch_add(1, std::memory_order_relaxed);
+        }
+
         mMeshData = std::move(MeshData);
         mConvexElems.clear();
         mSimpleShapes = PhysicsRuntime::FKAggregateGeom{};
@@ -137,8 +151,10 @@ namespace Asset {
 
         ReleaseResources();
         RebuildBodySetup();
+    }
 
-        return true;
+    Uint64 Asset::UStaticMesh::GetGeometryRevision() {
+        return GStaticMeshGeometryRevision.load(std::memory_order_relaxed);
     }
 
     /**
@@ -532,7 +548,8 @@ namespace Asset {
             return true;
         }
 
-        const std::size_t VertexCount{mMeshData.GetPositions().size()};
+        const auto& MeshData{std::as_const(mMeshData)};
+        const std::size_t VertexCount{MeshData.GetPositions().size()};
         const std::size_t ChannelCount{std::max<std::size_t>(2, GetUVChannelCount())};
         Core::TArray<Core::TStaticArray<float, 3>> Positions{};
         Core::TArray<Core::TStaticArray<float, 7>> Tangents{};
@@ -545,7 +562,7 @@ namespace Asset {
         Colors.reserve(VertexCount);
 
         for (Index_t Index{}; Index < VertexCount; ++Index) {
-            Positions.push_back(mMeshData.GetPositions()[Index].ToArray());
+            Positions.push_back(MeshData.GetPositions()[Index].ToArray());
 
             const FVector Normal{mMeshData.GetNormals().empty() ? FVector{0.0f, 0.0f, 1.0f} : mMeshData.GetNormals()[Index]};
             const FVector Axis{std::abs(Normal.z) < 0.99f ? FVector{0.0f, 0.0f, 1.0f} : FVector{0.0f, 1.0f, 0.0f}};
@@ -626,7 +643,7 @@ namespace Asset {
             Colors = std::move(WeldedColors);
         }
 
-        Core::TArray<Uint32> Indices{mMeshData.GetIndices()};
+        Core::TArray<Uint32> Indices{MeshData.GetIndices()};
 
         for (Uint32& Index : Indices) {
             Index = Index < VertexCount ? Remap[Index] : Index;

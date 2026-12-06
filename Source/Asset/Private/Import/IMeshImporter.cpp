@@ -52,11 +52,13 @@ namespace Asset {
      */
     bool Asset::IMeshImporter::ValidateMeshData(Asset::FMeshData& MeshData) {
         // 데이터 유입 경로와 관계없이 공유할 형상 규칙과 GPU 버퍼 크기 한도를 검사합니다.
-        const std::size_t VertexCount{MeshData.GetPositions().size()};
+        const auto& Positions{std::as_const(MeshData).GetPositions()};
+        const auto& Indices{std::as_const(MeshData).GetIndices()};
+        const std::size_t VertexCount{Positions.size()};
         const std::size_t ChannelCount{std::max<std::size_t>(1, MeshData.GetUVChannels().size())};
         constexpr std::size_t MaximumBytes{std::numeric_limits<Uint32>::max()};
 
-        if (VertexCount == 0 || MeshData.GetIndices().empty() || MeshData.GetIndices().size() % 3 != 0 || VertexCount > MaximumBytes / (sizeof(float) * 7) || MeshData.GetIndices().size() > MaximumBytes / sizeof(Uint32) || ChannelCount > D3D11_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES / (sizeof(float) * 2) || VertexCount > MaximumBytes / (ChannelCount * sizeof(float) * 2)) {
+        if (VertexCount == 0 || Indices.empty() || Indices.size() % 3 != 0 || VertexCount > MaximumBytes / (sizeof(float) * 7) || Indices.size() > MaximumBytes / sizeof(Uint32) || ChannelCount > D3D11_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES / (sizeof(float) * 2) || VertexCount > MaximumBytes / (ChannelCount * sizeof(float) * 2)) {
             return false;
         }
 
@@ -64,7 +66,7 @@ namespace Asset {
             return false;
         }
 
-        for (Index_t Index : MeshData.GetIndices()) {
+        for (Index_t Index : Indices) {
             if (Index >= VertexCount) {
                 return false;
             }
@@ -100,10 +102,10 @@ namespace Asset {
             }
         }
 
-        FVector Minimum{MeshData.GetPositions().front()};
+        FVector Minimum{Positions.front()};
         FVector Maximum{Minimum};
 
-        for (const FVector& Position : MeshData.GetPositions()) {
+        for (const FVector& Position : Positions) {
             if (!Position.IsFinite()) {
                 return false;
             }
@@ -118,20 +120,20 @@ namespace Asset {
         }
 
         if (MeshData.GetSubMeshes().empty()) {
-            MeshData.GetSubMeshes().emplace_back(0, static_cast<Uint32>(MeshData.GetIndices().size()), 0);
+            MeshData.GetSubMeshes().emplace_back(0, static_cast<Uint32>(Indices.size()), 0);
         }
 
         Index_t NextIndex{};
 
         for (const Asset::FSubMesh& SubMesh : MeshData.GetSubMeshes()) {
-            if (SubMesh.GetFirstIndex() != NextIndex || SubMesh.GetIndexCount() == 0 || SubMesh.GetIndexCount() % 3 != 0 || SubMesh.GetIndexCount() > MeshData.GetIndices().size() - NextIndex || SubMesh.GetMaterialIndex() >= MeshData.GetMaterialSlots().size()) {
+            if (SubMesh.GetFirstIndex() != NextIndex || SubMesh.GetIndexCount() == 0 || SubMesh.GetIndexCount() % 3 != 0 || SubMesh.GetIndexCount() > Indices.size() - NextIndex || SubMesh.GetMaterialIndex() >= MeshData.GetMaterialSlots().size()) {
                 return false;
             }
 
             NextIndex += SubMesh.GetIndexCount();
         }
 
-        if (NextIndex != MeshData.GetIndices().size()) {
+        if (NextIndex != Indices.size()) {
             return false;
         }
 
