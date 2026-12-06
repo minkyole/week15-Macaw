@@ -793,16 +793,17 @@ local EndCredits = (function()
     }
 
     -- 구간(초)
-    local Black, MontageEnd, MemberEnd, RushEnd, TitleEnd, Length = 1.2, 7.0, 15.0, 17.6, 24.5, 27.0
+    -- Intro: 몽타주 전에 팀 이름을 읽을 수 있게 4초 동안 보여 줍니다.
+    local Black, IntroEnd, MontageEnd, MemberEnd, RushEnd, TitleEnd, Length = 1.2, 5.2, 11.0, 19.0, 21.6, 28.5, 31.0
     local MemberTime, RushCut = (MemberEnd - MontageEnd) / 4, 0.16
     Credits.Length = Length
 
     -- 몽타주 컷 길이: 0.55초에서 0.12초까지 점점 짧아집니다.
     local MontageCuts = {}
     do
-        local T, I = Black, 0
+        local T, I = IntroEnd, 0
         while T < MontageEnd - 0.05 do
-            local D = 0.55 - (0.43 * math.min(1, (T - Black) / (MontageEnd - Black - 1.2)))
+            local D = 0.55 - (0.43 * math.min(1, (T - IntroEnd) / (MontageEnd - IntroEnd - 1.2)))
             D = math.min(D, MontageEnd - T)
             I = I + 1
             MontageCuts[I] = {Start = T, Time = D}
@@ -825,6 +826,10 @@ local EndCredits = (function()
     -- 지금 시각의 상태: 구간 이름, 쓸 카메라 이름, 구간 안 진행(초·0~1), 번호, 번쩍임 세기
     function Credits.Sample(Shots, At)
         if At < Black then return {Phase = "Black", T = At / Black} end
+        if At < IntroEnd then
+            local Local = At - Black
+            return {Phase = "Intro", Local = Local, Shot = Shots[1], T = Local / (IntroEnd - Black)}
+        end
         if At < MontageEnd then
             for I, C in ipairs(MontageCuts) do
                 if At < C.Start + C.Time or I == #MontageCuts then
@@ -908,6 +913,20 @@ local EndCredits = (function()
                 Img("CredBlack", nil, {Stretch = true, Z = 69, Color = Black4})
                 Img("CredBlackRule", nil, {Width = 900 * Smooth(S.T), Height = 2, Z = 71, Color = Alpha(Green, 0.8)})
                 return
+            end
+
+            if S.Phase == "Intro" then
+                -- 첫 장면 위에 팀 이름을 천천히 띄웁니다.
+                local Time = IntroEnd - Black
+                local Fade = Smooth(S.Local / 0.6) * (1 - Smooth((S.Local - (Time - 0.5)) / 0.5))
+                local Big = Smooth((S.Local - 0.3) / 0.7) * (1 - Smooth((S.Local - (Time - 0.5)) / 0.5))
+                local Rule = Smooth((S.Local - 0.6) / 0.8)
+                Img("CredIntroShade", nil, {Stretch = true, Z = 69, Color = {0, 0.03, 0.02, 0.55 * Fade}})
+                Txt("CredIntroTop", "KRAFTON JUNGLE", {Y = -110, Width = 1400, Size = 34, Color = Alpha(Green, Fade), Z = 72})
+                Txt("CredIntroShadow", "정글 게임테크랩 4기", {X = 5, Y = -15, Width = 1800, Size = 104 + 8 * S.T, Color = {0, 0, 0, 0.75 * Big}, Z = 72})
+                Txt("CredIntro", "정글 게임테크랩 4기", {Y = -20, Width = 1800, Size = 104 + 8 * S.T, Color = Alpha(Silver, Big), Z = 73})
+                Img("CredIntroRule", nil, {Y = 60, Width = 760 * Rule, Height = 3, Z = 73, Color = Alpha(Green, Big)})
+                Txt("CredIntroTeam", "1조  PRESENTS", {Y = 115, Width = 1400, Size = 36, Color = Alpha(Cream, Big * Rule), Z = 72})
             end
 
             if S.Phase == "Montage" or S.Phase == "Rush" then
