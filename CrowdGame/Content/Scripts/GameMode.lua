@@ -35,7 +35,7 @@ Shared.Config = {
 
     -- 캐릭터 이동: 플레이어와 NPC의 엔진 CharacterMovement 컴포넌트에 같이 넣는 값입니다.
     CharacterMovement = {
-        MaxStepHeight = 0.35,     -- m, 걸으며 넘는 턱 높이
+        MaxStepHeight = 0.45,     -- m, 걸으며 넘는 턱 높이 (언리얼 기본 45 cm)
         WalkableFloorAngle = 45,  -- 도, 걸을 수 있는 최대 경사
     },
 
