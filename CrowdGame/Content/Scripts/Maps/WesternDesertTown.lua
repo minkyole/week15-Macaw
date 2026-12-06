@@ -18,18 +18,29 @@ local Homes = {"Water", "Neighbour", "Warehouse", "Saloon", "Shop", "Sheriff",
     "RailLoader", "RailInspector",
     "RoadWoodsman", "RoadCaretaker",
     "GunfightA", "GunfightB",
-    "SaloonTapTender", "SaloonTerracePatron"}
+    "SaloonTapTender", "SaloonTerracePatron",
+    "ChurchCaretaker", "GallowsWarden",
+    "EastMarketVendor", "EastOutskirtsKeeper"}
 Town.ResidentHomes, Town.ResidentIndices = {}, {}
 for Index, Home in ipairs(Homes) do
     local Name = "NPC_Western_" .. Index
     Town.ResidentHomes[Name], Town.ResidentIndices[Name] = Home, Index
 end
 local Definitions = {
-    {"SaloonTapNorth", "북쪽 술통 탭에서 맥주 따르기", "Daily", 6, Inspect, true},
-    {"SaloonTapSouth", "남쪽 술통 탭에서 맥주 따르기", "Daily", 6, Inspect, true},
+    {"EastWindmillPump", "풍차 급수 펌프 점검하기", "Daily", 6, Inspect, true},
+    {"EastAwningRope", "장터 천막 끈 당기기", "Daily", 6, Inspect, true},
+    {"EastMarketFlour", "밀가루 자루 검수하기", "Daily", 6, Inspect, true},
+    {"EastMarketCart", "장터 마차 화물 점검하기", "Daily", 6, Inspect, true},
+    {"EastPlazaHarrow", "농기구 써레 정비하기", "Daily", 6, Inspect, true},
+    {"EastPlazaPot", "외곽 화분에 물 주기", "Daily", 6, Inspect, true},
+    {"ChurchBellPull", "교회 종 줄 당기기", "Daily", 6, Inspect, true},
+    {"ChurchNorthCandle", "교회 북쪽 촛불 점검하기", "Daily", 6, Inspect, true},
+    {"ChurchSouthCandle", "교회 남쪽 촛불 점검하기", "Daily", 6, Inspect, true},
+    {"GuillotineEastCheck", "동쪽 처형대 살펴보기", "Daily", 6, Inspect, true},
+    {"GuillotineWestCheck", "서쪽 처형대 장치 점검하기", "Daily", 6, Inspect, true},
+    {"SaloonTapNorth", "북쪽 술통 탭 점검하기", "Daily", 6, Inspect, true},
+    {"SaloonTapSouth", "남쪽 술통 탭 점검하기", "Daily", 6, Inspect, true},
     {"SaloonTapEast", "동쪽 술통 탭 점검하기", "Daily", 6, Inspect, true},
-    {"SaloonTerraceDrinkNorth", "북쪽 테라스 테이블에서 맥주 마시기", "Daily", 6, Inspect, true},
-    {"SaloonTerraceDrinkSouth", "남쪽 테라스 테이블에서 건배하고 마시기", "Daily", 6, Inspect, true},
     {"RoadWoodyard", "장작·통나무 정리하기", "Daily", 6, Inspect, true},
     {"RoadCrateStack", "도로변 적재 상자 검수하기", "Daily", 6, Inspect, true},
     {"RoadSackCheck", "마대자루·화물 점검하기", "Daily", 6, Inspect, true},
@@ -48,10 +59,13 @@ local Definitions = {
     {"MineCargo", "적재 상자 검수하기", "Daily", 6, Inspect, true},
     {"MineTools", "작업대 공구 정비하기", "Daily", 6, Inspect, true},
     {"MineRest", "작업 후 땀 닦고 쉬기", "Daily", 6, Idle, true},
-    {"DesertRange", "과녁을 향해 사격 연습하기", "Shooting", 12, nil, true},
+    {"DesertRange", "과녁 1을 향해 사격 연습하기", "Shooting", 12, nil, true},
+    {"DesertRange2", "과녁 2를 향해 사격 연습하기", "Shooting", 12, nil, true},
+    {"DesertRange3", "과녁 3을 향해 사격 연습하기", "Shooting", 12, nil, true},
     {"GunfightA", "서로 총싸움하기", "Gunfight", 12, nil, false},
     {"GunfightB", "서로 총싸움하기", "Gunfight", 12, nil, false},
-    {"GunfightJoin", "총싸움에 합류하기", "Shooting", 12, nil, true},
+    {"GunfightJoin", "총 대결장 서쪽에서 합류하기", "Shooting", 12, nil, true},
+    {"GunfightJoinB", "총 대결장 동쪽에서 합류하기", "Shooting", 12, nil, true},
     {"RevolverRange", "과녁을 향해 계속 사격하기", "Shooting", 12, nil, true},
     {"QuickDraw", "권총 사격 계속하기", "Shooting", 12, nil, true},
     {"SpeechPodium", "지정 위치에서 연설하기", "SpeechSpeaker", 24, "Animations/Mixamo/Talking.masset"},
@@ -65,6 +79,12 @@ local Definitions = {
     {"SpeechAudience8", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
     {"SpeechAudience9", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
     {"SpeechAudience10", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience11", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience12", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience13", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience14", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience15", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
+    {"SpeechAudience16", "청중에 섞여들기", "SpeechAudience", 24, Idle, true},
     {"Chair01Rest", "마을 의자 1에 앉아 쉬기", "Rest", 6, nil, true},
     {"Chair02Rest", "마을 의자 2에 앉아 쉬기", "Rest", 6, nil, true},
     {"Bench01Left", "등받이 벤치 왼쪽에 앉기", "Rest", 6, nil, true},
@@ -234,11 +254,20 @@ local function Clip(Name, Duration, Loop)
         Loop = Loop == true or SustainedClips[Name] == true}
 end
 local ActionProfiles = {
-    SaloonTapNorth = {Clip("Pulling Lever", 6.27), Clip("Holding Idle", 3.5, true)},
+    EastWindmillPump = {Clip("Pulling Lever", 6.27), Clip("Working On Device", 6.44)},
+    EastAwningRope = {Clip("Pulling A Rope", 14.74)},
+    EastMarketFlour = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
+    EastMarketCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    EastPlazaHarrow = {Clip("Kneeling Inspecting", 4.94), Clip("Working On Device", 6.44)},
+    EastPlazaPot = {Clip("Watering", 5.6)},
+    ChurchBellPull = {Clip("Pulling A Rope", 14.74)},
+    ChurchNorthCandle = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Inspecting", 3.17)},
+    ChurchSouthCandle = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Inspecting", 3.17)},
+    GuillotineEastCheck = {Clip("Inspecting", 3.17), Clip("Looking Around", 3.5, true)},
+    GuillotineWestCheck = {Clip("Working On Device", 6.44), Clip("Pulling Lever", 6.27)},
+    SaloonTapNorth = {Clip("Pulling Lever", 6.27), Clip("Inspecting", 3.17)},
     SaloonTapSouth = {Clip("Pulling Lever", 6.27), Clip("Inspecting", 3.17)},
     SaloonTapEast = {Clip("Inspecting", 3.17), Clip("Pulling Lever", 6.27), Clip("Head Nod Yes", 2.6)},
-    SaloonTerraceDrinkNorth = {Clip("Picking Up Object", 3.44), Clip("Drinking", 8.87), Clip("Wiping Sweat", 2.64)},
-    SaloonTerraceDrinkSouth = {Clip("Arm Gesture", 3.4), Clip("Drinking", 8.87), Clip("Head Nod Yes", 2.6)},
     RoadWoodyard = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17), Clip("Head Nod Yes", 2.6)},
     RoadCrateStack = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
     RoadSackCheck = {Clip("Kneeling Inspecting", 4.94), Clip("Picking Up Object", 3.44)},
@@ -258,9 +287,12 @@ local ActionProfiles = {
     MineTools = {Clip("Working On Device", 6.44), Clip("Inspecting", 3.17)},
     MineRest = {Clip("Wiping Sweat", 2.64), Clip("Arm Stretching", 8.87), Clip("Looking Around", 4, true)},
     DesertRange = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
+    DesertRange2 = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
+    DesertRange3 = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
     GunfightA = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
     GunfightB = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
     GunfightJoin = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
+    GunfightJoinB = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
     RevolverRange = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
     QuickDraw = {Clip("Shooting Pistol", ClipDurations["Shooting Pistol"], true)},
     Chair01Rest = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)},
@@ -602,6 +634,7 @@ function Town.Release(Entry)
     -- Clear ownership before restoring visuals so a failed restore cannot
     -- strand an interaction or keep its facility occupied.
     Town.Jobs[Entry.Id] = nil
+    Entry.WesternWaypoints = nil
     Shared.Game.SetAction(Entry, nil)
     if Job and Job.SeatPoseApplied and Entry.Actor:IsValid() then
         local Pose = Entry.Actor:GetActorTransform()
@@ -683,7 +716,7 @@ end
 function Town.Reserve(Entry, Target)
     if Target and not Allowed(Entry, Target) then return false, "NotAllowed" end
     Town.FacilityStatus(Target)
-    if Town.Social then
+    if Town.Social and not Entry.WesternRoamer then
         local Selected, Reason = Town.Social.Select(Entry, Target)
         if not Selected then return false, Reason or "NoFacility" end
         Target = Selected
@@ -744,10 +777,12 @@ function Town.SpeechFacing(FacilityRef)
 end
 
 local SpeechReactionDelay = {
-    SpeechAudience1 = 0.35, SpeechAudience2 = 0.65, SpeechAudience3 = 0.9,
-    SpeechAudience4 = 1.2, SpeechAudience5 = 0.45, SpeechAudience6 = 0.7,
-    SpeechAudience7 = 0.55, SpeechAudience8 = 0.85, SpeechAudience9 = 1.05,
-    SpeechAudience10 = 0.3,
+    SpeechAudience1 = 0.25, SpeechAudience2 = 0.45, SpeechAudience3 = 0.60,
+    SpeechAudience4 = 0.75, SpeechAudience5 = 0.35, SpeechAudience6 = 0.55,
+    SpeechAudience7 = 0.30, SpeechAudience8 = 0.50, SpeechAudience9 = 0.65,
+    SpeechAudience10 = 0.40, SpeechAudience11 = 0.70, SpeechAudience12 = 0.80,
+    SpeechAudience13 = 0.48, SpeechAudience14 = 0.28, SpeechAudience15 = 0.58,
+    SpeechAudience16 = 0.78,
 }
 
 local function SpeechAnimation(Entry, Job)
@@ -1018,8 +1053,12 @@ function Town.Choose(Entry, Home, Step)
     end
     if Entry.WesternEvent == "Shift" and Town.Facilities.Supply then return Town.Facilities.Supply end
     local Routes = {
-        SaloonTapTender = {"SaloonTapNorth", "SaloonTapSouth", "SaloonTapEast", "SaloonTerraceDrinkNorth"},
-        SaloonTerracePatron = {"SaloonTerraceDrinkNorth", "TerraceStool12", "SaloonTerraceDrinkSouth", "TerraceStool17"},
+        EastMarketVendor = {"EastAwningRope", "EastMarketFlour", "EastMarketCart"},
+        EastOutskirtsKeeper = {"EastPlazaHarrow", "EastPlazaPot", "EastWindmillPump"},
+        ChurchCaretaker = {"ChurchBellPull", "ChurchNorthCandle", "ChurchSouthCandle"},
+        GallowsWarden = {"GuillotineWestCheck", "GuillotineEastCheck", "ChurchNorthCandle"},
+        SaloonTapTender = {"SaloonTapNorth", "SaloonTapSouth", "SaloonTapEast"},
+        SaloonTerracePatron = {"TerraceStool12", "TerraceStool17", "TerraceStool10", "TerraceStool14"},
         RoadWoodsman = {"RoadWoodyard", "RoadCrateStack", "RoadNoticeRead", "RoadPorchRest"},
         RoadCaretaker = {"RoadSackCheck", "RoadSouthPails", "RoadCrateStack", "RoadPorchRest"},
         RailLoader = {"RailOreSort", "RailCrateCheck", "RailSideCrate", "RailOverlookRest"},
@@ -1054,6 +1093,198 @@ function Town.Choose(Entry, Home, Step)
     return Available[(Step - 1) % #Available + 1]
 end
 
+local RandomExcludedKinds = {
+    SpeechSpeaker = true, SpeechAudience = true,
+    Gunfight = true, Shooting = true,
+    Queue = true, Talk = true, Pass = true,
+}
+
+Town.RoadNodes, Town.RoadEdges = {}, {}
+
+function Town.BuildRoadGraph()
+    local Nodes = {}
+    for Index = 1, 260 do
+        local Road = World.FindActor("SM_RoadMesh" .. Index)
+        if Road then
+            local Loc = Road:GetActorLocation()
+            local Merged = false
+            for _, Node in ipairs(Nodes) do
+                local DX, DY = Loc.x - Node.x, Loc.y - Node.y
+                if DX * DX + DY * DY < 3.5 * 3.5 then
+                    local C = Node.Count
+                    Node.x = (Node.x * C + Loc.x) / (C + 1)
+                    Node.y = (Node.y * C + Loc.y) / (C + 1)
+                    Node.z = (Node.z * C + Loc.z) / (C + 1)
+                    Node.Count = C + 1
+                    Merged = true
+                    break
+                end
+            end
+            if not Merged then
+                Nodes[#Nodes + 1] = {x = Loc.x, y = Loc.y, z = Loc.z, Count = 1}
+            end
+        end
+    end
+    for _, Node in ipairs(Nodes) do
+        if World.GroundPoint then
+            local Ground = World.GroundPoint(Vector.new(Node.x, Node.y, Node.z + 1.0))
+            if Ground then Node.z = Ground.z end
+        end
+        Node.Position = Vector.new(Node.x, Node.y, Node.z)
+    end
+    local Edges = {}
+    for I = 1, #Nodes do Edges[I] = {} end
+    for I = 1, #Nodes do
+        local A = Nodes[I]
+        for J = I + 1, #Nodes do
+            local B = Nodes[J]
+            local DX, DY = A.x - B.x, A.y - B.y
+            local Dist = math.sqrt(DX * DX + DY * DY)
+            if Dist <= 10.0 and math.abs(A.z - B.z) <= 3.5 then
+                Edges[I][#Edges[I] + 1] = {To = J, Cost = Dist}
+                Edges[J][#Edges[J] + 1] = {To = I, Cost = Dist}
+            end
+        end
+    end
+    Town.RoadNodes, Town.RoadEdges = Nodes, Edges
+    return #Nodes
+end
+
+local function NearestRoadNode(Pos)
+    local BestIdx, BestDist = nil, math.huge
+    for Index, Node in ipairs(Town.RoadNodes) do
+        local D = Distance(Pos, Node.Position)
+        if D < BestDist then BestIdx, BestDist = Index, D end
+    end
+    return BestIdx, BestDist
+end
+
+function Town.BuildRoadRoute(FromPos, ToPos)
+    local Goal = Vector.new(ToPos.x, ToPos.y, ToPos.z)
+    local Direct = Distance(FromPos, Goal)
+    local Nodes = Town.RoadNodes
+    if not Nodes or #Nodes == 0 or Direct <= 12.0 then
+        return {Goal}, Direct
+    end
+    local StartIdx, StartDist = NearestRoadNode(FromPos)
+    local EndIdx, EndDist = NearestRoadNode(Goal)
+    if not StartIdx or not EndIdx or StartIdx == EndIdx
+        or StartDist + EndDist >= Direct * 1.15 then
+        return {Goal}, Direct
+    end
+    -- Dijkstra over the compact road centerline graph.
+    local Dist, Prev, Visited = {}, {}, {}
+    for I = 1, #Nodes do Dist[I] = math.huge end
+    Dist[StartIdx] = 0
+    for _ = 1, #Nodes do
+        local U, Best = nil, math.huge
+        for I = 1, #Nodes do
+            if not Visited[I] and Dist[I] < Best then U, Best = I, Dist[I] end
+        end
+        if not U or U == EndIdx then break end
+        Visited[U] = true
+        for _, Edge in ipairs(Town.RoadEdges[U]) do
+            local Alt = Best + Edge.Cost
+            if Alt < Dist[Edge.To] then
+                Dist[Edge.To] = Alt
+                Prev[Edge.To] = U
+            end
+        end
+    end
+    if not Prev[EndIdx] then
+        return {Goal}, Direct
+    end
+    local Raw = {}
+    local Cur = EndIdx
+    while Cur do
+        table.insert(Raw, 1, Nodes[Cur].Position)
+        Cur = Prev[Cur]
+    end
+    -- Trim backtracking at start and overshooting at end.
+    while #Raw >= 2 and Distance(FromPos, Raw[2]) <= Distance(FromPos, Raw[1]) + 1.0 do
+        table.remove(Raw, 1)
+    end
+    while #Raw >= 2 and Distance(Goal, Raw[#Raw - 1]) <= Distance(Goal, Raw[#Raw]) + 1.0 do
+        table.remove(Raw)
+    end
+    -- Subsample road nodes so NPCs walk smoothly without pausing every few meters.
+    local Waypoints = {}
+    if #Raw > 0 then
+        local Last = Raw[1]
+        if Distance(FromPos, Last) >= 4.0 then
+            Waypoints[#Waypoints + 1] = Last
+        end
+        for I = 2, #Raw - 1 do
+            local Curr = Raw[I]
+            local Next = Raw[I + 1]
+            local SegLen = Distance(Last, Curr)
+            local Turn = false
+            if SegLen > 0.5 then
+                local VX1, VY1 = (Curr.x - Last.x) / SegLen, (Curr.y - Last.y) / SegLen
+                local NextLen = Distance(Curr, Next)
+                if NextLen > 0.5 then
+                    local VX2, VY2 = (Next.x - Curr.x) / NextLen, (Next.y - Curr.y) / NextLen
+                    Turn = (VX1 * VX2 + VY1 * VY2) < 0.866
+                end
+            end
+            if SegLen >= 10.0 or Turn then
+                Waypoints[#Waypoints + 1] = Curr
+                Last = Curr
+            end
+        end
+        if #Raw >= 2 and Distance(Raw[#Raw], Goal) >= 4.0 and Distance(Last, Raw[#Raw]) >= 4.0 then
+            Waypoints[#Waypoints + 1] = Raw[#Raw]
+        end
+    end
+    Waypoints[#Waypoints + 1] = Goal
+    local TotalDist = 0
+    local PrevPos = FromPos
+    for _, Wp in ipairs(Waypoints) do
+        TotalDist = TotalDist + Distance(PrevPos, Wp)
+        PrevPos = Wp
+    end
+    return Waypoints, TotalDist
+end
+
+function Town.ChooseRandom(Entry, ExcludeIds)
+    local Candidates, Fallback = {}, {}
+    for Id, Fac in pairs(Town.Facilities) do
+        if not Fac.Hidden and not NpcOnly[Id] and not FixedSpeechAudience[Id]
+            and not RandomExcludedKinds[Fac.Kind] and Allowed(Entry, Fac)
+            and Town.FacilityStatus(Fac) == "Available" then
+            if ExcludeIds and ExcludeIds[Id] then
+                Fallback[#Fallback + 1] = Fac
+            else
+                Candidates[#Candidates + 1] = Fac
+            end
+        end
+    end
+    local Pool = #Candidates > 0 and Candidates or Fallback
+    if #Pool == 0 then return nil end
+    return Pool[math.random(#Pool)]
+end
+
+function Town.ReserveRandom(Entry, ExcludeIds, MaxAttempts)
+    local Tried = {}
+    if ExcludeIds then
+        for Id, Flag in pairs(ExcludeIds) do Tried[Id] = Flag end
+    end
+    for _ = 1, (MaxAttempts or 10) do
+        local Target = Town.ChooseRandom(Entry, Tried)
+        if not Target then return nil end
+        if Town.Reserve(Entry, Target) then
+            local Job = Town.Jobs[Entry.Id]
+            local Goal = Job.Facility.Position
+            local Waypoints, RouteDist = Town.BuildRoadRoute(Entry.Actor:GetActorLocation(), Goal)
+            Job.LeaseUntil = Town.Clock + math.max(15, RouteDist / 1.55 + Job.Facility.Duration + 12)
+            Entry.WesternWaypoints = Waypoints
+            return Job.Facility, Waypoints
+        end
+        Tried[Target.Id] = true
+    end
+    return nil
+end
+
 local function Reset()
     if Town.Shooting then Town.Shooting.Reset() end
     if Town.Social then Town.Social.Reset() end
@@ -1062,6 +1293,7 @@ local function Reset()
         Entry.WesternEvent = nil
         Entry.WesternNext, Entry.WesternQueueAtFront = nil, nil
         Entry.WesternRecovery, Entry.WesternSocialRoute, Entry.WesternSocial = nil, nil, nil
+        Entry.WesternWaypoints = nil
         Entry.WesternDepartAt = 0
         if Entry.WesternTree then
             Entry.WesternTree:SetBlackboardBoolean(Town.Keys.Interrupted, true)
@@ -1155,22 +1387,13 @@ local function PlacementsReady()
         end
     end
     if not FoundFacility then return false, "씬에 시설이 없습니다" end
-    local Names = {"WesternSpawn_Player"}
-    for Index in ipairs(Homes) do table.insert(Names, "NPC_Western_" .. Index) end
-    for _, Name in ipairs(Names) do
-        if not World.FindActor(Name) then return false, "씬에 배치 액터가 없습니다: " .. Name end
+    local PlayerSpawn = World.FindActor("WesternSpawn_Player")
+    if not PlayerSpawn then
+        return false, "씬에 배치 액터가 없습니다: WesternSpawn_Player"
     end
-    -- Wait for terrain collision before building town navigation.
-    for Index in ipairs(Homes) do
-        local Resident = World.FindActor("NPC_Western_" .. Index)
-        if not Resident:GetComponentByClass("USkeletalMeshComponent")
-            or not Resident:GetComponentByClass("UCapsuleComponent")
-            or not Resident:GetComponentByClass("ULuaScriptComponent") then
-            return false, "NPC 구성 요소를 확인하세요: NPC_Western_" .. Index
-        end
-        if not World.GroundPoint(Resident:GetActorLocation()) then
-            return false, "서부 마을 지형을 준비하고 있습니다"
-        end
+    -- Terrain readiness must not depend on optional residents being present.
+    if not World.GroundPoint(PlayerSpawn:GetActorLocation()) then
+        return false, "서부 마을 지형을 준비하고 있습니다"
     end
     return true
 end
@@ -1205,24 +1428,37 @@ local function SetupTown()
     Town.PlayerPose = SpawnPose("WesternSpawn_Player")
     local Residents = {}
     for Index in ipairs(Homes) do
-        local Resident = assert(World.FindActor("NPC_Western_" .. Index))
-        Include(Resident:GetActorLocation())
-        table.insert(Residents, Resident)
+        local Resident = World.FindActor("NPC_Western_" .. Index)
+        if Resident then
+            Include(Resident:GetActorLocation())
+            table.insert(Residents, Resident)
+        end
+    end
+    for Index = 1, 21 do
+        local Npc = World.FindActor(string.format("NPC_%02d", Index))
+        if Npc then
+            Include(Npc:GetActorLocation())
+            table.insert(Residents, Npc)
+        end
+    end
+    for Index = 1, 14 do
+        local Farmer = World.FindActor(string.format("NPC_Farmer_%02d", Index))
+        if Farmer then
+            Include(Farmer:GetActorLocation())
+            table.insert(Residents, Farmer)
+        end
     end
     -- Authored NPCs already exist while baking. Exclude their mobile capsules
     -- so the navigation surface does not acquire holes at their saved positions.
     local Player = World.FindActor("Player")
     if Player then table.insert(Residents, Player) end
-    Town.StartupPhase = "내비게이션 확인"
-    if World.FindActor("RecastNavMesh-Default") then
-        Town.NavigationReady = true
-    else
-        Town.StartupPhase = "내비게이션 생성"
-        local Built, Failure = World.BuildNavigation(
-            Minimum - Vector.new(5, 5, 4), Maximum + Vector.new(5, 5, 4), Residents)
-        Town.NavigationReady = Built
-        assert(Built, Failure or "WesternDesertTown navigation could not be built")
-    end
+    Town.StartupPhase = "내비게이션 생성"
+    local Built, Failure = World.BuildNavigation(
+        Minimum - Vector.new(10, 10, 4), Maximum + Vector.new(10, 10, 6), Residents)
+    Town.NavigationReady = Built
+    assert(Built, Failure or "WesternDesertTown navigation could not be built")
+    Town.StartupPhase = "도로 경로 계산"
+    Town.BuildRoadGraph()
     Town.StartupPhase = "주민 행동 준비"
     Reset()
 end
