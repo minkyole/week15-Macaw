@@ -207,6 +207,16 @@ namespace Engine {
         bool ProcessSceneTransition(Engine::FWorldHandle Source, Engine::FWorldHandle& Replacement, Core::FString& Error, bool RequireActiveCamera = true);
 
         /**
+         * @brief 백그라운드에서 다 읽어 둔 월드를 현재 월드 자리에 장착하고 시작합니다.
+         * @details 게임 인스턴스와 세션 값은 그대로 유지합니다(시네마틱 씬에서 게임 맵으로 넘어갈 때 사용).
+         * @param LoadedContext FSceneLoadJob::TakeContext로 받은 월드 컨텍스트입니다.
+         * @param ScenePath 장착할 장면의 프로젝트 상대 경로입니다.
+         * @param Error 실패 원인을 기록할 출력 문자열입니다.
+         * @return 새 월드가 시작되면 true입니다.
+         */
+        bool AdoptPreloadedScene(std::unique_ptr<Engine::FWorldContext> LoadedContext, const Core::FString& ScenePath, Core::FString& Error);
+
+        /**
          * @brief 월드 교체 시 증가하는 컨텍스트 세대를 반환합니다.
          * @return 월드 교체 시 증가하는 컨텍스트 세대입니다.
          */

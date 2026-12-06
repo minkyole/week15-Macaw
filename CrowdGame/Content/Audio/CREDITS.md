@@ -3,7 +3,7 @@
 모든 소스는 CC0(퍼블릭 도메인)입니다. 시트 '우선' 항목을 잘라 만든 파일입니다.
 
 - Kenney: Impact Sounds, Interface Sounds, RPG Audio (https://kenney.nl, CC0)
-- OpenGameArt: miniature_saloon.wav (https://opengameart.org/content/miniature-saloon, CC0) → MUS_Saloon_Piano_InWorld
+- 팀에서 직접 생성한 배경 음악 → Music/MUS_MainMenu, MUS_Lobby, MUS_Loading, MUS_Game_Normal, MUS_Game_Final (원본: The Lone Whistle, Waiting Room Lounge, Dust Before the Gale, Dust & Shadows, Final Stand)
 - Freesound (HQ 미리듣기 mp3에서 변환):
   - https://freesound.org/s/813383/ — Horse steps on grass by Luisa_Sanchez (Luisa_Sanchez, CC0)
   - https://freesound.org/s/813382/ — Horse steps on concrete by Luisa_Sanchez (Luisa_Sanchez, CC0)
@@ -22,7 +22,6 @@
   - https://freesound.org/s/521590/ — Hiking Boot Footsteps on Stone by Fission9 (Fission9, CC0)
   - https://freesound.org/s/708191/ — Farm Ambience (Irene Farm): Nature sounds, people chatting in the distance, rooster in background, dog barking. Recorded with ZoomH6 in stereo, with rifle microphone. by RileyB711 (RileyB711, CC0)
   - https://freesound.org/s/320145/ — Night Crickets Ambience on Rural Property by OwlStorm (OwlStorm, CC0)
-  - https://freesound.org/s/711105/ — Wind in desert with muffled gust, bushes, twig and branch shaking, slight rain by felix.blume (felix.blume, CC0)
   - https://freesound.org/s/650574/ — fire crackling loop.wav by soundofsong (soundofsong, CC0)
   - https://freesound.org/s/364991/ — Saloon Door Squeak by forfie (forfie, CC0)
   - https://freesound.org/s/382668/ — Glass Cup Set Down.wav by bbrocer (bbrocer, CC0)

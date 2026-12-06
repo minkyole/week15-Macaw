@@ -26,7 +26,9 @@ namespace Game {
         RoomError,
         LobbyState,
         StartMatch,
-        Travel
+        Travel,
+        SetNickname,
+        PrepareTravel
     };
 
     struct FNetMessage {

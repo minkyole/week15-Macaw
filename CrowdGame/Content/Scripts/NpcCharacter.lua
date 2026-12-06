@@ -3,7 +3,7 @@
 --   1. BeginPlay에서 Shared.Game.Register(Actor, "NPC")로 등록한다.
 --   2. Entry.OnDown / OnGetUp / OnSlapped 콜백을 채운다. 쓰러진 동안(Shared.Game.IsDown(Entry))은 움직이지 않는다.
 --   3. 시설은 Shared.Game.TryUseFacility / LeaveFacility로 잡고 놓는다(하이더와 같은 자리를 나눠 쓰기 때문).
---   4. Entry.FollowTarget이 있으면 그 헌터를 따라간다(오인 사격 반응).
+--   4. Entry.OnMistakenShot은 제자리 분노 모션을 한 번 재생한다(오인 사격 반응).
 --   5. 달리기, 점프, 따귀, 도발은 하지 않는다. 걷기 속도는 플레이어와 같은 1.55 m/s.
 
 local IdleAnimation = "Animations/ActionAdventure/idle.masset"
@@ -27,11 +27,8 @@ local OneShot = false  -- 한 번 재생하는 동작(따귀 반응, 일어나�
 -- 전용 서버는 애니메이션 시간을 흘리지 않을 수 있어 "재생 중" 판정만 믿으면 NPC가 동작 중에 멈춥니다. 이 시간이 지나면 끝난 것으로 봅니다.
 local OneShotLimit = 3.0
 local OneShotLeft = 0
-local Following = false
-local FollowMovement = nil      -- 따라가기에 쓰는 엔진 CharacterMovement 컴포넌트
-local FollowMovementOwned = false -- 순찰 없이 따라가기 때문에 새로 붙인 컴포넌트인지
-local FollowSpeed = 1.55   -- 플레이어 걷기 속도와 같습니다.
-local FollowStop = 1.6     -- 헌터와 이 거리(m)까지만 다가갑니다.
+local OneShotStarted = false
+local AngryAfterGetUp = false
 local WorkRange = 0.5  -- 맵에서 시설 자리 위에 놓인 NPC는 그 자리를 잡고 시설 동작(농사일 등)을 반복합니다.
 local Patrol
 local PatrolWalking = false
@@ -155,7 +152,7 @@ local function UpdateWesternRoam(DeltaTime)
 end
 
 -- 지금 서 있는 시설 자리를 잡으면 그 시설 동작을 반복 애니메이션으로 씁니다.
--- 자리를 못 잡았는데(쓰러지거나 헌터를 따라가 자리를 벗어남) 시설 동작이 남아 있으면 기본 대기 동작으로 바꿉니다.
+-- 자리를 못 잡았는데(쓰러지거나 작업이 중단되어 자리를 벗어남) 시설 동작이 남아 있으면 기본 대기 동작으로 바꿉니다.
 -- 엔진 CharacterMovement 컴포넌트를 찾거나 붙이고 턱 높이·경사를 플레이어와 같은 값(Config.CharacterMovement)으로 맞춥니다.
 -- 두 번째 반환값은 이번에 새로 붙였는지입니다. 순찰이 붙인 컴포넌트는 이미 있으므로 false입니다.
 local function CharacterMovement()
@@ -190,11 +187,11 @@ local function PlayLoop()
     PlayAnimation(Loop, true, Rate)
 end
 
-local function PlayOnce(Path)
+local function PlayOnce(Path, Limit)
     if Patrol then Patrol:SetPatrolPaused(true) end
     OneShot = true
-    OneShotLeft = OneShotLimit
-    Following = false
+    OneShotLeft = Limit or OneShotLimit
+    OneShotStarted = false
     PlayAnimation(Path, false, 1)
 end
 
@@ -214,7 +211,17 @@ function BeginPlay()
 
     Entry = Shared.Game.Register(Actor, "NPC")
 
+    Entry.OnMistakenShot = function()
+        if OneShot and Entry.Animation == Config.Anim.Angry then return end
+        if WesternRoam and Shared.Western then
+            Patrol:SetBlackboardBoolean(Shared.Western.Keys.Interrupted, true)
+            Shared.Western.Release(Entry)
+            RoamActionStarted, RoamLastAnim = false, nil
+        end
+        PlayOnce(Config.Anim.Angry, Config.NpcAngryTime)
+    end
     Entry.OnDown = function()
+        AngryAfterGetUp = false
         if WesternRoam and Shared.Western then
             Patrol:SetBlackboardBoolean(Shared.Western.Keys.Interrupted, true)
             Shared.Western.Release(Entry)
@@ -234,7 +241,9 @@ function BeginPlay()
     end
     Entry.OnGetUp = function()
         RoamLastAnim = nil
-        if not Patrol then TakeWorkSlot() end
+        AngryAfterGetUp = Entry.AngryAfterRecovery == true
+        Entry.AngryAfterRecovery = nil
+        if not Patrol and not AngryAfterGetUp then TakeWorkSlot() end
         PlayOnce(Config.Anim.GetUp)
     end
     Entry.OnSlapped = function()
@@ -265,61 +274,6 @@ function BeginPlay()
     PlayLoop()
 end
 
--- 오인 사격한 헌터를 따라갑니다(Entry.FollowTarget은 GameMode가 정하고 시간이 지나면 지웁니다).
-local function UpdateFollow(DeltaTime)
-    local Target = Entry.FollowTarget
-    if not Target or not Target.Actor:IsValid() then
-        if Following then
-            Following = false
-            -- 순찰 없이 따라가려고 붙인 이동은 끕니다. 켜 두면 의자·작업 자리에서 중력으로 떨어집니다.
-            if FollowMovement and FollowMovementOwned then FollowMovement:SetCharacterMovementEnabled(false) end
-            if not Patrol then TakeWorkSlot() end
-            PlayLoop()
-            if Patrol then Patrol:SetPatrolPaused(false) end
-        end
-        return false
-    end
-    if not Following then
-        Following = true
-        Shared.Game.LeaveFacility(Entry)
-        if WesternRoam and Shared.Western then
-            Shared.Western.Release(Entry)
-            RoamActionStarted = false
-            RoamLastAnim = nil
-            Patrol:SetBlackboardBoolean(Shared.Western.Keys.Interrupted, true)
-        end
-        if Patrol then Patrol:SetPatrolPaused(true) end
-        -- 순찰은 이동 컴포넌트가 이미 있으면 시작하지 못하므로, 순찰 시작 전에는 붙이지 않고 직접 밉니다.
-        if FollowMovement == nil and not PendingWesternRoam then
-            local Movement, Created = CharacterMovement()
-            FollowMovement, FollowMovementOwned = Movement or false, Created
-        end
-        if FollowMovement and FollowMovementOwned then FollowMovement:SetCharacterMovementEnabled(true) end
-    end
-    local Here = Actor:GetActorLocation()
-    local Offset = Target.Actor:GetActorLocation() - Here
-    Offset = Vector.new(Offset.x, Offset.y, 0)
-    local Distance = Offset:Length()
-    local Pose = Actor:GetActorTransform()
-    if Distance > 0.01 then
-        Pose.Rotation = Quat.new(Vector.new(0, 0, 1), math.atan2(Offset.y, Offset.x))
-        Actor:SetActorTransform(Pose)
-    end
-    if Distance > FollowStop then
-        -- 이동은 엔진 컴포넌트가 바닥 판정·턱 오르기·중력과 함께 합니다. 컴포넌트를 못 붙인 액터만 직접 밉니다.
-        if FollowMovement then
-            FollowMovement:SetMaxWalkSpeed(FollowSpeed)
-            FollowMovement:AddCharacterInput(Offset / Distance)
-        else
-            Actor:AddActorWorldOffset(Offset * (math.min(FollowSpeed * DeltaTime, Distance - FollowStop) / Distance), true)
-        end
-        if Entry.Animation ~= WalkAnimation then PlayAnimation(WalkAnimation, true, 1) end
-    elseif Entry.Animation ~= IdleAnimation then
-        PlayAnimation(IdleAnimation, true, 1)
-    end
-    return true
-end
-
 function Tick(DeltaTime)
     if Removed or Entry == nil then
         return
@@ -343,13 +297,20 @@ function Tick(DeltaTime)
     if not OneShot and Shared.Game.TryNpcAttack(Entry) then return end
     if OneShot then
         OneShotLeft = OneShotLeft - DeltaTime
-        if not Mesh:IsAnimationPlaying() or OneShotLeft <= 0 then
+        local Playing = Mesh:IsAnimationPlaying()
+        if Playing then OneShotStarted = true end
+        if (OneShotStarted and not Playing) or OneShotLeft <= 0 then
+            if AngryAfterGetUp then
+                AngryAfterGetUp = false
+                Entry.OnMistakenShot()
+                return
+            end
             RoamLastAnim = nil
+            if not Patrol then TakeWorkSlot() end
             PlayLoop()
             if Patrol then Patrol:SetPatrolPaused(false) end
         end
     end
-    if not OneShot and UpdateFollow(DeltaTime) then return end
     if WesternRoam and not OneShot then
         local Ok, Err = pcall(UpdateWesternRoam, DeltaTime)
         if not Ok and Shared.Western then

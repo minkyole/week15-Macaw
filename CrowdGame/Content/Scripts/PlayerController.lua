@@ -3,7 +3,7 @@
 --
 -- 공통   WASD 이동(카메라 기준) · Shift 달리기 · Space 점프 · Alt 누르는 동안 카메라만 회전 · Tab 점수판
 -- 하이더 E 시설 이용/종료 · R 누른 채 마우스로 동작 선택 · 좌클릭 따귀 · Q 변장 · T 도발
--- 헌터   우클릭 누른 채 조준 · 좌클릭 발사 · T 용의자 표시
+-- 헌터   우클릭 누른 채 조준 · 좌클릭 발사 · T 거리 힌트
 -- 테스트 P 역할 바꾸고 라운드 다시 시작 · Backspace 시작 위치로
 
 local NetMode = World and World.GetNetMode and World.GetNetMode() or "Standalone"
@@ -323,13 +323,13 @@ local FlashSounds = {
     {"탄약이 없어요", "SFX_Combat_Revolver_Hammer"},
     {"하이더를 잡았어요", "UI_Quest_Complete"},
     {"일반 시민이었어요", "UI_Action_Disabled"},
-    {"용의자를 표시했어요", "UI_Quest_Update"},
+    {"거리 힌트 활성화", "UI_Quest_Update"},
     {"타깃설정 완료", "UI_Item_Pickup"},
     {"변장했어요", "UI_Item_Equip"},
     {"헌터가 되었어요", "UI_Quest_Accept"},
     {"하이더가 되었어요", "UI_Quest_Accept"},
     {"뒤에 쓸 수 있어요", "UI_Action_Disabled"},
-    {"표시할 사람을 바라보세요", "UI_Action_Disabled"},
+    {"거리 힌트를 사용할 수 없어요", "UI_Action_Disabled"},
     {"등 뒤에서 타깃설정하세요", "UI_Action_Disabled"},
     {"따라 할 동작이 없어요", "UI_Action_Disabled"},
 }
@@ -844,7 +844,7 @@ local function OnDown(Entry, Duration, Reason)
     StopMovement()
     if not Entry.Ragdoll then PlayAction(Config.Anim.Down, false) end
     State.mAnimMode = "Down"
-    Flash(Reason == "Caught" and "잡혔어요! 곧 헌터로 일어나요" or Reason == "NpcAttack" and "NPC에게 공격당했어요! 5초 뒤 일어나요"
+    Flash(Reason == "Caught" and "잡혔어요! 점수 초기화 / 5초 뒤 헌터 전환" or Reason == "NpcAttack" and "NPC에게 공격당했어요! 5초 뒤 일어나요"
         or Reason == "Slapped" and "공격당했어요! 5초 뒤 일어나요" or Reason == "Shot" and "총에 맞았어요! 5초 뒤 일어나요" or "쓰러졌어요", Duration)
 end
 
@@ -986,11 +986,11 @@ local function HunterInput()
     if not Config.IsLobby and ControlPressed(Key.T) then
         local Origin, Direction = Aim()
         if Game.CooldownLeft(State.mEntry, "Mark") > 0 then
-            Flash("표시는 " .. Seconds(Game.CooldownLeft(State.mEntry, "Mark")) .. " 뒤에 쓸 수 있어요")
-        elseif Game.RequestMark(State.mEntry, Origin, Direction) then
-            Flash("용의자를 표시했어요")
+            Flash("거리 힌트는 " .. Seconds(Game.CooldownLeft(State.mEntry, "Mark")) .. " 뒤에 쓸 수 있어요")
+        elseif Game.RequestDistanceHint(State.mEntry) then
+            Flash("거리 힌트 활성화 (10초)")
         else
-            Flash("표시할 사람을 바라보세요")
+            Flash("거리 힌트를 사용할 수 없어요")
         end
     end
 end
@@ -1067,7 +1067,7 @@ local function DrawStatus(Entry)
     if Role == "Hunter" then
         Goal = "하이더를 찾아 잡으세요"
         Detail = Entry.Ammo > 0 and string.format("탄약 %d발", Entry.Ammo)
-            or string.format("탄약 회복까지 %s", Seconds(Config.AmmoRecoverTime - Entry.AmmoRecover))
+            or "탄약 없음 / 팀원의 포획을 기다리세요"
     elseif Role == "Hider" then
         Goal = "군중 속에 섞이세요"
         local Still = Entry.Action and 0 or Entry.IdleTime
@@ -1110,8 +1110,9 @@ local function DrawAbilities(Entry)
         Txt("TargetLabel", "타깃설정", {AnchorX = 0, AnchorY = 1, X = 330, Y = -110, Size = 16, Width = 150, Color = Cream, Z = 4})
     elseif Entry.Role == "Hunter" then
         Slot("Top", {Icon = "IconMark", Key = ControlHint("T", Key.T), Left = Game.CooldownLeft(Entry, "Mark")})
+        Txt("HintAbilityLabel", "거리 힌트", {AnchorX=0, AnchorY=1, X=150, Y=-302, Width=180, Size=16, Color=Cream, Z=4})
         Slot("Right", {Icon = "IconAmmo", Badge = tostring(Entry.Ammo),
-                       Left = Entry.Ammo <= 0 and (Config.AmmoRecoverTime - Entry.AmmoRecover) or 0})
+                       Left = 0})
         Slot("Bottom", {Icon = "IconLook", Key = ControlHint("우", Key.MouseRight), Active = State.mGunOut})
     end
 end
@@ -1176,25 +1177,62 @@ local function DrawWarnings(Entry, Step)
     end
 end
 
+-- Rank uses only the score remaining at the end of this match.
+local function ResultRows()
+    local Rows = NetMode == "Client" and (NetworkView.Board or {}) or Game.Scoreboard()
+    return Game.RankScoreboard(Rows)
+end
+
 local function DrawResult(Round)
-    if Round.State ~= "Ended" and Round.State ~= "Leaving" then
-        return
+    if Round.State ~= "Ended" and Round.State ~= "Leaving" then return end
+    local Rows = ResultRows()
+    local ResultKey = tostring(Round.Number)..":"..tostring(Round.Winner)
+    if State.mResultKey ~= ResultKey then State.mResultKey, State.mResultPage = ResultKey, 0 end
+    local Pages = math.max(1, math.ceil(#Rows / 10))
+    local Delta = ControlPressed(Key.A) and -1 or ControlPressed(Key.D) and 1 or 0
+    if Controls.Pad then
+        if Input.WasGamepadButtonPressed(GamepadButton.DpadLeft, Controls.Slot) then Delta = -1 end
+        if Input.WasGamepadButtonPressed(GamepadButton.DpadRight, Controls.Slot) then Delta = 1 end
     end
-    Img("ResultDim", nil, {Stretch = true, Z = 50, Color = {0, 0, 0, 0.45}})
-    Panel("Result", {X = 0, Y = 0, W = 720, H = Round.Final and 300 or 250, Z = 51})
-    local Center = function(Y, Size, Color)
-        return {X = 0, Y = Y, Width = 680, Size = Size, Color = Color, Z = 53}
+    State.mResultPage = ((State.mResultPage or 0) + Delta) % Pages
+    local First = State.mResultPage * 10 + 1
+    local Shown = math.min(10, math.max(0, #Rows - First + 1))
+    local H = 360 + Shown * 42
+    local Top = -H / 2
+    local function Center(Y, Size, Color)
+        return {Y=Y,Width=850,Size=Size,Color=Color,Z=54}
     end
-    local Label = Config.Rounds and string.format("%d / %d 라운드 종료", Round.Number, Config.Rounds) or "라운드 종료"
-    Txt("ResultLabel", Round.Final and "최종 결과" or Label, Center(-80, 18, Gold))
-    Txt("ResultTitle", Round.Winner == "Hider" and "하이더 승리" or "헌터 승리", Center(-30, 50, Cream))
-    Txt("ResultMessage", Round.Message, Center(30, 22, Dim))
-    if Round.Final then
-        Txt("ResultTotal", string.format("내 총점 %d점", State.mEntry.TotalScore or 0), Center(76, 26, Cream))
-        Txt("ResultNext", string.format("%d초 뒤 로비로 돌아갑니다", math.max(0, math.ceil(Round.RestartLeft))), Center(120, 18, Gold))
-    else
-        Txt("ResultNext", string.format("다음 라운드까지 %d초", math.ceil(Round.RestartLeft)), Center(84, 18, Gold))
+    local function IsMe(Row)
+        return Row.IsSelf or (Row.PlayerId and Row.PlayerId == NetworkView.PlayerId) or (not Row.PlayerId and Row.Name == "You")
     end
+    local Me
+    for _, Row in ipairs(Rows) do if IsMe(Row) then Me=Row;break end end
+    Img("ResultDim",nil,{Stretch=true,Z=50,Color={0.005,0.012,0.02,0.8}})
+    Panel("Result",{X=0,Y=0,W=920,H=H,Z=51})
+    Img("ResultRule",nil,{Y=Top+8,Width=820,Height=3,Z=53,Color={0.025,0.79,0.49,1}})
+    Txt("ResultLabel","경기 종료 / 개인 순위",Center(Top+40,19,Gold))
+    Txt("ResultTitle",Round.Winner=="Hider" and "교육생 승리" or "코치 승리",Center(Top+92,44,Cream))
+    Txt("ResultMessage",Round.Message,Center(Top+141,20,Dim))
+    Txt("ResultMine",Me and string.format("내 순위 %d위 / %d점",Me.Rank,Me.Score) or "순위를 집계하고 있습니다",Center(Top+187,25,Gold))
+    Txt("ResultRankHead","등수",{X=-350,Y=Top+231,Width=110,Size=18,Color=Dim,Z=54})
+    Txt("ResultNameHead","이름",{X=-240,Y=Top+231,Width=400,AlignX=0,Align="Left",Size=18,Color=Dim,Z=54})
+    Txt("ResultScoreHead","점수",{X=360,Y=Top+231,Width=150,AlignX=1,Align="Right",Size=18,Color=Dim,Z=54})
+    for I=1,Shown do
+        local Row=Rows[First+I-1]
+        local Y=Top+270+(I-1)*42
+        local Own=IsMe(Row)
+        local Color=Own and Gold or Cream
+        Img("ResultStripe"..I,nil,{Y=Y,Width=840,Height=38,Z=52,
+            Color=Own and {0.025,0.79,0.49,0.16} or {1,1,1,I%2==0 and 0.04 or 0.015}})
+        Txt("ResultRank"..I,Row.Rank.."위",{X=-350,Y=Y,Width=110,Size=23,Color=Color,Z=54})
+        local Name=(Row.PlayerId or Row.IsSelf) and Row.Name or Row.Name:gsub("^Bot ","봇 ")
+        Txt("ResultName"..I,Name..(Own and " (나)" or ""),
+            {X=-240,Y=Y,Width=490,AlignX=0,Align="Left",Size=23,Color=Color,Z=54})
+        Txt("ResultScore"..I,Row.Score.."점",{X=360,Y=Y,Width=150,AlignX=1,Align="Right",Size=23,Color=Color,Z=54})
+    end
+    Txt("ResultPages",Pages>1 and string.format("%d / %d 페이지 / %s",State.mResultPage+1,Pages,Controls.Pad and "방향 패드 좌우" or "A / D")
+        or "동점은 공동 순위 / 잡히면 점수 초기화",Center(H/2-69,18,Dim))
+    Txt("ResultNext",string.format("%d초 뒤 로비로 돌아갑니다",math.max(0,math.ceil(Round.RestartLeft or 0))),Center(H/2-29,21,Gold))
 end
 
 local function DrawEmoteMenu()
@@ -1237,8 +1275,10 @@ local function DrawScoreboard()
     for Index = 1, Shown do
         local Row = Rows[Index]
         local Y = Top + 80 + Index * 38
-        local Color = Row.Name == "You" and Gold or Row.Down and Dim or Cream
-        local Name = Row.Name == "You" and "나" or Row.Name:gsub("^Bot ", "봇 ")
+        local Own = Row.IsSelf or (Row.PlayerId and Row.PlayerId == NetworkView.PlayerId) or (not Row.PlayerId and Row.Name == "You")
+        local Color = Own and Gold or Row.Down and Dim or Cream
+        local Name = (Row.PlayerId or Row.IsSelf) and Row.Name or Row.Name:gsub("^Bot ", "봇 ")
+        if Own then Name = Name .. " (나)" end
         if Index % 2 == 0 then
             Img("BoardStripe" .. Index, nil, {X = 0, Y = Y, Width = 560, Height = 34, Z = 41, Color = {1, 1, 1, 0.04}})
         end
@@ -1301,6 +1341,12 @@ local function UpdateHUD(Step)
         if State.mGunOut and not (Shared.Lobby and Shared.Lobby.InputBlocked) then
             Img("Crosshair", "Crosshair", {Width = 48, Height = 48, Z = 5})
         end
+        EndHUD()
+        return
+    end
+
+    if Round.State == "Ended" or Round.State == "Leaving" then
+        DrawResult(Round)
         EndHUD()
         return
     end
@@ -1390,7 +1436,7 @@ local function ReadNetworkSnapshot(Snapshot)
                 NetworkView.ShotId = Id
             end
         elseif Fields[1] == "B" then
-            table.insert(NetworkView.Board, {Name = Fields[2], Role = Fields[3], Score = tonumber(Fields[4]), Down = tonumber(Fields[5]) == 1})
+            table.insert(NetworkView.Board, {Name = Fields[2], Role = Fields[3], Score = tonumber(Fields[4]), Down = tonumber(Fields[5]) == 1, Rank=tonumber(Fields[6]), PlayerId=tonumber(Fields[7])})
         elseif Fields[1] == "P" then
             table.insert(NetworkView.Actors, {Key = "P" .. Fields[2], PlayerId = tonumber(Fields[2]), Model = OptionalText(Fields[3]),
                 Animation = OptionalText(Fields[4]), Loop = tonumber(Fields[5]) == 1, Rate = 1, Targeted = tonumber(Fields[6]) == 1,

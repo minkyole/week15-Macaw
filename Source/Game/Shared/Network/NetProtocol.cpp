@@ -140,6 +140,15 @@ namespace Game {
         }
     }
 
+    bool IsValidNickname(std::string_view Name) {
+        if (!IsValidRoomName(Name)) return false;
+        std::size_t Count{};
+        for (const unsigned char Byte : Name) {
+            if ((Byte & 0xc0) != 0x80) ++Count;
+        }
+        return Count <= 12;
+    }
+
     bool IsValidRoomName(std::string_view Name) {
         if (Name.empty() || Name.size() > MaxRoomNameBytes || Name.front() == ' ' || Name.back() == ' ') {
             return false;

@@ -88,6 +88,7 @@ namespace Engine {
          */
         bool ResolveMesh() override;
         bool IsCollisionAssetPending() const override;
+        bool IsVisualAssetPending() const override;
 
         /**
          * @brief 현재 표시·에셋 상태에서 렌더 프록시를 생성할지 판정합니다.

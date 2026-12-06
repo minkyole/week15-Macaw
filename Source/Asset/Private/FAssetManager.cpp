@@ -1446,6 +1446,25 @@ namespace Asset {
         return Handle;
     }
 
+    Int32 FAssetManager::PrioritizeAsyncLoads(const Core::FString& PathPart) {
+        if (mAsyncLoading == nullptr || PathPart.empty()) {
+            return 0;
+        }
+
+        const auto Lower{[](std::string Text) {
+            std::ranges::replace(Text, '\\', '/');
+            std::ranges::transform(Text, Text.begin(), [](unsigned char Character) { return static_cast<char>(std::tolower(Character)); });
+            return Text;
+        }};
+        const std::string Part{Lower(std::string{PathPart})};
+        auto& Queued{mAsyncLoading->mQueued};
+        const auto Boundary{std::stable_partition(Queued.begin(), Queued.end(), [&](const FAsyncLoading::FRequest& Request) {
+            return Lower(Request.mPath.generic_string()).find(Part) != std::string::npos;
+        })};
+
+        return static_cast<Int32>(std::distance(Queued.begin(), Boundary));
+    }
+
     std::shared_ptr<Asset::FAssetLoadHandle> FAssetManager::RequestAsyncTexture(const Core::FGuid& Guid) {
         const auto Loaded{std::ranges::find_if(mTextures, [&Guid](const auto& Item) {
             return Item.second->GetGuid() == Guid;
