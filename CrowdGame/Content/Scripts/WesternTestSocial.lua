@@ -343,7 +343,7 @@ local function EndSession(Session, Cancelled, Reason)
             local Job = Town.Jobs[Entry.Id]
             if Job and Job.Social == Member then Town.Release(Entry) end
             if Alive(Entry) then
-                Entry.WesternSocialStatus = Cancelled and ("공동 동작 종료 · " .. Reason) or "공동 동작 완료"
+                Entry.WesternSocialStatus = Cancelled and ("공동 동작 종료 / " .. Reason) or "공동 동작 완료"
                 if Cancelled and Member.Started then
                     local WasSeated = Session.StartedAt and Town.Clock - Session.StartedAt >= 2.24
                         and (Member.Index == 1 or Session.Base.Id == "Cards")
@@ -405,7 +405,7 @@ local function Invite(Leader, Base, Config, Dispatched)
         Session.Members[Index] = Member
         Entry.WesternSocial = Member
         Entry.WesternDepartAt = Town.Clock + (Index - 1) * 0.25
-        Entry.WesternSocialStatus = Base.Label .. " · 상대에게 접근"
+        Entry.WesternSocialStatus = Base.Label .. " / 상대에게 접근"
         Session.Duration = math.max(Session.Duration, Duration(Phases))
         Session.ArrivalDeadline = math.max(Session.ArrivalDeadline,
             Town.Clock + Distance(Entry.Actor:GetActorLocation(), Position) / 1.55 + 15)
@@ -512,7 +512,7 @@ function BeginPlay()
         for _, Member in ipairs(Session.Members) do
             if not Member.Detached and (not Alive(Member.Entry)
                 or Member.Started and Distance(Member.Entry.Actor:GetActorLocation(), Member.Slot.Position) > 1.8) then
-                EndSession(Session, true, "상대 이동·피격·이탈")
+                EndSession(Session, true, "상대 이동/피격/이탈")
                 return true
             end
         end
@@ -523,7 +523,7 @@ function BeginPlay()
             end
             Session.StartedAt = Town.Clock
             for _, Member in ipairs(Session.Members) do
-                Member.Entry.WesternSocialStatus = Session.Base.Label .. " · 함께 동작 중"
+                Member.Entry.WesternSocialStatus = Session.Base.Label .. " / 함께 동작 중"
             end
         end
         Job.Elapsed = Town.Clock - Session.StartedAt
@@ -538,7 +538,7 @@ function BeginPlay()
         local Related = Job.Facility.RelatedFacility
         if Related and Related.User == Entry then Related.User = nil end
         if Job.Social and not Job.Social.Detached and not Job.Social.Session.Closing then
-            EndSession(Job.Social.Session, true, "이동·피격·이탈")
+            EndSession(Job.Social.Session, true, "이동/피격/이탈")
         end
     end
 
@@ -630,7 +630,7 @@ local function UpdateSocial()
             local Moved = Member.Started and Distance(Entry.Actor:GetActorLocation(), Member.Slot.Position) > 1.8
             if not Member.Detached and (not Alive(Entry) or MissingJob or Moved
                 or Town.Clock > Session.ArrivalDeadline + Session.Duration) then
-                EndSession(Session, true, "상대 이탈·접근 실패")
+                EndSession(Session, true, "상대 이탈/접근 실패")
                 break
             end
         end
@@ -670,7 +670,7 @@ local function UpdateSocial()
                 Town.Release(Entry)
                 Entry.WesternEvent, Entry.WesternQueueAtFront = nil, nil
                 Entry.WesternNext = Index % 2 == 0 and "Rest" or "ReturnBucket"
-                Entry.WesternSocialStatus = "펌프 점검 · 다른 대기 장소로 이동"
+                Entry.WesternSocialStatus = "펌프 점검 / 다른 대기 장소로 이동"
                 Interrupt(Entry)
             end
         end
