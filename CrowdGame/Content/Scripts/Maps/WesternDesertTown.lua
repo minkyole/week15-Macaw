@@ -619,7 +619,15 @@ local AnimationCopies = {
         ["Animations/Farming/kneeling idle.masset"] = "TestScenes/WesternInteractionTest/AnimationsV2/Ch38_nonPBR/Farming/kneeling idle.masset",
     },
 }
+-- 리타깃 사본 중 다리가 펴진 채 저장된 앉기 클립(허벅지가 아래에서 약 18°, 정상 앉기는 약 96°)은
+-- 골반 높이(0.515)가 같은 정상 앉기 클립으로 바꿔 재생합니다. 의자 높이 보정(SeatPelvis)은 그대로 맞습니다.
+local BrokenSeatClips = {
+    ["Animations/Mixamo/Sitting Idle.masset"] = "Animations/Mixamo/Sitting Talking.masset",
+    ["Animations/Mixamo/Cards.masset"] = "Animations/Mixamo/Sitting Talking.masset",
+}
+
 function Town.AnimationFor(Entry, Animation)
+    Animation = BrokenSeatClips[Animation] or Animation
     local Model = Entry and Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
     if Animation == "Animations/Mixamo/Shooting Pistol.masset" then
         return "TestScenes/WesternInteractionTest/ShootingAnimationsV1/" .. Model
