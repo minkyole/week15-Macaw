@@ -140,7 +140,7 @@ namespace Viewer {
          * @param BackgroundOverlay 배경 깊이와 함께 표시할 외부 소유 오버레이이며 없으면 nullptr입니다.
          * @return 현재 콘텐츠의 표시 결과를 준비했으면 true입니다.
          */
-        bool Render(const Engine::FPrimitiveDrawInterface* EditorElements = nullptr, const Engine::FPrimitiveDrawInterface* BackgroundOverlay = nullptr, bool CheckerboardBackground = false);
+        bool Render(const Engine::FPrimitiveDrawInterface* EditorElements = nullptr, const Engine::FPrimitiveDrawInterface* BackgroundOverlay = nullptr, bool CheckerboardBackground = false, Index_t ForcedMeshLod = InvalidIndex);
 
         /**
          * @brief 현재 콘텐츠를 렌더링한 뒤 독립된 최종 컬러 이미지를 만듭니다.

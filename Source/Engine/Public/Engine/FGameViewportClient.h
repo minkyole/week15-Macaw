@@ -65,6 +65,7 @@ namespace Engine {
          * @param[in] DeltaTime 프레임에서 진행할 초 단위 시간입니다.
          */
         void ProcessInput(const Core::FInput& Input, float DeltaTime);
+        void ProcessInput(const Core::FInput& Input, float DeltaTime, const FVector2& ViewportSize);
 
         /**
          * @brief 뷰포트 또는 패널의 현재 내용을 그립니다.

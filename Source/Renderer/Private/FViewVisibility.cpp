@@ -10,6 +10,7 @@
 #include "Core/Stats.h"
 #include "FScenePrimitive.h"
 #include "FScene.h"
+#include "Engine/FSceneViewFamily.h"
 #include "Engine/Particles/FParticleRenderData.h"
 
 #include <cmath>
@@ -59,14 +60,16 @@ namespace Renderer {
         return true;
     }
 
-    void Renderer::FViewVisibility::Build(const Renderer::FScene& Scene, const FMatrix& ViewProjection) {
+    void Renderer::FViewVisibility::Build(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family) {
         static Core::FStat BuildTime{"render", "View visibility CPU", Core::EStatUnit::Milliseconds};
         const Core::FScopedStatTimer BuildTimer{BuildTime};
 
         const auto Primitives{Scene.GetPrimitiveVisibilityData()};
-        const Renderer::FViewFrustum Frustum{ViewProjection};
+        const Engine::FSceneView& View{Family.mView};
+        const Renderer::FViewFrustum Frustum{View.mViewProjection};
+        const bool UseFoliageDensity{!View.mOrthographic && Family.mForcedMeshLod == InvalidIndex && Family.mViewMode != Engine::EViewMode::Wireframe};
 
-        mViewProjection = ViewProjection;
+        mViewProjection = View.mViewProjection;
         mInFrustum.assign(Primitives.size(), 0);
         mDrawnPrimitives.clear();
         mInFrustumPrimitives.clear();
@@ -88,7 +91,7 @@ namespace Renderer {
                 continue;
             }
 
-            if (!InFrustum || !Primitive.IsMeshPassCandidate()) {
+            if (!InFrustum || !Primitive.IsMeshPassCandidate() || (UseFoliageDensity && !Primitive.IsWithinDrawDistance(View.mLocation))) {
                 continue;
             }
 

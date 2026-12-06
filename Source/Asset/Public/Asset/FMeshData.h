@@ -14,6 +14,8 @@
 #include "Asset/FSubMesh.h"
 #include "Asset/FMeshMaterialSlot.h"
 
+#include <memory>
+
 namespace Asset {
 
     /**
@@ -21,6 +23,10 @@ namespace Asset {
      * @ingroup Asset
      */
     struct FMeshData {
+    private:
+        friend class FAssetManager;
+        struct FTriangleBVH;
+
     public:
         /**
          * @brief 정점별 위치 벡터 배열의 참조를 반환합니다.
@@ -133,7 +139,7 @@ namespace Asset {
         /**
          * @brief 현재 정점 위치를 모두 감싸는 로컬 공간 경계 상자를 계산해 설정합니다.
          */
-        void ComputeBounds();
+        void ComputeBounds(bool BuildTriangleBlocks = false);
 
         /**
          * @brief 정점 속성과 인덱스 배열에 할당된 CPU 메모리 바이트 수를 반환합니다.
@@ -141,7 +147,16 @@ namespace Asset {
          */
         std::size_t GetAllocatedBytes() const;
 
+        bool RaycastTriangles(const FRay& Ray, const FRayBoxIntersection& Intersection, float& Distance, bool IncludeEnd) const;
+
     private:
+        void BuildTriangleBVH();
+        void BuildTriangleBlockBounds();
+
+    private:
+        std::shared_ptr<const FTriangleBVH> mTriangleBVH{};
+        Core::TArray<FBox> mTriangleBlockBounds{};
+
         /**
          * @brief CPU 위치·법선 정점 목록입니다.
          */

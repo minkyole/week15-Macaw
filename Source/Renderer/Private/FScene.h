@@ -45,9 +45,11 @@ namespace Renderer {
             bool HasParticles() const;
             bool CastsShadow() const;
             bool ReceivesShadow() const;
+            bool IsWithinDrawDistance(const FVector& ViewLocation) const;
 
         private:
             FBox mBounds{};
+            float mDrawDistanceSquared{};
             bool mMesh{};
             bool mParticles{};
             bool mCastShadow{};

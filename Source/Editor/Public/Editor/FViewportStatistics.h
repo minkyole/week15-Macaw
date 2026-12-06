@@ -13,6 +13,7 @@
 
 namespace Engine {
     class UWorld;
+    struct FWidgetDrawList;
 }
 
 namespace RenderCore {
@@ -186,6 +187,10 @@ namespace Editor {
          * @param[in,out] DrawList 오버레이를 추가할 ImGui 목록이며 nullptr이면 통계 그리기를 생략합니다.
          */
         void Draw(float DeltaTime, const Engine::UWorld* World, const RenderCore::FRenderStats& Render, const FVector2& Origin, const FVector2& Size, ImDrawList* DrawList = nullptr) const;
+        void BuildOverlay(Engine::FWidgetDrawList& DrawList, const FVector2& Size) const;
+
+    private:
+        Core::TArray<Core::FString> CollectOverlayLines(std::size_t MaximumLines) const;
 
     private:
         /**
