@@ -107,6 +107,8 @@ namespace Editor {
         }
 
         mMesh = mContent->GetMesh();
+        mPendingLodGroup = mMesh->GetLodGroupOverride();
+        mPreviewLod = InvalidIndex;
         mSkeletalMesh = mContent->GetSkeletalMesh();
         mSkeleton = mContent->GetSkeleton();
         mSkeletonPath = SkeletonPath;
@@ -457,6 +459,7 @@ namespace Editor {
 
         ImGui::SameLine();
         ImGui::TextDisabled(mSkeleton != nullptr ? "Click bone | LMB: orbit | MMB: pan | Wheel: zoom | RMB + WASD/QE: fly | RMB + Wheel: speed | Shift: fast | F: frame | W/E: move/rotate" : "LMB: orbit | MMB: pan | Wheel: zoom | RMB + WASD/QE: fly | RMB + Wheel: speed | Shift: fast | F: frame");
+        DrawLodSettings();
         DrawMaterials();
 
         if (mSkeletalMesh != nullptr) {
@@ -479,6 +482,92 @@ namespace Editor {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{1.0f, 0.45f, 0.45f, 1.0f});
             ImGui::TextWrapped("%s", mError.c_str());
             ImGui::PopStyleColor();
+        }
+    }
+
+    void Editor::FMeshViewer::DrawLodSettings() {
+        if (!ImGui::CollapsingHeader("LOD Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
+            return;
+        }
+
+        ImGui::TextUnformatted("LOD Group");
+        ImGui::SameLine(126.0f);
+        ImGui::SetNextItemWidth(196.0f);
+        const char* PendingLabel{mPendingLodGroup.has_value() ? Asset::GetMeshLodPreset(*mPendingLodGroup).mLabel : "Project Default"};
+        if (ImGui::BeginCombo("##LodGroup", PendingLabel)) {
+            if (ImGui::Selectable("Project Default", !mPendingLodGroup.has_value())) {
+                mPendingLodGroup.reset();
+            }
+
+            for (const auto& Preset : Asset::GetMeshLodPresets()) {
+                if (ImGui::Selectable(Preset.mLabel, mPendingLodGroup == Preset.mGroup)) {
+                    mPendingLodGroup = Preset.mGroup;
+                }
+            }
+
+            ImGui::EndCombo();
+        }
+
+        const auto Previous{mMesh->GetLodGroupOverride()};
+        ImGui::BeginDisabled(Previous == mPendingLodGroup);
+        if (ImGui::Button("Apply Changes")) {
+            mError.clear();
+            mMesh->SetLodGroupOverride(mPendingLodGroup);
+            const auto Path{Core::FilePath::FromUtf8(mPath)};
+            const bool Saved{mSkeletalMesh != nullptr ? mAssets->SaveSkeletalMesh(Path, *mSkeletalMesh.Get(), mError) : mAssets->SaveMesh(Path, *mMesh.Get(), mError)};
+            if (Saved) {
+                mPreviewLod = InvalidIndex;
+            } else {
+                mMesh->SetLodGroupOverride(Previous);
+            }
+        }
+        ImGui::EndDisabled();
+
+        const auto& Active{Asset::GetMeshLodPreset(mMesh->GetLodGroup())};
+        ImGui::Text("Active Group: %s", Active.mLabel);
+        ImGui::Text("Max Levels: %u | Screen Error: %.2f px", Active.mMaxLevels, Active.mPixelError);
+        ImGui::TextUnformatted("Preview LOD");
+        ImGui::SameLine(126.0f);
+        ImGui::SetNextItemWidth(196.0f);
+
+        const Uint32 LodCount{mMesh->GetLodCount()};
+        if (mPreviewLod != InvalidIndex && mPreviewLod >= LodCount) {
+            mPreviewLod = InvalidIndex;
+        }
+
+        const Core::FString PreviewLabel{mPreviewLod == InvalidIndex ? "Auto" : "LOD " + std::to_string(mPreviewLod)};
+        if (ImGui::BeginCombo("##PreviewLod", PreviewLabel.c_str())) {
+            if (ImGui::Selectable("Auto", mPreviewLod == InvalidIndex)) {
+                mPreviewLod = InvalidIndex;
+            }
+
+            for (Index_t Lod{}; Lod < LodCount; ++Lod) {
+                const Core::FString Label{"LOD " + std::to_string(Lod)};
+                if (ImGui::Selectable(Label.c_str(), mPreviewLod == Lod)) {
+                    mPreviewLod = Lod;
+                }
+            }
+
+            ImGui::EndCombo();
+        }
+
+        if (ImGui::BeginTable("MeshLods", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableSetupColumn("Level");
+            ImGui::TableSetupColumn("Triangles");
+            ImGui::TableSetupColumn("Local Error");
+            ImGui::TableHeadersRow();
+
+            for (Index_t Lod{}; Lod < LodCount; ++Lod) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::Text("LOD %zu", Lod);
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", mMesh->GetLodTriangleCount(Lod));
+                ImGui::TableNextColumn();
+                ImGui::Text("%.4f", mMesh->GetLodError(Lod));
+            }
+
+            ImGui::EndTable();
         }
     }
 
@@ -624,7 +713,7 @@ namespace Editor {
         }
 
         mViewer.SetViewMode(mViewMode);
-        mViewer.Render(mPoseBone || Painting || ShowCollision ? &Gizmo : nullptr, BoneShapes.empty() ? nullptr : &Bones);
+        mViewer.Render(mPoseBone || Painting || ShowCollision ? &Gizmo : nullptr, BoneShapes.empty() ? nullptr : &Bones, false, mPreviewLod);
     }
 
     /**

@@ -35,6 +35,12 @@ namespace Editor {
      */
     class FPlayInEditorSession {
     public:
+        enum class EViewportResolution : Uint32 {
+            PanelSize,
+            Fixed,
+            ScreenPercentage
+        };
+
         /**
          * @brief PIE 실행 위치·일시 정지·입력 캡처와 별도 창 크기 설정입니다.
          */
@@ -58,6 +64,11 @@ namespace Editor {
              * @brief 별도 PIE 창의 클라이언트 높이이며 단위는 픽셀입니다.
              */
             Uint32 mWindowHeight{720};
+
+            EViewportResolution mViewportResolution{EViewportResolution::PanelSize};
+            Uint32 mViewportWidth{1920};
+            Uint32 mViewportHeight{1080};
+            Uint32 mScreenPercentage{100};
 
             /**
              * @brief PIE 시작 시 게임 입력을 캡처할지 지정합니다.
@@ -248,6 +259,7 @@ namespace Editor {
         CoreUObject::TObjectRef<CoreUObject::UObject> FindEditorObject(CoreUObject::TObjectRef<CoreUObject::UObject> Duplicate) const;
 
     private:
+        void AttachPlayViewport();
         bool StartMultiplayer();
         bool StartRemoteMultiplayer();
         Core::FString GetSavedMultiplayerScene(Core::FString& Error) const;

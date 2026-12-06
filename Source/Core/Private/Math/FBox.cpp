@@ -12,6 +12,44 @@
 #include <algorithm>
 #include <limits>
 
+FRayBoxIntersection::FRayBoxIntersection(const FRay& Ray)
+    : mOrigin(Ray.mOrigin.mValue),
+      mDirection(Ray.mDirection.mValue),
+      mParallel(_mm_cmpeq_ps(mDirection, _mm_setzero_ps())) {
+    mDirection = _mm_or_ps(_mm_andnot_ps(mParallel, mDirection), _mm_and_ps(mParallel, _mm_set1_ps(1.0f)));
+    const __m128 Magnitude{_mm_andnot_ps(_mm_set1_ps(-0.0f), mDirection)};
+    mUseDivision = (_mm_movemask_ps(_mm_cmplt_ps(Magnitude, _mm_set1_ps(std::numeric_limits<float>::min()))) & 7) != 0;
+    if (!mUseDivision) {
+        mInverseDirection = _mm_div_ps(_mm_set1_ps(1.0f), mDirection);
+    }
+}
+
+bool FRayBoxIntersection::Intersects(const FBox& Bounds, float MaximumDistance) const {
+    float Entry{};
+    return Intersects(Bounds.mMinimum, Bounds.mMaximum, MaximumDistance, Entry);
+}
+
+bool FRayBoxIntersection::Intersects(const FVector& Minimum, const FVector& Maximum, float MaximumDistance, float& Entry) const {
+    const __m128 Sign{_mm_set1_ps(-0.0f)};
+    const __m128 Magnitude{_mm_max_ps(_mm_andnot_ps(Sign, mOrigin), _mm_max_ps(_mm_andnot_ps(Sign, Minimum.mValue), _mm_andnot_ps(Sign, Maximum.mValue)))};
+    const __m128 Padding{_mm_mul_ps(Magnitude, _mm_set1_ps(8.0f * std::numeric_limits<float>::epsilon()))};
+    const __m128 Lower{_mm_sub_ps(_mm_sub_ps(Minimum.mValue, mOrigin), Padding)};
+    const __m128 Upper{_mm_add_ps(_mm_sub_ps(Maximum.mValue, mOrigin), Padding)};
+    const __m128 Outside{_mm_or_ps(_mm_cmpgt_ps(Lower, _mm_setzero_ps()), _mm_cmplt_ps(Upper, _mm_setzero_ps()))};
+    if ((_mm_movemask_ps(_mm_and_ps(mParallel, Outside)) & 7) != 0) {
+        return false;
+    }
+
+    const __m128 First{mUseDivision ? _mm_div_ps(Lower, mDirection) : _mm_mul_ps(Lower, mInverseDirection)};
+    const __m128 Second{mUseDivision ? _mm_div_ps(Upper, mDirection) : _mm_mul_ps(Upper, mInverseDirection)};
+    const __m128 Near{_mm_or_ps(_mm_andnot_ps(mParallel, _mm_min_ps(First, Second)), _mm_and_ps(mParallel, _mm_set1_ps(-std::numeric_limits<float>::infinity())))};
+    const __m128 Far{_mm_or_ps(_mm_andnot_ps(mParallel, _mm_max_ps(First, Second)), _mm_and_ps(mParallel, _mm_set1_ps(std::numeric_limits<float>::infinity())))};
+
+    Entry = std::max({0.0f, Core::Math::Simd::Extract<0>(Near), Core::Math::Simd::Extract<1>(Near), Core::Math::Simd::Extract<2>(Near)});
+    const float Exit{std::min({MaximumDistance, Core::Math::Simd::Extract<0>(Far), Core::Math::Simd::Extract<1>(Far), Core::Math::Simd::Extract<2>(Far)})};
+    return Entry <= Exit;
+}
+
 /**
  * @brief FBox의 초기 상태와 전달받은 의존성을 구성합니다.
  */

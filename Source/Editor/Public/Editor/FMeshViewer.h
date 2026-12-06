@@ -35,6 +35,7 @@
 namespace Asset {
     class FAssetManager;
     class UStaticMesh;
+    enum class EMeshLodGroup;
     class USkeletalMesh;
     class USkeleton;
     class UMaterial;
@@ -192,6 +193,7 @@ namespace Editor {
          * @brief 메시 미리 보기의 정보와 표시 속성을 그립니다.
          */
         void DrawProperties();
+        void DrawLodSettings();
 
         /**
          * @brief 천 칸 전체를 그립니다. 섹션 표, 미리 보기 조작, 고른 천의 탭, 저장 순서입니다.
@@ -375,6 +377,8 @@ namespace Editor {
          * @brief 현재 메시의 비소유 주소입니다.
          */
         CoreUObject::TObjectRef<Asset::UStaticMesh> mMesh{};
+        std::optional<Asset::EMeshLodGroup> mPendingLodGroup{};
+        Index_t mPreviewLod{InvalidIndex};
 
         /**
          * @brief 스켈레탈 미리보기에서 사용하는 공유 에셋입니다.
