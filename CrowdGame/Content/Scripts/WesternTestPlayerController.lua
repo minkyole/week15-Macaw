@@ -877,6 +877,10 @@ local function UpdateEmoteMenu(MouseX, MouseY)
 end
 
 local function HiderInput()
+    if State.mAction == "Facility" then
+        if not Shared.Western and Input.WasPressed(Key.E) then FacilityToggle() end
+        return
+    end
     if Shared.Western then return end
     if Input.WasPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
         local Target = Game.RequestTarget(State.mEntry)
@@ -1086,7 +1090,7 @@ local function DrawBottom(Entry)
         Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Tab 점수판"}
         if NetMode ~= "Client" and not State.mGunOut then table.insert(Keys, 3, "Alt 둘러보기") end
     elseif Entry.Role == "Hider" then
-        Keys = State.mAction == "Facility" and {"E 동작 멈추기", "움직이면 동작이 끝나요"}
+        Keys = State.mAction == "Facility" and {"E 동작 멈추기"}
             or {"우클릭 타깃설정", "Shift 달리기", "Space 점프", "Tab 점수판"}
         if NetMode ~= "Client" and State.mAction ~= "Facility" then table.insert(Keys, 4, "Alt 둘러보기") end
     end
@@ -1589,7 +1593,7 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
     if Playing and not Down and not MenuOpen then
         if Entry.Role == "Hider" then
             HiderInput()
-        elseif Entry.Role == "Hunter" then
+        elseif Entry.Role == "Hunter" and State.mAction ~= "Facility" then
             HunterInput()
         end
     else
@@ -1602,7 +1606,7 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
         UseGraph()
     end
 
-    -- 움직이면 시설 이용과 동작이 끝납니다.
+    -- 이동 입력은 이모트 같은 일반 동작을 중단합니다.
     local WantsMove = Axis(Key.W, Key.S) ~= 0 or Axis(Key.D, Key.A) ~= 0
     if WantsMove and State.mAction ~= nil and State.mAction ~= "Facility" then
         StopAction()
@@ -1610,7 +1614,7 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
 
     if Shared.Western then
         local Animation = Shared.Western.SafePlayerTick(Entry, Step,
-            WantsMove or not Playing or MenuOpen or State.mGunOut)
+            WantsMove, not Playing or MenuOpen or State.mGunOut)
         if Animation then
             State.mAction = "Facility"
             local Job = Shared.Western.Jobs[Entry.Id]

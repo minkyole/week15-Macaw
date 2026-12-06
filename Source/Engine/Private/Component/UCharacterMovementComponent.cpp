@@ -21,6 +21,7 @@ namespace Engine {
 	namespace {
 		constexpr float StandardGravityZ = 9.81f;
 		constexpr float FloorRecoveryLift{0.025f};
+		constexpr float PatrolStepHeight{0.25f};
 		// 언리얼 MAX_FLOOR_DIST 2.4 cm, SWEEP_EDGE_REJECT_DISTANCE 0.15 cm를 m로 옮긴 값입니다.
 		constexpr float MaxFloorDistance{0.024f};
 		constexpr float SweepEdgeRejectDistance{0.0015f};
@@ -172,10 +173,6 @@ namespace Engine {
 		if (GetOwner() == nullptr) {
 			mAllowActorRootMovement = true;
 		}
-	}
-
-	void UCharacterMovementComponent::EnablePatrolStepRules() {
-		mPatrolStepRules = true;
 	}
 
 	bool UCharacterMovementComponent::CanUseUpdatedComponent(const Engine::USceneComponent& Component) const {
@@ -539,7 +536,7 @@ namespace Engine {
 		Engine::USceneComponent* Updated{GetUpdatedComponent()};
 		const auto* Capsule{CoreUObject::Cast<Engine::UCapsuleComponent>(GetUpdatedPrimitive())};
 
-		const float MaxStepHeight{mMaxStepHeight};
+		const float MaxStepHeight{mAllowActorRootMovement ? std::min(mMaxStepHeight, PatrolStepHeight) : mMaxStepHeight};
 		if (Updated == nullptr || Capsule == nullptr || MaxStepHeight <= 0.0f
 			|| !Hit.mBlockingHit || Hit.mStartPenetrating || Delta.IsNearlyZero()) {
 			return false;
@@ -547,7 +544,7 @@ namespace Engine {
 
 		// 언리얼 ACharacter는 캡슐의 CanCharacterStepUpOn을 ECB_No로 두어 다른 캐릭터 위로 올라서지 않습니다.
 		if (CoreUObject::Cast<Engine::UCapsuleComponent>(Hit.GetComponent()) != nullptr
-			|| (mPatrolStepRules && CoreUObject::Cast<Engine::UStaticMeshComponent>(Hit.GetComponent()) == nullptr)) {
+			|| (mAllowActorRootMovement && CoreUObject::Cast<Engine::UStaticMeshComponent>(Hit.GetComponent()) == nullptr)) {
 			return false;
 		}
 
@@ -612,7 +609,7 @@ namespace Engine {
 		Engine::FHitResult DownHit{};
 		MoveUpdatedComponent({0.0f, 0.0f, -StepTravelDownHeight}, Rotation, true, &DownHit);
 		if (DownHit.mStartPenetrating
-			|| (mPatrolStepRules && (!DownHit.mBlockingHit || DownHit.mLocation.z <= OldLocation.z))) {
+			|| (mAllowActorRootMovement && (!DownHit.mBlockingHit || DownHit.mLocation.z <= OldLocation.z))) {
 			return RevertMove();
 		}
 

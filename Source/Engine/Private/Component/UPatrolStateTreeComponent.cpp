@@ -90,7 +90,6 @@ namespace Engine {
         auto Movement{CoreUObject::NewObject<UCharacterMovementComponent>()};
         Movement->SetName("PatrolMovement");
         Movement->EnableActorRootMovement();
-        Movement->EnablePatrolStepRules();
         Movement->SetMaxWalkSpeed(1.55f);
 
         auto Runner{CoreUObject::NewObject<UPatrolStateTreeComponent>()};

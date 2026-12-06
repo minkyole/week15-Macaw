@@ -371,7 +371,8 @@ local function Invite(Leader, Base, Config, Dispatched)
     if #Partners < #Config.Roles - 1 then return nil, "PartnerUnavailable" end
     Serial = Serial + 1
     local Session = {Id = Base.Id .. "_" .. Serial, Serial = Serial, Base = Base,
-        Config = Config, Members = {}, Duration = 0, ArrivalDeadline = Town.Clock + 12}
+        Config = Config, Members = {}, Duration = 0, ArrivalDeadline = Town.Clock + 12,
+        PlayerLed = Leader.Kind == "Player"}
     local Participants = {Leader}
     for _, Partner in ipairs(Partners) do Participants[#Participants + 1] = Partner end
     for Index, Entry in ipairs(Participants) do
@@ -502,7 +503,11 @@ function BeginPlay()
             Entry.Actor:SetActorTransform(Pose)
             Member.Looked = true
         end
-        return ChooseAnimation(Entry, Member.Phases, math.max(0, Town.Clock - Session.StartedAt))
+        local Elapsed = math.max(0, Town.Clock - Session.StartedAt)
+        if not Session.PlayerLed then return ChooseAnimation(Entry, Member.Phases, Elapsed) end
+        local Cycle = math.floor(Elapsed / Session.Duration)
+        local Animation, Loop, Phase = ChooseAnimation(Entry, Member.Phases, Elapsed % Session.Duration)
+        return Animation, Loop, Cycle * (#Member.Phases + 1) + Phase
     end
 
     function Social.Advance(Entry, Job)
@@ -527,6 +532,10 @@ function BeginPlay()
             end
         end
         Job.Elapsed = Town.Clock - Session.StartedAt
+        if Session.PlayerLed then
+            Job.LeaseUntil = Town.Clock + Session.Duration + 5
+            return false
+        end
         if Job.Elapsed >= Session.Duration then
             EndSession(Session, false)
             return true
@@ -628,8 +637,9 @@ local function UpdateSocial()
             local Job = Town.Jobs[Entry.Id]
             local MissingJob = Member.Started and (not Job or Job.Social ~= Member)
             local Moved = Member.Started and Distance(Entry.Actor:GetActorLocation(), Member.Slot.Position) > 1.8
-            if not Member.Detached and (not Alive(Entry) or MissingJob or Moved
-                or Town.Clock > Session.ArrivalDeadline + Session.Duration) then
+            local TimedOut = (not Session.PlayerLed or not Session.StartedAt)
+                and Town.Clock > Session.ArrivalDeadline + Session.Duration
+            if not Member.Detached and (not Alive(Entry) or MissingJob or Moved or TimedOut) then
                 EndSession(Session, true, "상대 이탈/접근 실패")
                 break
             end
