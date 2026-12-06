@@ -8,13 +8,13 @@
 #include "Asset/FAssetFile.h"
 #include "Asset/UTexture2D.h"
 #include "Core/FilePath.h"
+#include "FAssetPayloadReader.h"
 #include "Serialization/MemoryArchive.h"
 
 #include <DirectXTex.h>
 #include <algorithm>
 #include <bit>
 #include <cstring>
-#include <fstream>
 #include <utility>
 
 namespace Asset {
@@ -46,20 +46,34 @@ namespace Asset {
         return !Code && WriteTime == mWriteTime;
     }
 
+    bool FTextureMipSource::OpenReader(Asset::FAssetPayloadReader& Reader) const {
+        if (Core::FilePath::ToLowerExtension(mPath) == L".dds") {
+            return Reader.OpenRaw(mPath);
+        }
+
+        Asset::EAssetType Type{};
+        Core::FGuid Guid{Core::FGuid::Null()};
+        Core::FString Error{};
+        return Reader.OpenAsset(mPath, Type, Guid, Error) && Type == Asset::EAssetType::Texture;
+    }
+
     bool FTextureMipSource::ReadMips(Uint32 FirstMip, Uint32 EndMip, Core::TArray<Core::TArray<Uint8>>& Levels) const {
         if (FirstMip >= EndMip || EndMip > mRanges.size() || !IsCurrent()) {
             return false;
         }
 
-        std::ifstream Input{mPath, std::ios::binary};
-        Input.seekg(static_cast<std::streamoff>(mRanges[FirstMip].mOffset));
+        Asset::FAssetPayloadReader Reader{};
+        if (!OpenReader(Reader)) {
+            return false;
+        }
+
         Levels.resize(EndMip - FirstMip);
 
         for (Uint32 Mip{FirstMip}; Mip < EndMip; ++Mip) {
             auto& Level{Levels[Mip - FirstMip]};
             Level.resize(mRanges[Mip].mSize);
 
-            if (!Input.read(reinterpret_cast<char*>(Level.data()), static_cast<std::streamsize>(Level.size()))) {
+            if (!Reader.Read(mRanges[Mip].mOffset, Level)) {
                 return false;
             }
         }
@@ -72,12 +86,15 @@ namespace Asset {
             return false;
         }
 
-        std::ifstream Input{mPath, std::ios::binary};
-        Input.seekg(static_cast<std::streamoff>(mDDSOffset));
+        Asset::FAssetPayloadReader Reader{};
+        if (!OpenReader(Reader)) {
+            return false;
+        }
+
         Core::TArray<Uint8> Data{};
         Data.resize(mDDSSize);
 
-        if (!Input.read(reinterpret_cast<char*>(Data.data()), static_cast<std::streamsize>(Data.size())) || !IsCurrent()) {
+        if (!Reader.Read(mDDSOffset, Data) || !IsCurrent()) {
             return false;
         }
 
@@ -95,23 +112,22 @@ namespace Asset {
         auto Source{std::make_shared<Asset::FTextureMipSource>()};
         Source->mPath = Path;
         Source->mWriteTime = WriteTime;
-        std::ifstream Input{};
+        Asset::FAssetPayloadReader Reader{};
         Asset::FTextureAssetData Data{};
         Core::FGuid Identity{Core::FGuid::Null()};
         const auto Extension{Core::FilePath::ToLowerExtension(Path)};
 
         if (Extension == L".masset") {
             Asset::EAssetType Type{};
-            Uint64 Size{};
             Core::FString Error{};
 
-            if (!Asset::FAssetFile::OpenPayload(Path, Input, Type, Identity, Size, Error) || Type != Asset::EAssetType::Texture || Size < TexturePrefixSize + DDSHeaderSize) {
+            if (!Reader.OpenAsset(Path, Type, Identity, Error) || Type != Asset::EAssetType::Texture || Reader.GetSize() < TexturePrefixSize + DDSHeaderSize) {
                 return false;
             }
 
             Core::TStaticArray<Uint8, TexturePrefixSize> Prefix{};
 
-            if (!Input.read(reinterpret_cast<char*>(Prefix.data()), Prefix.size())) {
+            if (!Reader.Read(0, Prefix)) {
                 return false;
             }
 
@@ -123,12 +139,12 @@ namespace Asset {
             Archive.Serialize("DDS", Data.mDDS);
             Archive.Serialize("ImageData", Source->mDDSSize);
 
-            if (Archive.HasError() || !Data.mDDS || Source->mDDSSize < DDSHeaderSize || Source->mDDSSize > Size - TexturePrefixSize) {
+            if (Archive.HasError() || !Data.mDDS || Source->mDDSSize < DDSHeaderSize || Source->mDDSSize > Reader.GetSize() - TexturePrefixSize) {
                 return false;
             }
 
-            Source->mDDSOffset = static_cast<Uint64>(Input.tellg());
-            const Uint64 FooterSize{Size - TexturePrefixSize - Source->mDDSSize};
+            Source->mDDSOffset = TexturePrefixSize;
+            const Uint64 FooterSize{Reader.GetSize() - TexturePrefixSize - Source->mDDSSize};
 
             if (FooterSize != 0) {
                 if (FooterSize > MaxEditorData) {
@@ -137,9 +153,7 @@ namespace Asset {
 
                 Core::TArray<Uint8> Footer{};
                 Footer.resize(static_cast<std::size_t>(FooterSize));
-                Input.seekg(static_cast<std::streamoff>(Source->mDDSOffset + Source->mDDSSize));
-
-                if (!Input.read(reinterpret_cast<char*>(Footer.data()), static_cast<std::streamsize>(Footer.size()))) {
+                if (!Reader.Read(Source->mDDSOffset + Source->mDDSSize, Footer)) {
                     return false;
                 }
 
@@ -156,15 +170,11 @@ namespace Asset {
                 }
             }
         } else if (Extension == L".dds") {
-            std::error_code Code{};
-            const auto Size{std::filesystem::file_size(Path, Code)};
-
-            if (Code || Size < DDSHeaderSize || Size > Asset::FAssetFile::GetMaximumPayloadSize()) {
+            if (!Reader.OpenRaw(Path) || Reader.GetSize() < DDSHeaderSize) {
                 return false;
             }
 
-            Input.open(Path, std::ios::binary);
-            Source->mDDSSize = static_cast<Uint32>(Size);
+            Source->mDDSSize = static_cast<Uint32>(Reader.GetSize());
             Data.mSRGB = true;
         } else {
             return false;
@@ -172,9 +182,7 @@ namespace Asset {
 
         Core::TStaticArray<Uint8, DX10HeaderSize> Header{};
         const auto HeaderReadSize{std::min<Uint64>(Header.size(), Source->mDDSSize)};
-        Input.seekg(static_cast<std::streamoff>(Source->mDDSOffset));
-
-        if (!Input.read(reinterpret_cast<char*>(Header.data()), static_cast<std::streamsize>(HeaderReadSize))) {
+        if (!Reader.Read(Source->mDDSOffset, std::span{Header}.first(static_cast<std::size_t>(HeaderReadSize)))) {
             return false;
         }
 

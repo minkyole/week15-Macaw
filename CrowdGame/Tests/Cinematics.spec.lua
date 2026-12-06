@@ -20,8 +20,8 @@ function Q.__mul()return quat()end
 function Q:Normalized()return self end
 function Q:RotateVector(v)return v end
 local transform=function()return {Location=vector(0,0,0),Rotation=quat(),Scale=vector(1,1,1)}end
-local source=read(Root..'PlayerController.lua')
-local block=assert(source:match('%-%- BEGIN STORY CINEMATIC(.-)%-%- END STORY CINEMATIC'))
+local factory=assert(game:match('(function Shared%.Cinematics%.CreatePlayback.*)$'))
+factory=factory:gsub('    return {\n        CheckTriggers', '    return {\n        Sample = Stage.Sample, Start = StartCinematic, Get = function() return Cine end,\n        CheckTriggers',1)
 local live,spawned,destroyed=0,0,0
 local pressedKey
 local DofOriginal={Enabled=false,FStop=11,FocalDistance=4}
@@ -42,19 +42,19 @@ end
 local pawn=actor('RealPlayer')
 local camera=actor('Follow Camera')
 local state={mCamera=camera}
-local env=setmetatable({Shared=shared,Actor=pawn,State=state,NetworkView={OwnPawn=pawn},NetMode='Standalone',Config={},Game={},
+local env=setmetatable({Shared=shared,Actor=pawn,State=state,NetworkView={OwnPawn=pawn},NetMode='Standalone',Config={ResultShowTime=15},Game={},
     Settings={CameraDistance=4,Gun={Mesh='Meshes/RayGun/Ray Gun/Ray Gun.masset'}},
     Vector={new=vector},Quat={new=quat},Transform={new=transform},UnitZ=vector(0,0,1),UnitY=vector(0,1,0),UnitX=vector(1,0,0),
-    Key={Enter=1,Escape=2,Space=3},Controls={},ControlPressed=function(key)return key==pressedKey end,ControlHint=function(k)return k end,
-    Clamp=function(x,a,b)return math.max(a,math.min(b,x))end,Cue=function()end,Txt=function()end,Img=function()end,
-    Gold={},Cream={},Dim={}}, {__index=_G})
+    Key={Enter=1,Escape=2,Space=3},ControlPressed=function(key)return key==pressedKey end,Sound={Play=function()end},
+    Txt=function()end,Img=function()end}, {__index=_G})
 env.World={FindActor=function()return camera end,SetActiveCamera=function()return true end,SetPlayerInputMode=function(mode)env.Mode=mode end,
     SpawnStaticMesh=function(name,path,p,coll)assert(coll==false);live=live+1;spawned=spawned+1;return actor(name,p)end,
     SpawnSkeletalMesh=function(name,path,sk,p)live=live+1;spawned=spawned+1;return actor(name,p)end,
     SpawnParticleSystem=function(name,path,p)live=live+1;spawned=spawned+1;return actor(name,p)end,
     DestroyActor=function(a)assert(a.valid);a.valid=false;live=live-1;destroyed=destroyed+1 end}
-local f=assert(loadstring(block..'\nreturn {Sample=Stage.Sample,Start=StartCinematic,Stop=StopCinematic,Update=UpdateCinematic,Draw=DrawCinematic,Triggers=UpdateCinematicTriggers,Get=function()return Cine end}'))
-setfenv(f,env);local api=f()
+local f=assert(loadstring(factory))
+setfenv(f,env);f()
+local api=C.CreatePlayback(pawn,state,env.Settings,env.NetworkView,env)
 for _,scene in ipairs({C.Intro,C.HunterWin,C.HiderWin})do
     local total=2+(scene.GoalTime or 0)+(scene.Banner and C.BannerTime or 0)
     local at=2
@@ -88,12 +88,21 @@ for _,scene in ipairs({C.HiderWin,C.HunterWin})do
 end
 env.NetMode='Client';state.mIntroDone=nil;state.mCineRoundState=nil
 shared.Round={State='Playing',IntroLeft=C.Length(C.Intro)-20}
-api.Triggers({Role='Hider'});api.Update(0)
+api.CheckTriggers({Role='Hider'});api.Update(0)
 assert(api.Get().Clock==20 and env.Mode=='UIOnly','late join uses authoritative timeline')
 shared.Round.IntroLeft=0;api.Update(0)
 assert(not api.Get() and live==0 and env.Mode=='GameOnly')
 shared.Round={State='Ended',Final=true,Winner='Hider',RestartLeft=C.Length(C.HiderWin)+15-10}
-api.Triggers({Role='Hider'});api.Update(0)
+api.CheckTriggers({Role='Hider'});api.Update(0)
 assert(api.Get().Scene==C.HiderWin and api.Get().Clock==10,'late ending snapshot aligns')
 api.Stop();assert(live==0 and spawned==destroyed)
-print('PASS cinematic storyboard, credits, cut boundaries, 30/60/144 FPS playback, actor cleanup, DOF restore, skip, player isolation and multiplayer late-join synchronization')
+env.NetMode='Standalone';env.Config.WesternPractice=true;state.mIntroDone=nil;state.mCineRoundState=nil
+shared.Round={State='Playing',Number=1,TimeLeft=300,IntroLeft=0}
+env.Round=shared.Round
+local Schedule=assert(loadstring(assert(game:match('(function Game%.TryStartIntro%(%)%s.-\nend)'))))
+setfenv(Schedule,env);Schedule()
+assert(env.Game.TryStartIntro() and not env.Game.TryStartIntro(),'Western player adds the first-round intro only once')
+api.CheckTriggers({Role='Hider'});assert(api.IsPlaying() and api.Get().Scene==C.Intro)
+pressedKey=env.Key.Enter;assert(not api.Update(0));pressedKey=nil
+assert(shared.Round.TimeLeft==300 and shared.Round.IntroLeft==0 and live==0,'Western player returns to gameplay after skipping')
+print('PASS cinematic storyboard, credits, cut boundaries, 30/60/144 FPS playback, actor cleanup, DOF restore, skip, player isolation, Western startup and multiplayer late-join synchronization')

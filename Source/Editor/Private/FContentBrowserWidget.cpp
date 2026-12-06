@@ -1127,6 +1127,16 @@ bool FContentBrowserWidget::DeleteContent(bool Force) {
     // 실수로 지워도 되돌릴 수 있도록 휴지통으로 옮깁니다. 경로 목록은 두 개의 NUL로 끝나야 합니다.
     std::wstring From{Absolute.native()};
     From.push_back(L'\0');
+    if (Core::FilePath::ToLowerExtension(Absolute) == L".masset") {
+        std::filesystem::path Parts{};
+        Core::FString Error{};
+        std::error_code Code{};
+        if (Asset::FAssetFile::GetPartsDirectory(Absolute, Parts, Error) && !Parts.empty() && std::filesystem::exists(Parts, Code)) {
+            From += Parts.native();
+            From.push_back(L'\0');
+        }
+    }
+
     const auto Source{mAssetCatalog->FindTextureSource(mContentActionTarget)};
     if (!Source.empty()) {
         From += GetContentActionPath(Source).native();

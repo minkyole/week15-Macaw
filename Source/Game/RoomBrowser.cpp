@@ -152,15 +152,15 @@ namespace Game {
         }
     }
 
-    FRoomBrowser::FCommand FRoomBrowser::Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input) {
+    FRoomBrowser::FCommand FRoomBrowser::Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input, bool Interactive) {
         SetLayout(Size);
-        mMouse = Input.GetMousePosition();
-        mClicked = Input.WasPressed(Core::EKey::MouseLeft);
-        mPressedEnter = Input.WasPressed(Core::EKey::Enter);
+        mMouse = Interactive ? Input.GetMousePosition() : FVector2{-1.0f, -1.0f};
+        mClicked = Interactive && Input.WasPressed(Core::EKey::MouseLeft);
+        mPressedEnter = Interactive && Input.WasPressed(Core::EKey::Enter);
         mCommand = {};
         DrawBackground(DrawList);
 
-        if (Input.WasPressed(Core::EKey::Escape)) {
+        if (Interactive && Input.WasPressed(Core::EKey::Escape)) {
             NavigateBack();
             return std::move(mCommand);
         }
@@ -249,7 +249,10 @@ namespace Game {
             mPage = EPage::Nickname;
             mReplaceInput = true;
         }
-        if (Button(DrawList, {107.0f, 488.0f, 325.0f, 48.0f}, "크레딧", false)) {
+        if (Button(DrawList, {107.0f, 488.0f, 155.0f, 48.0f}, "설정", false)) {
+            mCommand.mAction = EAction::Settings;
+        }
+        if (Button(DrawList, {277.0f, 488.0f, 155.0f, 48.0f}, "크레딧", false)) {
             mPage = EPage::Credits;
             SetStatus({});
         }
@@ -407,7 +410,7 @@ namespace Game {
     void FRoomBrowser::NavigateBack() {
         switch (mPage) {
         case EPage::Title:
-            mCommand.mAction = EAction::Quit;
+            mCommand.mAction = EAction::Settings;
             break;
         case EPage::Nickname:
         case EPage::Credits:
@@ -418,7 +421,7 @@ namespace Game {
                 ShowTitle();
                 mCommand.mAction = EAction::Disconnect;
             } else {
-                mCommand.mAction = EAction::Quit;
+                mCommand.mAction = EAction::Settings;
             }
             break;
         case EPage::Rooms:

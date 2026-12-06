@@ -272,7 +272,7 @@ float4 PixelMain(FVertexOutput Input) : SV_TARGET {
     if (Settings.x == 3.0f) {
         float4 Antialiased = {ApplyFXAA(Input.mUV)};
 
-        return Settings.y == 1.0f ? float4(LinearToSRGB(Antialiased.rgb), Antialiased.a) : Antialiased;
+        Color = Antialiased;
     }
 
     if (Settings.x == 4.0f) {
@@ -319,5 +319,9 @@ float4 PixelMain(FVertexOutput Input) : SV_TARGET {
 		return float4(FinalColor, 1.0f);
 	}
 
-    return Settings.y == 1.0f ? float4(LinearToSRGB(Color.rgb), Color.a) : Color;
+    if (Settings.y == 1.0f) {
+        return float4(LinearToSRGB(Settings.z == 1.0f ? Color.rgb : pow(saturate(Color.rgb), Settings.z)), Color.a);
+    }
+
+    return Color;
 }

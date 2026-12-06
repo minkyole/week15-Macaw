@@ -151,6 +151,7 @@ namespace Editor {
         mPlayMousePosition = {-1.0f, -1.0f};
         mPlayInputCaptured = false;
         mPlayInputPending = false;
+        mPlayMenuOpen = false;
 
         if (mViewport != nullptr) {
             mViewport->SetClient(GetActiveClient());
@@ -163,6 +164,13 @@ namespace Editor {
 
     FVector2 Editor::FEditorViewport::GetPlayRenderSize() const {
         return mPlayClient != nullptr && mImageSize.x > 0.0f && mImageSize.y > 0.0f && mViewport != nullptr ? mViewport->GetSize() : FVector2{};
+    }
+
+    void Editor::FEditorViewport::SetPlayMenuOpen(bool Open) {
+        mPlayMenuOpen = Open;
+        if (Open) {
+            ReleasePlayInput();
+        }
     }
 
     /**
@@ -269,7 +277,7 @@ namespace Editor {
                 Core::FString PlayStatus{};
 
                 if (mPlayClient != nullptr) {
-                    PlayStatus = mPlayInputCaptured ? "Playing | F8: Eject | Shift+F1: Release input | Esc: Stop" : "Playing | Click viewport to control | F8: Eject | Esc: Stop";
+                    PlayStatus = mPlayMenuOpen ? "Game menu | Esc: Back" : mPlayInputCaptured ? "Playing | F8: Eject | Shift+F1: Release input | Esc: Menu" : "Playing | Click viewport to control | F8: Eject | Esc: Menu";
                     if (PreviousPlaySize.x > 0.0f && PreviousPlaySize.y > 0.0f) {
                         PlayStatus += std::format(" | Render {:.0f} x {:.0f}", PreviousPlaySize.x, PreviousPlaySize.y);
                     }
@@ -318,6 +326,13 @@ namespace Editor {
                     const ImVec2 Mouse{ImGui::GetMousePos()};
                     if (ImGui::IsMousePosValid(&Mouse) && Mouse.x >= Origin.x && Mouse.x < Origin.x + ImageSize.x && Mouse.y >= Origin.y && Mouse.y < Origin.y + ImageSize.y) {
                         mPlayMousePosition = {(Mouse.x - Origin.x) * Target->GetWidth() / ImageSize.x, (Mouse.y - Origin.y) * Target->GetHeight() / ImageSize.y};
+                    }
+
+                    if (mPlayMenuOpen) {
+                        if (Hovered) {
+                            ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+                        }
+                        return;
                     }
 
                     const bool Pending{mPlayInputPending && !Blocked};

@@ -1,7 +1,7 @@
 -- 로비: 맵과 라운드 설정을 고르고 게임 맵으로 넘어갑니다. 맵 "Lobby"의 "Lobby" 액터에 붙습니다.
 -- 고른 값은 World.SetSessionValue("CrowdGame.<이름>", 값)으로 남기고, 게임 맵의 GameMode.lua가 BeginPlay에서 읽습니다.
 -- 세션 값은 씬을 바꿔도 남으므로, 로비로 돌아오면 마지막 설정이 그대로 보입니다.
--- 설정대/출발대 근처에서 E로 상호작용합니다. 설정창에서는 W/S·A/D 또는 마우스로 변경하고 Enter/E/Esc로 저장 후 닫습니다.
+-- 설정대/출발대 근처에서 E로 상호작용합니다. 설정창에서는 W/S·A/D 또는 마우스로 변경하고 Enter/E로 저장 후 닫습니다.
 -- 로비 액터는 Game Mode 다음, Player 앞에서 실행되어 입력 소비와 UI 표시를 담당합니다.
 
 local Options = {
@@ -279,7 +279,7 @@ local function Draw(HoverTarget, HoverStep)
     Txt("StartText", "저장하고 닫기", {X = StartButton.X, Y = StartButton.Y, Width = StartButton.W, Size = 32, Z = 4,
         Color = StartHot and Gold or Cream})
 
-    Txt("Help", IsClient and not LobbyPad and "W/S 항목 선택   A/D 값 변경   E 저장 후 닫기" or LobbyPad and ("방향키 / 왼쪽 스틱 항목/값 변경   " .. LobbyConfirmLabel() .. " / " .. LobbyInteractLabel() .. " 저장 후 닫기") or "W/S 항목 선택   A/D 값 변경   Enter / E / Esc 저장 후 닫기",
+    Txt("Help", IsClient and not LobbyPad and "W/S 항목 선택   A/D 값 변경   E 저장 후 닫기" or LobbyPad and ("방향키 / 왼쪽 스틱 항목/값 변경   " .. LobbyConfirmLabel() .. " / " .. LobbyInteractLabel() .. " 저장 후 닫기") or "W/S 항목 선택   A/D 값 변경   Enter / E 저장 후 닫기",
         {AnchorY = 1, Y = -46, Width = 1400, Size = 20, Color = Dim, Z = 2})
 
     if not LobbyPad or PointerVisible then
@@ -377,8 +377,8 @@ function Tick(DeltaTime)
             end
         end
     elseif SettingsOpen then
-        -- 클라이언트에서 Esc는 방 나가기, Enter는 게임 시작(엔진)이라 E로만 닫습니다.
-        local CloseKey = IsClient and Input.WasPressed(Key.E) or not IsClient and (Input.WasPressed(Key.Escape) or Input.WasPressed(Key.E) or Input.WasPressed(Key.Enter))
+        -- 클라이언트에서는 Enter가 게임 시작(엔진)이라 E로만 닫습니다.
+        local CloseKey = Input.WasPressed(Key.E) or not IsClient and Input.WasPressed(Key.Enter)
         if CloseKey or LobbyButton("East", true) or LobbyButton("South", true) or LobbyButton("Start", true) then
             CloseSettings()
             Consumed = true
