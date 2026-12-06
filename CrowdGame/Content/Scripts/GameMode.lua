@@ -26,6 +26,7 @@ Shared.Config = {
     Anim = Anim,
 
     -- 라운드
+    SkipIntroCinematic = true, -- 임시: 시작 연출 없이 플레이. 복원하려면 false.
     TimeLimit = 300,          -- 초
     RestartDelay = 10,        -- 결과 표시 후 다음 라운드까지
     PlayerRole = "Hunter",    -- 로컬 테스트용 시작 역할. 플레이 중 P로 바꿉니다.
@@ -623,19 +624,13 @@ local function LoadFacilities()
     end
 end
 
--- 가장 가까운 빈자리를 잡습니다. 성공하면 {Location, Yaw, Animation, Kind}를 돌려줍니다(Location.z는 시설 액터가 놓인 땅 높이).
--- NPC AI도 같은 함수를 써서 하이더와 자리·애니메이션을 공유합니다.
-function Game.TryUseFacility(Entry, Range)
-    if IsDown(Entry) then
-        return nil
-    end
-    Game.LeaveFacility(Entry)
-
-    local Here = Entry.Actor:GetActorLocation()
+local function FindFacilitySlot(Entry, Location, Range)
+    local Here = Location or Entry.Actor:GetActorLocation()
     local Best, BestFacility, BestDistance = nil, nil, Range or Config.FacilityRange
     for _, Facility in ipairs(Facilities) do
         for _, Slot in ipairs(Facility.Slots) do
-            local Free = Slot.User == nil or not IsAlive(Slot.User) or Slot.User.Facility ~= Slot
+            local Free = Slot.User == nil or Slot.User == Entry
+                or not IsAlive(Slot.User) or Slot.User.Facility ~= Slot
             local D = Vector.new(Slot.Location.x - Here.x, Slot.Location.y - Here.y, 0):Length()
             if Free and D < BestDistance then
                 Best, BestFacility, BestDistance = Slot, Facility, D
@@ -643,30 +638,35 @@ function Game.TryUseFacility(Entry, Range)
         end
     end
 
-    if Best == nil then
-        return nil
-    end
-
-    Best.User = Entry
-    Entry.Facility = Best
-    Game.SetAction(Entry, BestFacility.Kind)
-    return {Location = Best.Location, Yaw = Best.Yaw, Animation = BestFacility.Animation, Kind = BestFacility.Kind}
+    return Best, BestFacility
 end
 
--- 하이더용: 가까운 시설(빈자리 여부와 상관없이)을 찾아 그 동작을 "지금 선 자리에서" 따라 합니다.
--- 자리를 잡거나 위치를 옮기지 않으므로 일하는 NPC와 겹치지 않고 옆에서 같은 동작으로 섞입니다.
--- Location이 주어지면 찾기만 하고(안내 UI용) 동작은 바꾸지 않습니다. 돌려주는 값: {Kind, Label, Animation, Yaw}
+-- 플레이어와 NPC 모두 빈자리를 점유하고, 시설에 저장된 위치·방향으로 정렬합니다.
+-- Location.z는 발 위치이며 캐릭터 원점은 캡슐 중심입니다.
+function Game.TryUseFacility(Entry, Range)
+    if IsDown(Entry) then return nil end
+    local Best, BestFacility = FindFacilitySlot(Entry, nil, Range)
+    if Best == nil then return nil end
+
+    Game.LeaveFacility(Entry)
+    Best.User = Entry
+    Entry.Facility = Best
+    local Capsule = Entry.Actor:GetComponentByClass("UCapsuleComponent")
+    local HalfHeight = Capsule and Capsule:GetCapsuleHalfHeight() or 0.9
+    local Pose = Entry.Actor:GetActorTransform()
+    Pose.Location = Best.Location + Vector.new(0, 0, HalfHeight)
+    Pose.Rotation = Quat.new(UnitZ, Best.Yaw)
+    Entry.Actor:SetActorTransform(Pose)
+    -- 서버의 이동 감지가 자리 정렬 자체를 이동 취소로 처리하지 않도록 합니다.
+    Entry.LastLocation = Pose.Location
+    Game.SetAction(Entry, BestFacility.Kind)
+    return {Location = Best.Location, Yaw = Best.Yaw, Animation = BestFacility.Animation,
+        Kind = BestFacility.Kind, Label = BestFacility.Label}
+end
+
+-- 안내 UI도 실제 이용과 같은 빈자리 판정을 사용합니다. 상태나 위치는 바꾸지 않습니다.
 function Game.NearbyFacility(Entry, Location)
-    local Here = Location or Entry.Actor:GetActorLocation()
-    local Best, BestFacility, BestDistance = nil, nil, Config.FacilityRange
-    for _, Facility in ipairs(Facilities) do
-        for _, Slot in ipairs(Facility.Slots) do
-            local D = Vector.new(Slot.Location.x - Here.x, Slot.Location.y - Here.y, 0):Length()
-            if D < BestDistance then
-                Best, BestFacility, BestDistance = Slot, Facility, D
-            end
-        end
-    end
+    local Best, BestFacility = FindFacilitySlot(Entry, Location)
     if Best == nil then
         return nil
     end
@@ -674,15 +674,7 @@ function Game.NearbyFacility(Entry, Location)
 end
 
 function Game.CopyFacilityAction(Entry)
-    if IsDown(Entry) then
-        return nil
-    end
-    local Found = Game.NearbyFacility(Entry)
-    if Found then
-        Game.LeaveFacility(Entry)
-        Game.SetAction(Entry, Found.Kind)
-    end
-    return Found
+    return Game.TryUseFacility(Entry)
 end
 
 -- 시설 이용 위치 목록입니다(NPC AI가 목적지로 고를 때 사용). 각 항목: {Kind, Location, Yaw, Free}
@@ -975,7 +967,7 @@ function Game.StartRound(PlayerRole)
     Round.TimeLeft = Config.TimeLimit
     -- 첫 라운드는 각자 화면에서 인트로 시네마틱이 도는 동안 조작을 못 하므로 그만큼 시간을 더 줍니다.
     -- IntroLeft는 스냅숏 "R" 줄로 클라이언트에 가서, 클라이언트가 인트로를 같은 시각에 시작하고 끝냅니다.
-    Round.IntroLeft = not Config.WesternPractice and Round.Number == 1
+    Round.IntroLeft = not Config.SkipIntroCinematic and not Config.WesternPractice and Round.Number == 1
         and Shared.Cinematics.Length(Shared.Cinematics.Intro) or 0
     Round.TimeLeft = Round.TimeLeft + Round.IntroLeft
     Round.Winner = nil
@@ -1314,6 +1306,7 @@ end
 
 local function NetworkUseFacility(Entry)
     if Entry.AnimationLoop and Entry.Action and Config.Facilities[Entry.Action] then
+        Game.LeaveFacility(Entry)
         Entry.Action, Entry.Animation = nil, nil
         return
     end
@@ -1324,9 +1317,6 @@ local function NetworkUseFacility(Entry)
         return
     end
 
-    local Pose = Entry.Actor:GetActorTransform()
-    Pose.Rotation = Quat.new(UnitZ, Facility.Yaw)
-    Entry.Actor:SetActorTransform(Pose)
     Entry.Animation, Entry.AnimationLoop = Facility.Animation, true
 end
 

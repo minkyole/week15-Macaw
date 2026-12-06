@@ -781,6 +781,12 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         }
         return Mesh->SetAnimationPath(Path);
     };
+    Component["BeginAnimationBlend"] = [](const FLuaComponentRef& Ref, float Duration) {
+        auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
+        if (Mesh != nullptr) {
+            Mesh->BeginAnimationBlend(Duration);
+        }
+    };
     Component["UseAnimGraph"] = [](const FLuaComponentRef& Ref, sol::optional<Core::FString> ClassName) {
         auto* Mesh{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Ref.Resolve())};
         return Mesh != nullptr && Mesh->SetAnimClass(ClassName.value_or("UAnimGraphInstance"));

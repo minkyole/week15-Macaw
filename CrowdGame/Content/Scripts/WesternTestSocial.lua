@@ -4,9 +4,76 @@ local Idle = "Animations/ActionAdventure/idle.masset"
 local Sessions, Sequence, Serial = {}, 0, 0
 local NextWeather, NextHorse, NextMaintenance = 18, 28, 45
 
+-- BEGIN TEST MOTION TIMING
+local ClipDurations = {
+    ["Inspecting"] = 3.1666666666666665,
+    ["Picking Up Object"] = 3.433333333333333,
+    ["Drinking Fountain"] = 10.233333333333333,
+    ["Sitting Idle"] = 10.266666666666667,
+    ["Kneeling Inspecting"] = 4.933333333333334,
+    ["Drinking"] = 8.866666666666667,
+    ["Stand To Sit"] = 2.2333333333333334,
+    ["Sit To Stand"] = 2.2666666666666666,
+    ["Sitting Drinking"] = 15.2,
+    ["Looking Through Files Low"] = 14.4,
+    ["Looking Around"] = 6.466666666666667,
+    ["Look Over Shoulder"] = 3.7666666666666666,
+    ["Arm Stretching"] = 8.866666666666667,
+    ["Wiping Sweat"] = 2.6333333333333333,
+    ["Arm Gesture"] = 3.4,
+    ["Head Nod Yes"] = 2.6,
+    ["Cards"] = 9.1,
+    ["Piano Playing"] = 22.833333333333332,
+    ["Drawing Gun"] = 2,
+    ["Pistol Aim"] = 7.1,
+    ["Shooting Pistol"] = 2.6666666666666665,
+    ["Reloading"] = 3.6666666666666665,
+    ["Lower Pistol"] = 5.366666666666666,
+    ["Holding Idle"] = 6,
+    ["Writing"] = 5,
+    ["Push Start"] = 4.733333333333333,
+    ["Pushing"] = 2.6666666666666665,
+    ["Push Stop"] = 2.6,
+    ["Male Standing Pose"] = 0.03333333333333333,
+    ["Standing Greeting"] = 5.1,
+    ["Typing"] = 16.466666666666665,
+    ["Button Pushing"] = 3.2333333333333334,
+    ["Check Shoe"] = 4.7,
+    ["Reaching Out"] = 4,
+    ["Sitting Talking"] = 44.06666666666667,
+    ["Holding Down"] = 1.9,
+    ["Working On Device"] = 6.433333333333334,
+    ["Pulling A Rope"] = 14.733333333333333,
+    ["Leaning"] = 3.3333333333333335,
+    ["Pulling Lever"] = 6.266666666666667,
+    ["Watering"] = 5.6,
+    ["Standing Torch Inspect Upward"] = 6.566666666666666,
+    ["Picking At Shirt"] = 1.7333333333333334,
+    ["Talking"] = 10.266666666666667,
+    ["Clapping"] = 1.1666666666666667,
+    ["Pointing Gesture"] = 1.8333333333333333,
+    ["Shaking Head No"] = 1.8,
+    ["Look Away Gesture"] = 2.3333333333333335,
+    ["Standing React Death Backward"] = 3.6333333333333333,
+}
+local SustainedClips = {
+    ["Sitting Idle"] = true,
+    ["Sitting Talking"] = true,
+    ["Cards"] = true,
+    ["Piano Playing"] = true,
+    ["Typing"] = true,
+    ["Holding Idle"] = true,
+    ["Male Standing Pose"] = true,
+    ["Looking Around"] = true,
+    ["Look Over Shoulder"] = true,
+    ["Talking"] = true,
+}
+-- END TEST MOTION TIMING
+
 local function Clip(Name, Duration, Loop)
     return {Animation = "Animations/Mixamo/" .. Name .. ".masset",
-        Duration = Duration, Loop = Loop == true}
+        Duration = (Loop or SustainedClips[Name]) and Duration or (ClipDurations[Name] or Duration),
+        Loop = Loop == true or SustainedClips[Name] == true}
 end
 
 local function Wait(Duration)
@@ -14,8 +81,8 @@ local function Wait(Duration)
 end
 
 local Nod = {Clip("Head Nod Yes", 2.6)}
-local Give = {Clip("Arm Gesture", 3.4), Clip("Holding Down", 1.9)}
-local Receive = {Wait(1.7), Clip("Arm Gesture", 3.4)}
+local Give = {Clip("Reaching Out", 4), Clip("Holding Down", 1.9)}
+local Receive = {Wait(1.7), Clip("Reaching Out", 4)}
 local StandUp = {Clip("Sit To Stand", 2.27)}
 local SeatedRecovery = {Clip("Cards", 1), Clip("Sit To Stand", 2.27)}
 local Configurations = {
@@ -23,15 +90,15 @@ local Configurations = {
         {Clip("Standing Greeting", 5.1)}, {Wait(1), Clip("Head Nod Yes", 2.6)},
     }},
     Handkerchief = {Roles = {
-        {Clip("Picking Up Object", 3.44), Clip("Arm Gesture", 3.4)},
-        {Wait(3.44), Clip("Arm Gesture", 3.4)},
+        {Clip("Picking Up Object", 3.44), Clip("Reaching Out", 4)},
+        {Wait(3.44), Clip("Reaching Out", 4)},
     }},
     WaterHelp = {Roles = {
         {Clip("Pulling Lever", 6.27), Clip("Arm Gesture", 3.4)},
         {Wait(4), Clip("Holding Idle", 2.27), Clip("Arm Gesture", 3.4)},
     }},
     Order = {Roles = {
-        {Clip("Stand To Sit", 2.24), Clip("Sitting Talking", 4), Clip("Sit To Stand", 2.27)},
+        {Clip("Sitting Talking", 4), Clip("Sit To Stand", 2.27)},
         {Wait(2.24), Clip("Head Nod Yes", 2.6), Clip("Holding Down", 1.9)},
     }, Recovery = StandUp, Table = true},
     Toast = {Roles = {
@@ -39,8 +106,8 @@ local Configurations = {
         {Wait(1.7), Clip("Arm Gesture", 1.7), Clip("Drinking", 4)},
     }, Choice = true},
     Cards = {Roles = {
-        {Clip("Stand To Sit", 2.24), Clip("Cards", 5), Clip("Sit To Stand", 2.27)},
-        {Clip("Stand To Sit", 2.24), Clip("Cards", 5), Clip("Sit To Stand", 2.27)},
+        {Clip("Cards", 5), Clip("Sit To Stand", 2.27)},
+        {Clip("Cards", 5), Clip("Sit To Stand", 2.27)},
     }, Recovery = SeatedRecovery, Table = true},
     Serve = {Roles = {
         {Clip("Holding Idle", 2), Clip("Holding Down", 1.9)},
@@ -51,10 +118,10 @@ local Configurations = {
         {Clip("Sit To Stand", 2.27), Clip("Head Nod Yes", 2.6)},
     }, Table = true},
     Menu = {Roles = {
-        {Clip("Inspecting", 3.17)}, {Wait(2), Clip("Looking Through Files Low", 3.5)},
+        {Clip("Writing", 5)}, {Wait(2), Clip("Male Standing Pose", 3.5, true)},
     }},
     Piano = {Roles = {
-        {Clip("Stand To Sit", 2.24), Clip("Piano Playing", 8), Clip("Sit To Stand", 2.27)},
+        {Clip("Piano Playing", 8), Clip("Sit To Stand", 2.27)},
         {Wait(2.24), Clip("Looking Around", 4), Clip("Clapping", 3)},
         {Wait(3), Clip("Looking Around", 4), Clip("Head Nod Yes", 2.6)},
     }, Recovery = StandUp, Audience = true},
@@ -70,8 +137,8 @@ local Configurations = {
     }, Audience = true},
     PostNotice = {Roles = {
         {Clip("Arm Gesture", 3.4), Clip("Inspecting", 3.17)},
-        {Wait(3.4), Clip("Looking Through Files Low", 3.5)},
-        {Wait(4), Clip("Looking Through Files Low", 3.5)},
+        {Wait(3.4), Clip("Male Standing Pose", 3.5, true)},
+        {Wait(4), Clip("Male Standing Pose", 3.5, true)},
     }, Audience = true},
     Map = {Roles = {
         {Clip("Looking Through Files Low", 3.5), Clip("Pointing Gesture", 3)},
@@ -79,7 +146,7 @@ local Configurations = {
         {Wait(3.5), Clip("Head Nod Yes", 2.6)},
     }, Audience = true},
     Clock = {Roles = {
-        {Clip("Inspecting", 3.17)},
+        {Clip("Working On Device", 6.44)},
         {Wait(2), Clip("Standing Torch Inspect Upward", 3)},
     }},
     CratePass = {Roles = {Give, Receive}},
@@ -173,11 +240,13 @@ end
 
 local function ChooseAnimation(Entry, Phases, Elapsed)
     for Index, Phase in ipairs(Phases) do
-        if Elapsed < Phase.Duration or Index == #Phases then
-            return Town.AnimationFor(Entry, Phase.Animation), Phase.Loop
+        if Elapsed < Phase.Duration then
+            return Town.AnimationFor(Entry, Phase.Animation), Phase.Loop, Index
         end
         Elapsed = Elapsed - Phase.Duration
     end
+    -- A shorter role waits naturally while its partner finishes.
+    return Town.AnimationFor(Entry, Idle), true, #Phases + 1
 end
 
 local function Point(Id, Position, Rotation, Phases)
@@ -197,6 +266,7 @@ end
 local function Free(Entry)
     local Job = Town.Jobs[Entry.Id]
     return Entry.Kind ~= "Player" and Alive(Entry) and not Entry.WesternSocial
+        and not (Entry.WesternHome and Entry.WesternHome:match("^Speech"))
         and not Entry.WesternRecovery and not Entry.WesternPlan
         and not Entry.WesternEvent and not Entry.WesternNext
         and not (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1])
