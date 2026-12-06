@@ -1,16 +1,35 @@
 -- Residents include the crane crew and the fixed speech audience.
--- E plays character interactions. Scenery is fixed; revolvers follow hands.
+-- E plays character interactions. Held props follow the character's hands.
 -- Facilities and scenery are authored in the map, never recreated or repositioned here.
 local Town = {Facilities = {}, Residents = {}, Jobs = {}, Clock = 0, WaterUntil = 0,
               NoticeVersion = 0, ShiftVersion = 0, Round = 0, Message = "", MessageUntil = 0}
 local Idle = "Animations/ActionAdventure/idle.masset"
 local Inspect = "Animations/Mixamo/Inspecting.masset"
 local Pick = "Animations/Mixamo/Picking Up Object.masset"
+local WoodcuttingClip = "ProMeleeAxe/standing melee attack downward.masset"
+local WoodcuttingAnimation = "Animations/" .. WoodcuttingClip
+local WoodcuttingDuration = 68 / 30
+local WoodcuttingImpact = 27 / 30
 local Ready = false
 local PlayerAttempted = false
 local PlacementRetry = 0
 local TerraceSeats = {}
 for Index = 7, 17 do TerraceSeats["TerraceStool" .. Index] = "SM_Stool" .. Index end
+local ChurchTableSeats = {}
+local ChurchTableSeatSpecs = {
+    {1, "SM_Table6", "SM_Table7"},
+    {2, "SM_Table4", "SM_Table5"},
+    {3, "SM_Table8", "SM_Table9"},
+    {4, "SM_Table13", "SM_Table14"},
+    {5, "SM_Table12", "SM_Table15"},
+}
+for _, Spec in ipairs(ChurchTableSeatSpecs) do
+    local TableIndex, BenchA, BenchB = Spec[1], Spec[2], Spec[3]
+    ChurchTableSeats["ChurchTable" .. TableIndex .. "Seat1"] = {Bench = BenchA, LocalX = -0.45}
+    ChurchTableSeats["ChurchTable" .. TableIndex .. "Seat2"] = {Bench = BenchA, LocalX = 0.45}
+    ChurchTableSeats["ChurchTable" .. TableIndex .. "Seat3"] = {Bench = BenchB, LocalX = -0.45}
+    ChurchTableSeats["ChurchTable" .. TableIndex .. "Seat4"] = {Bench = BenchB, LocalX = 0.45}
+end
 local Homes = {"Water", "Neighbour", "Warehouse", "Saloon", "Shop", "Sheriff",
     "Seating", "SpeechSpeaker", "SpeechAudience1", "Gunslinger",
     "MineMechanic", "MineInspector", "MineLoader",
@@ -20,13 +39,70 @@ local Homes = {"Water", "Neighbour", "Warehouse", "Saloon", "Shop", "Sheriff",
     "GunfightA", "GunfightB",
     "SaloonTapTender", "SaloonTerracePatron",
     "ChurchCaretaker", "GallowsWarden",
-    "EastMarketVendor", "EastOutskirtsKeeper"}
+    "EastMarketVendor", "EastOutskirtsKeeper",
+    "CaveJunctionMiner", "CaveWestMiner",
+    "MidtownHandyman", "OutskirtsCaravaner",
+    "BarnStorekeeper",
+    "MainStreetClerk", "MainStreetCaretaker",
+    "LakeKeeper",
+    "WoodyardLumberjack", "WoodyardQuartermaster",
+    "WaterTowerKeeper", "MainRoadPorter",
+    "SouthAlleyKeeper",
+    "EastStoreKeeper", "SaloonPlazaWarden",
+    "EastRoadKeeper", "EastRoadPorter"}
 Town.ResidentHomes, Town.ResidentIndices = {}, {}
 for Index, Home in ipairs(Homes) do
     local Name = "NPC_Western_" .. Index
     Town.ResidentHomes[Name], Town.ResidentIndices[Name] = Home, Index
 end
 local Definitions = {
+    {"EastRoadSacks", "대로변 마대자루·감자 자루 정리하기", "Daily", 6, Inspect, true},
+    {"EastRoadFirewood", "노란 건물 앞 통나무·장작 정리하기", "Daily", 6, Inspect, true},
+    {"EastRoadLantern", "대로변 가로등 등불 점검하기", "Daily", 6, Inspect, true},
+    {"EastRoadPorchBench", "상가 현관 앞 벤치에서 쉬기", "Daily", 6, Idle, true},
+    {"EastRoadWagon", "전신주 옆 마차 화물·바퀴 점검하기", "Daily", 6, Inspect, true},
+    {"EastRoadFlourSacks", "동쪽 상가 앞 포대 자루 검수하기", "Daily", 6, Inspect, true},
+    {"EastStoreFrontBench", "상가 앞 길가에서 쉬기", "Daily", 6, Idle, true},
+    {"EastStoreFrontCart", "상가 앞 수레 화물 점검하기", "Daily", 6, Inspect, true},
+    {"EastStoreFrontPot", "상가 앞 화분에 물 주기", "Daily", 6, Inspect, true},
+    {"EastStoreEndPost", "동쪽 상가 보급 상자 점검하기", "Daily", 6, Inspect, true},
+    {"SaloonPlazaNotice", "살롱 광장 공고 게시판 읽기", "Daily", 6, Inspect, true},
+    {"SaloonPlazaLantern", "살롱 앞 가로등 등불 점검하기", "Daily", 6, Inspect, true},
+    {"SouthBarrelRack", "남쪽 오크통 선반 점검하기", "Daily", 6, Inspect, true},
+    {"SouthYardStand", "울타리 안 보급 거치대 정리하기", "Daily", 6, Inspect, true},
+    {"SouthStreetCart", "남쪽 골목 손수레 점검하기", "Daily", 6, Inspect, true},
+    {"SouthPorchCrate", "베란다 앞 보급품 정리하기", "Daily", 6, Inspect, true},
+    {"SouthRoadWoodrack", "남쪽 길가 장작 선반 정리하기", "Daily", 6, Inspect, true},
+    {"WaterTowerCheck", "물탱크 지지대·밸브 점검하기", "Daily", 6, Inspect, true},
+    {"MainRoadCart", "대로변 수레 바퀴·화물 점검하기", "Daily", 6, Inspect, true},
+    {"PorchBarrelCheck", "처마 아래 술통 점검하기", "Daily", 6, Inspect, true},
+    {"AwningCargoCheck", "천막 앞 적재 상자 검수하기", "Daily", 6, Inspect, true},
+    {"CornerBarrelCheck", "모퉁이 술통 상태 확인하기", "Daily", 6, Inspect, true},
+    {"WoodyardSouthStack", "남쪽 장작 보관대 정리하기", "Daily", 6, Inspect, true},
+    {"WoodyardEastSawhorse", "동쪽 장작 거치대 통나무 손질하기", "Daily", 6, Inspect, true},
+    {"WoodyardPorchSacks", "처마 앞 보급 자루 점검하기", "Daily", 6, Inspect, true},
+    {"WoodyardRoadSign", "장작 마당 이정표 살펴보기", "Daily", 6, Inspect, true},
+    {"LakeWaterFetch", "호수에서 물 긷기", "Daily", 6, Inspect, true},
+    {"LakeWashFace", "호숫가에서 세수하고 물 마시기", "Daily", 6, Inspect, true},
+    {"LakeShoreRest", "호숫가에서 물가 바라보며 쉬기", "Daily", 6, Idle, true},
+    {"MainStreetStoreCrate", "상점 앞 적재 상자 검수하기", "Daily", 6, Inspect, true},
+    {"MainStreetSackStack", "대로변 마대자루 정리하기", "Daily", 6, Inspect, true},
+    {"MainStreetNoticeWall", "상가 현관 전단·물통 확인하기", "Daily", 6, Inspect, true},
+    {"MainStreetLantern", "대로변 가로등 등불 점검하기", "Daily", 6, Inspect, true},
+    {"MainStreetYardCart", "남쪽 마당 수레 점검하기", "Daily", 6, Inspect, true},
+    {"BarnPorchCrate", "창고 현관 술통·상자 검수하기", "Daily", 6, Inspect, true},
+    {"BarnEastRack", "동쪽 통로 선반 재고 확인하기", "Daily", 6, Inspect, true},
+    {"BarnWestRack", "서쪽 통로 보급 자루 정리하기", "Daily", 6, Inspect, true},
+    {"BarnBackStock", "창고 안쪽 술통 선반 점검하기", "Daily", 6, Inspect, true},
+    {"CaveEntryCart", "갱도 입구 광차 점검하기", "Daily", 6, Inspect, true},
+    {"CaveJunctionTools", "갱도 T자로 채굴 공구 정비하기", "Daily", 6, Inspect, true},
+    {"CaveWestCart", "서쪽 막장 광차 밀기·점검하기", "Daily", 6, Inspect, true},
+    {"CaveWestTools", "서쪽 막장 공구 정비하기", "Daily", 6, Inspect, true},
+    {"EastWagonCheck", "동쪽 외곽 마차 점검하기", "Daily", 6, Inspect, true},
+    {"NorthWoodyardAxe", "북쪽 장작대 도끼 손질하기", "Daily", 6, Inspect, true},
+    {"EastCarpentrySaw", "목공 톱·통나무 손질하기", "Daily", 6, Inspect, true},
+    {"MidtownBootShop", "구두 상점 장화 점검하기", "Daily", 6, Inspect, true},
+    {"NorthWestPotatoSacks", "북서쪽 감자 자루 검수하기", "Daily", 6, Inspect, true},
     {"EastWindmillPump", "풍차 급수 펌프 점검하기", "Daily", 6, Inspect, true},
     {"EastAwningRope", "장터 천막 끈 당기기", "Daily", 6, Inspect, true},
     {"EastMarketFlour", "밀가루 자루 검수하기", "Daily", 6, Inspect, true},
@@ -34,14 +110,13 @@ local Definitions = {
     {"EastPlazaHarrow", "농기구 써레 정비하기", "Daily", 6, Inspect, true},
     {"EastPlazaPot", "외곽 화분에 물 주기", "Daily", 6, Inspect, true},
     {"ChurchBellPull", "교회 종 줄 당기기", "Daily", 6, Inspect, true},
-    {"ChurchNorthCandle", "교회 북쪽 촛불 점검하기", "Daily", 6, Inspect, true},
-    {"ChurchSouthCandle", "교회 남쪽 촛불 점검하기", "Daily", 6, Inspect, true},
     {"GuillotineEastCheck", "동쪽 처형대 살펴보기", "Daily", 6, Inspect, true},
     {"GuillotineWestCheck", "서쪽 처형대 장치 점검하기", "Daily", 6, Inspect, true},
     {"SaloonTapNorth", "북쪽 술통 탭 점검하기", "Daily", 6, Inspect, true},
     {"SaloonTapSouth", "남쪽 술통 탭 점검하기", "Daily", 6, Inspect, true},
     {"SaloonTapEast", "동쪽 술통 탭 점검하기", "Daily", 6, Inspect, true},
     {"RoadWoodyard", "장작·통나무 정리하기", "Daily", 6, Inspect, true},
+    {"WestWoodcutting", "도끼로 장작 패기", "Woodcutting", WoodcuttingDuration, WoodcuttingAnimation, true},
     {"RoadCrateStack", "도로변 적재 상자 검수하기", "Daily", 6, Inspect, true},
     {"RoadSackCheck", "마대자루·화물 점검하기", "Daily", 6, Inspect, true},
     {"RoadNoticeRead", "벽면 전단·공고 살펴보기", "Daily", 6, Inspect, true},
@@ -179,6 +254,12 @@ local Definitions = {
 for Index = 7, 17 do
     table.insert(Definitions, {"TerraceStool" .. Index, "테이블을 향해 의자에 앉기", "Rest", 6, nil, true})
 end
+for TableIndex = 1, 5 do
+    for SeatIndex = 1, 4 do
+        table.insert(Definitions, {"ChurchTable" .. TableIndex .. "Seat" .. SeatIndex,
+            "교회 테이블 의자에 앉기", "Rest", 6, nil, true})
+    end
+end
 
 -- One-shot durations follow the exact source frame count / frame rate.
 -- Transitions play once; only sustained idle poses loop.
@@ -254,6 +335,53 @@ local function Clip(Name, Duration, Loop)
         Loop = Loop == true or SustainedClips[Name] == true}
 end
 local ActionProfiles = {
+    EastRoadSacks = {Clip("Kneeling Inspecting", 4.94), Clip("Picking Up Object", 3.44)},
+    EastRoadFirewood = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17), Clip("Head Nod Yes", 2.6)},
+    EastRoadLantern = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Working On Device", 6.44)},
+    EastRoadPorchBench = {Clip("Wiping Sweat", 2.64), Clip("Looking Around", 3.5, true)},
+    EastRoadWagon = {Clip("Kneeling Inspecting", 4.94), Clip("Inspecting", 3.17), Clip("Head Nod Yes", 2.6)},
+    EastRoadFlourSacks = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
+    EastStoreFrontBench = {Clip("Wiping Sweat", 2.64), Clip("Looking Around", 3.5, true)},
+    EastStoreFrontCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    EastStoreFrontPot = {Clip("Watering", 5.6)},
+    EastStoreEndPost = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
+    SaloonPlazaNotice = {Clip("Inspecting", 3.17), Clip("Looking Around", 3.5, true)},
+    SaloonPlazaLantern = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Working On Device", 6.44)},
+    SouthBarrelRack = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Inspecting", 3.17)},
+    SouthYardStand = {Clip("Picking Up Object", 3.44), Clip("Working On Device", 6.44)},
+    SouthStreetCart = {Clip("Kneeling Inspecting", 4.94), Clip("Inspecting", 3.17)},
+    SouthPorchCrate = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
+    SouthRoadWoodrack = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17), Clip("Head Nod Yes", 2.6)},
+    LakeWaterFetch = {Clip("Kneeling Inspecting", 4.94), Clip("Picking Up Object", 3.44), Clip("Wiping Sweat", 2.64)},
+    LakeWashFace = {Clip("Kneeling Inspecting", 4.94), Clip("Drinking Fountain", 10.24), Clip("Wiping Sweat", 2.64)},
+    LakeShoreRest = {Clip("Looking Around", 4.0, true), Clip("Arm Stretching", 8.87), Clip("Wiping Sweat", 2.64)},
+    MainStreetStoreCrate = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
+    MainStreetSackStack = {Clip("Kneeling Inspecting", 4.94), Clip("Picking Up Object", 3.44)},
+    MainStreetNoticeWall = {Clip("Inspecting", 3.17), Clip("Looking Around", 3.5, true)},
+    MainStreetLantern = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Working On Device", 6.44)},
+    MainStreetYardCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    WoodyardSouthStack = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17), Clip("Head Nod Yes", 2.6)},
+    WoodyardEastSawhorse = {Clip("Working On Device", 6.44), Clip("Wiping Sweat", 2.64)},
+    WoodyardPorchSacks = {Clip("Kneeling Inspecting", 4.94), Clip("Picking Up Object", 3.44)},
+    WoodyardRoadSign = {Clip("Inspecting", 3.17), Clip("Looking Around", 3.5, true)},
+    WaterTowerCheck = {Clip("Pulling Lever", 6.27), Clip("Working On Device", 6.44)},
+    MainRoadCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    PorchBarrelCheck = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
+    AwningCargoCheck = {Clip("Looking Through Files Low", 14.4), Clip("Inspecting", 3.17)},
+    CornerBarrelCheck = {Clip("Working On Device", 6.44), Clip("Wiping Sweat", 2.64)},
+    BarnPorchCrate = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
+    BarnEastRack = {Clip("Looking Through Files Low", 14.4), Clip("Head Nod Yes", 2.6)},
+    BarnWestRack = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
+    BarnBackStock = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Working On Device", 6.44)},
+    CaveEntryCart = {Clip("Kneeling Inspecting", 4.94), Clip("Head Nod Yes", 2.6)},
+    CaveJunctionTools = {Clip("Working On Device", 6.44), Clip("Inspecting", 3.17)},
+    CaveWestCart = {Clip("Push Start", 4.74), Clip("Pushing", 2.67), Clip("Push Stop", 2.6)},
+    CaveWestTools = {Clip("Picking Up Object", 3.44), Clip("Working On Device", 6.44)},
+    EastWagonCheck = {Clip("Kneeling Inspecting", 4.94), Clip("Inspecting", 3.17)},
+    NorthWoodyardAxe = {Clip("Working On Device", 6.44), Clip("Wiping Sweat", 2.64)},
+    EastCarpentrySaw = {Clip("Working On Device", 6.44), Clip("Inspecting", 3.17)},
+    MidtownBootShop = {Clip("Check Shoe", 4.7), Clip("Inspecting", 3.17)},
+    NorthWestPotatoSacks = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
     EastWindmillPump = {Clip("Pulling Lever", 6.27), Clip("Working On Device", 6.44)},
     EastAwningRope = {Clip("Pulling A Rope", 14.74)},
     EastMarketFlour = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
@@ -261,14 +389,13 @@ local ActionProfiles = {
     EastPlazaHarrow = {Clip("Kneeling Inspecting", 4.94), Clip("Working On Device", 6.44)},
     EastPlazaPot = {Clip("Watering", 5.6)},
     ChurchBellPull = {Clip("Pulling A Rope", 14.74)},
-    ChurchNorthCandle = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Inspecting", 3.17)},
-    ChurchSouthCandle = {Clip("Standing Torch Inspect Upward", 6.57), Clip("Inspecting", 3.17)},
     GuillotineEastCheck = {Clip("Inspecting", 3.17), Clip("Looking Around", 3.5, true)},
     GuillotineWestCheck = {Clip("Working On Device", 6.44), Clip("Pulling Lever", 6.27)},
     SaloonTapNorth = {Clip("Pulling Lever", 6.27), Clip("Inspecting", 3.17)},
     SaloonTapSouth = {Clip("Pulling Lever", 6.27), Clip("Inspecting", 3.17)},
     SaloonTapEast = {Clip("Inspecting", 3.17), Clip("Pulling Lever", 6.27), Clip("Head Nod Yes", 2.6)},
     RoadWoodyard = {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17), Clip("Head Nod Yes", 2.6)},
+    WestWoodcutting = {{Animation = WoodcuttingAnimation, Duration = WoodcuttingDuration, Loop = false}},
     RoadCrateStack = {Clip("Inspecting", 3.17), Clip("Picking Up Object", 3.44)},
     RoadSackCheck = {Clip("Kneeling Inspecting", 4.94), Clip("Picking Up Object", 3.44)},
     RoadNoticeRead = {Clip("Inspecting", 3.17), Clip("Looking Around", 3.5, true)},
@@ -387,6 +514,9 @@ local NpcOnly = {SpeechPodium = true, SpeechAudience1 = true, GunfightA = true, 
     PassExit = true, PassAside = true, PassResume = true}
 
 for Id in pairs(TerraceSeats) do
+    ActionProfiles[Id] = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)}
+end
+for Id in pairs(ChurchTableSeats) do
     ActionProfiles[Id] = {Clip("Sitting Idle", 6, true), Clip("Sit To Stand", 2.27)}
 end
 
@@ -541,6 +671,9 @@ local AnimationCopies = {
 }
 function Town.AnimationFor(Entry, Animation)
     local Model = Entry and Entry.Kind == "Player" and (Entry.Model or "Ch38_nonPBR") or "Ch02_nonPBR"
+    if Animation == WoodcuttingAnimation then
+        return "Animations/WesternWoodcutting/" .. Model .. "/" .. WoodcuttingClip
+    end
     if Animation == "Animations/Mixamo/Shooting Pistol.masset" then
         return "TestScenes/WesternInteractionTest/ShootingAnimationsV1/" .. Model
             .. "/Mixamo/Shooting Pistol.masset"
@@ -574,13 +707,33 @@ function Town.ReportFailure(Context, Failure)
     Message("마을 작업 오류 · 로그 확인: " .. Context)
 end
 
+-- 맵 마커가 없는 구역의 코드 기반 시설 좌표 (지형·도로 삼각형 높이 및 충돌 검사 완료)
+local CodeFacilities = {
+    EastRoadSacks = {X = -180.30, Y = 89.20, Z = 1.387, Yaw = -90.0},
+    EastRoadFirewood = {X = -175.60, Y = 90.30, Z = 1.336, Yaw = -90.0},
+    EastRoadLantern = {X = -187.80, Y = 95.30, Z = 1.393, Yaw = 135.0},
+    EastRoadPorchBench = {X = -183.80, Y = 96.20, Z = 1.344, Yaw = 90.0},
+    EastRoadWagon = {X = -178.40, Y = 94.70, Z = 1.215, Yaw = 90.0},
+    EastRoadFlourSacks = {X = -174.50, Y = 95.80, Z = 1.499, Yaw = 90.0},
+}
+
 local function Facility(Id, Label, Kind, Duration, Animation, Public)
     local Marker = World.FindActor("WesternFacility_" .. Id)
-    if not Marker then return nil end
-    local Placement = Marker:GetActorTransform()
+    local Position, Rotation
+    if Marker then
+        local Placement = Marker:GetActorTransform()
+        Position = Vector.new(Placement.Location.x, Placement.Location.y, Placement.Location.z)
+        Rotation = Placement.Rotation:Normalized()
+    elseif CodeFacilities[Id] then
+        local Spec = CodeFacilities[Id]
+        Position = Vector.new(Spec.X, Spec.Y, Spec.Z)
+        Rotation = Quat.new(Vector.new(0, 0, 1), math.rad(Spec.Yaw)):Normalized()
+    else
+        return nil
+    end
     local Value = {Id = Id, Label = Label, Kind = Kind, Actor = Marker,
-        Position = Vector.new(Placement.Location.x, Placement.Location.y, Placement.Location.z),
-        Rotation = Placement.Rotation:Normalized(),
+        Position = Position,
+        Rotation = Rotation,
         Duration = Duration, Animation = Animation or Inspect, Public = Public}
     Value.Phases = ActionProfiles[Id]
     if Value.Phases then
@@ -596,6 +749,13 @@ local function Facility(Id, Label, Kind, Duration, Animation, Public)
         local ChairMesh = assert(Chair:GetComponentByClass("UStaticMeshComponent"))
         local _, Maximum = ChairMesh:GetWorldBounds()
         Value.SeatTop = assert(Maximum, "Cannot measure terrace seat").z
+    elseif ChurchTableSeats[Id] then
+        local Spec = ChurchTableSeats[Id]
+        local Bench = assert(World.FindActor(Spec.Bench), "Missing church table bench: " .. Id)
+        local Transform = Bench:GetActorTransform()
+        local Top = Transform.Location + Transform.Rotation:RotateVector(
+            Vector.new(Spec.LocalX * Transform.Scale.x, 0, 0.423 * Transform.Scale.z))
+        Value.SeatTop = Top.z
     end
     return Value
 end
@@ -629,6 +789,43 @@ function Town.IsWaterOpen()
     return Town.Clock < Town.WaterUntil
 end
 
+local function SetChoppedWood(Props, Chopped)
+    Props.Log:SetHiddenInGame(Chopped)
+    Props.SplitLeft:SetHiddenInGame(not Chopped)
+    Props.SplitRight:SetHiddenInGame(not Chopped)
+end
+
+local function StartWoodcutting(Entry, Job)
+    local Axe = assert(World.FindActor("WesternWoodcutting_Axe"))
+    local function FindLog(Name)
+        local Log = assert(World.FindActor("WesternWoodcutting_" .. Name))
+        return assert(Log:GetComponentByClass("UStaticMeshComponent"))
+    end
+    local Props = {
+        Axe = Axe, RestPose = Axe:GetActorTransform(),
+        Log = FindLog("Log"), SplitLeft = FindLog("SplitLeft"), SplitRight = FindLog("SplitRight"),
+        CharacterMesh = assert(Entry.Actor:GetComponentByClass("USkeletalMeshComponent")),
+        HandBone = Entry.Kind == "Player" and "mixamorig5:RightHand" or "mixamorig:RightHand",
+    }
+    Job.Woodcutting = Props
+    SetChoppedWood(Props, false)
+end
+
+local function UpdateWoodcutting(Job, PreviousElapsed)
+    local Props = Job.Woodcutting
+    local Hand = Props.CharacterMesh:GetBoneWorldTransform(Props.HandBone)
+    if Hand then
+        local Pose = Props.Axe:GetActorTransform()
+        Pose.Rotation = (Hand.Rotation * Quat.new(Vector.new(0, 1, 0), -math.pi / 2)):Normalized()
+        Pose.Location = Hand.Location + Hand.Rotation:RotateVector(Vector.new(0, 0, 0.05))
+            - Pose.Rotation:RotateVector(Vector.new(0, 0, 0.08))
+        Props.Axe:SetActorTransform(Pose)
+    end
+    if PreviousElapsed < WoodcuttingImpact and Job.Elapsed >= WoodcuttingImpact then
+        SetChoppedWood(Props, true)
+    end
+end
+
 function Town.Release(Entry)
     local Job = Town.Jobs[Entry.Id]
     -- Clear ownership before restoring visuals so a failed restore cannot
@@ -644,6 +841,9 @@ function Town.Release(Entry)
     if Job and Job.Facility.User == Entry then
         Job.Facility.User = nil
         if Job.Facility.Kind == "SpeechSpeaker" then Town.SpeechStartedAt = nil end
+    end
+    if Job and Job.Woodcutting and Job.Woodcutting.Axe:IsValid() then
+        Job.Woodcutting.Axe:SetActorTransform(Job.Woodcutting.RestPose)
     end
     if Job and Town.Shooting then Town.Shooting.Release(Job) end
     if Job and Town.Social then Town.Social.OnReleased(Entry, Job) end
@@ -664,6 +864,12 @@ local FixedSpeechAudience = {
     SpeechAudience4 = true, SpeechAudience6 = true,
 }
 
+local function InsideMovementBounds(Position)
+    local Minimum, Maximum = Town.MovementMinimum, Town.MovementMaximum
+    return not Minimum or (Position.x >= Minimum.x and Position.x <= Maximum.x
+        and Position.y >= Minimum.y and Position.y <= Maximum.y)
+end
+
 local PlayerCapsuleOffset = Vector.new(0, 0, 0.9)
 
 function Town.TracePlayerNavigation(Start, End, VerticalExtent)
@@ -676,6 +882,7 @@ local function CanReachPlayerPose(Start, Destination)
 end
 
 local function Allowed(Entry, FacilityRef)
+    if not InsideMovementBounds(FacilityRef.Position) then return false end
     if Entry.Kind == "Player" and FacilityRef.Kind == "SpeechAudience" then
         return not FixedSpeechAudience[FacilityRef.Id]
     end
@@ -762,7 +969,7 @@ local function SpeechClip(Entry, Clip)
     return "TestScenes/WesternInteractionTest/SpeechAnimationsV1/" .. Model .. "/" .. Clip .. ".masset"
 end
 
-function Town.SpeechFacing(FacilityRef)
+function Town.SpeechFacing(FacilityRef, Entry)
     local X, Y = 0, 0
     if FacilityRef.Kind == "Shooting" or FacilityRef.Kind == "Gunfight" then
         -- The shooting clip aims along local +X; speech's -Y offset turns it away.
@@ -784,8 +991,10 @@ function Town.SpeechFacing(FacilityRef)
     end
     local DeltaX, DeltaY = X - FacilityRef.Position.x, Y - FacilityRef.Position.y
     if DeltaX * DeltaX + DeltaY * DeltaY < 0.0001 then return FacilityRef.Rotation end
-    -- These copied Mixamo models face local -Y. The marker arrow uses +X.
-    return Quat.new(Vector.new(0, 0, 1), math.atan2(DeltaY, DeltaX) + math.pi / 2)
+    -- Speech clips face mesh-local -Y. Authored NPC meshes also have a -90
+    -- degree rotation relative to their capsule; include both rotations.
+    local Offset = Entry and Entry.Kind == "NPC" and math.pi or math.pi / 2
+    return Quat.new(Vector.new(0, 0, 1), math.atan2(DeltaY, DeltaX) + Offset)
 end
 
 local SpeechReactionDelay = {
@@ -845,6 +1054,7 @@ function Town.Start(Entry)
     if Job.Started then return Town.JobAnimation(Entry) end
 
     local PoseValue = Entry.Actor:GetActorTransform()
+    -- Align to the authored contact point when navigation permits the move.
     local Destination = Job.Facility.Position + PlayerCapsuleOffset
     if Entry.Kind ~= "Player" or CanReachPlayerPose(PoseValue.Location, Destination) then
         PoseValue.Location = Destination
@@ -858,9 +1068,12 @@ function Town.Start(Entry)
         Entry.WesternQueueAtFront = true
     end
     Job.LeaseUntil = Town.Clock + Job.Facility.Duration + 8
-    -- Navigation arrival and E range are wider than the animation contact point.
-    -- Align feet to the authored station before playing a contact animation.
-    PoseValue.Rotation = Town.SpeechFacing(Job.Facility) or PoseValue.Rotation
+    PoseValue.Rotation = Town.SpeechFacing(Job.Facility, Entry) or PoseValue.Rotation
+    if Job.Facility.Kind == "Woodcutting" then
+        -- The swing moves along mesh-local +X and both character meshes are mounted at -90 degrees.
+        PoseValue.Rotation = (Job.Facility.Rotation * Quat.new(Vector.new(0, 0, 1), math.pi / 2)):Normalized()
+        StartWoodcutting(Entry, Job)
+    end
     Entry.Actor:SetActorTransform(PoseValue)
     if Job.Facility.SeatTop then
         if Entry.Actor.StopMovement then pcall(Entry.Actor.StopMovement, Entry.Actor) end
@@ -912,7 +1125,7 @@ function Town.UpdateFixedSpeechResident(Entry, FacilityId, DeltaTime)
     -- Fixed speech residents have no movement component or patrol routine.
     local Pose = Entry.Actor:GetActorTransform()
     Pose.Location = FacilityRef.Position + Vector.new(0, 0, 0.9)
-    Pose.Rotation = Town.SpeechFacing(FacilityRef)
+    Pose.Rotation = Town.SpeechFacing(FacilityRef, Entry)
     Entry.Actor:SetActorTransform(Pose)
     if not Town.Jobs[Entry.Id] then
         if not Town.Reserve(Entry, FacilityRef) then return nil end
@@ -957,11 +1170,9 @@ function Town.Advance(Entry, DeltaTime)
     if Town.Social and Job.Social then return Town.Social.Advance(Entry, Job) end
     local Id, Kind = Job.Facility.Id, Job.Facility.Kind
     if Kind == "SpeechSpeaker" or Kind == "SpeechAudience" then
-        if Entry.Kind == "Player" then
-            local Pose = Entry.Actor:GetActorTransform()
-            Pose.Rotation = Town.SpeechFacing(Job.Facility)
-            Entry.Actor:SetActorTransform(Pose)
-        end
+        local Pose = Entry.Actor:GetActorTransform()
+        Pose.Rotation = Town.SpeechFacing(Job.Facility, Entry)
+        Entry.Actor:SetActorTransform(Pose)
         Job.LeaseUntil = Town.Clock + 8
         Job.Elapsed = Job.Elapsed + DeltaTime
         return false
@@ -1004,7 +1215,9 @@ function Town.Advance(Entry, DeltaTime)
         Job.LeaseUntil = Town.Clock + 8
         return false
     end
+    local PreviousElapsed = Job.Elapsed
     Job.Elapsed = Job.Elapsed + DeltaTime
+    if Job.Woodcutting then UpdateWoodcutting(Job, PreviousElapsed) end
     if Job.Facility.SeatTop then
         local IdleDuration = Job.Facility.Phases[1].Duration
         if Entry.Kind == "Player" and not Job.Finishing and Job.Elapsed >= IdleDuration then
@@ -1072,10 +1285,27 @@ function Town.Choose(Entry, Home, Step)
     end
     if Entry.WesternEvent == "Shift" and Town.Facilities.Supply then return Town.Facilities.Supply end
     local Routes = {
+        EastRoadKeeper = {"EastRoadSacks", "EastRoadFirewood", "EastRoadWagon"},
+        EastRoadPorter = {"EastRoadLantern", "EastRoadPorchBench", "EastRoadFlourSacks"},
+        EastStoreKeeper = {"EastStoreFrontBench", "EastStoreFrontCart", "EastStoreFrontPot", "EastStoreEndPost"},
+        SaloonPlazaWarden = {"SaloonPlazaNotice", "SaloonPlazaLantern", "MainStreetNoticeWall"},
+        SouthAlleyKeeper = {"SouthBarrelRack", "SouthYardStand", "SouthStreetCart", "SouthPorchCrate", "SouthRoadWoodrack"},
+        LakeKeeper = {"LakeWaterFetch", "LakeWashFace", "LakeShoreRest"},
+        MainStreetClerk = {"MainStreetStoreCrate", "MainStreetSackStack", "MainStreetNoticeWall"},
+        MainStreetCaretaker = {"MainStreetLantern", "MainStreetYardCart", "MainStreetStoreCrate"},
+        WoodyardLumberjack = {"WoodyardSouthStack", "WoodyardEastSawhorse", "WoodyardRoadSign"},
+        WoodyardQuartermaster = {"WoodyardPorchSacks", "WoodyardSouthStack", "WoodyardEastSawhorse"},
+        WaterTowerKeeper = {"WaterTowerCheck", "MainRoadCart", "PorchBarrelCheck"},
+        MainRoadPorter = {"AwningCargoCheck", "CornerBarrelCheck", "MainRoadCart"},
+        BarnStorekeeper = {"BarnPorchCrate", "BarnEastRack", "BarnBackStock", "BarnWestRack"},
+        CaveJunctionMiner = {"CaveEntryCart", "CaveJunctionTools", "CaveWestCart"},
+        CaveWestMiner = {"CaveWestCart", "CaveWestTools", "CaveJunctionTools"},
+        MidtownHandyman = {"MidtownBootShop", "EastCarpentrySaw", "EastWagonCheck"},
+        OutskirtsCaravaner = {"NorthWoodyardAxe", "NorthWestPotatoSacks", "MidtownBootShop"},
         EastMarketVendor = {"EastAwningRope", "EastMarketFlour", "EastMarketCart"},
         EastOutskirtsKeeper = {"EastPlazaHarrow", "EastPlazaPot", "EastWindmillPump"},
-        ChurchCaretaker = {"ChurchBellPull", "ChurchNorthCandle", "ChurchSouthCandle"},
-        GallowsWarden = {"GuillotineWestCheck", "GuillotineEastCheck", "ChurchNorthCandle"},
+        ChurchCaretaker = {"ChurchBellPull", "ChurchTable1Seat1", "ChurchTable2Seat2", "ChurchTable4Seat1"},
+        GallowsWarden = {"GuillotineWestCheck", "GuillotineEastCheck", "ChurchTable3Seat1"},
         SaloonTapTender = {"SaloonTapNorth", "SaloonTapSouth", "SaloonTapEast"},
         SaloonTerracePatron = {"TerraceStool12", "TerraceStool17", "TerraceStool10", "TerraceStool14"},
         RoadWoodsman = {"RoadWoodyard", "RoadCrateStack", "RoadNoticeRead", "RoadPorchRest"},
@@ -1124,8 +1354,8 @@ function Town.BuildRoadGraph()
     local Nodes = {}
     for Index = 1, 260 do
         local Road = World.FindActor("SM_RoadMesh" .. Index)
-        if Road then
-            local Loc = Road:GetActorLocation()
+        local Loc = Road and Road:GetActorLocation()
+        if Loc and InsideMovementBounds(Loc) then
             local Merged = false
             for _, Node in ipairs(Nodes) do
                 local DX, DY = Loc.x - Node.x, Loc.y - Node.y
@@ -1330,7 +1560,7 @@ function Town.PlayerTick(Entry, DeltaTime, WantsMove)
         return nil
     end
     if Job then
-        if WantsMove or Input.WasPressed(Key.E) then
+        if WantsMove or (Job.Facility.Kind ~= "Woodcutting" and Input.WasPressed(Key.E)) then
             Town.Cancel(Entry)
             Job = Town.Jobs[Entry.Id]
             if not Job then
@@ -1423,12 +1653,43 @@ local function SetupTown()
         Facility(Definition[1], Definition[2], Definition[3], Definition[4],
             Definition[5], Definition[6])
     end
+    Town.StartupPhase = "이동 범위 확인"
+    local Volume = assert(World.FindActor("NavMeshBoundsVolume"), "Missing NavMeshBoundsVolume")
+    local Bounds = assert(Volume:GetComponentByName("Bounds"), "Missing navigation bounds component")
+    local Minimum, Maximum = Bounds:GetWorldBounds()
+    assert(Minimum and Maximum, "Cannot read navigation bounds")
+    Town.MovementMinimum, Town.MovementMaximum = Minimum, Maximum
+    local Residents = {}
+    for Index in ipairs(Homes) do
+        local Resident = World.FindActor("NPC_Western_" .. Index)
+        if Resident then
+            table.insert(Residents, Resident)
+        end
+    end
+    for Index = 1, 21 do
+        local Npc = World.FindActor(string.format("NPC_%02d", Index))
+        if Npc then
+            table.insert(Residents, Npc)
+        end
+    end
+    for Index = 1, 14 do
+        local Farmer = World.FindActor(string.format("NPC_Farmer_%02d", Index))
+        if Farmer then
+            table.insert(Residents, Farmer)
+        end
+    end
+    -- Authored NPCs already exist while baking. Exclude their mobile capsules
+    -- so the navigation surface does not acquire holes at their saved positions.
+    local Player = World.FindActor("Player")
+    if Player then table.insert(Residents, Player) end
+    Town.StartupPhase = "내비게이션 생성"
+    local Built, Failure = World.BuildNavigation(Minimum, Maximum, Residents)
+    Town.NavigationReady = Built
+    assert(Built, Failure or "WesternDesertTown navigation could not be built")
     Town.StartupPhase = "플레이어 시작 위치 확인"
     local Placement = assert(World.FindActor("WesternSpawn_Player")):GetActorTransform()
     Placement.Location = Placement.Location + PlayerCapsuleOffset
     Placement.Scale = Vector.new(1, 1, 1)
-    assert(Town.TracePlayerNavigation(Placement.Location, Placement.Location, 0.45) == 1,
-        "Western player start is outside the baked navigation mesh")
     Town.PlayerPose = Placement
     Town.StartupPhase = "도로 경로 계산"
     Town.BuildRoadGraph()
@@ -1437,6 +1698,10 @@ local function SetupTown()
 end
 
 local function SetupPlayer()
+    Town.StartupPhase = "플레이어 시작 위치 확인"
+    local SpawnLocation = Town.PlayerPose.Location
+    assert(Town.TracePlayerNavigation(SpawnLocation, SpawnLocation, 0.45) == 1,
+        "Western player start is outside the navigation mesh")
     Town.StartupPhase = "플레이어 카메라 생성"
     if not World.FindActor("Follow Camera") then
         assert(World.SpawnCamera("Follow Camera"), "Cannot create follow camera")
@@ -1528,7 +1793,9 @@ local function UpdateTown(DeltaTime)
             X = 24, Y = 125, Width = 1200, Height = Town.StartupFailure and 100 or 40, Size = 20})
     local ActiveJob = Entry and Town.Jobs[Entry.Id]
     local Prompt = ""
-    if ActiveJob then
+    if ActiveJob and ActiveJob.Facility.Kind == "Woodcutting" then
+        Prompt = "장작 패는 중"
+    elseif ActiveJob then
         Prompt = ActiveJob.Facility.Kind == "SpeechAudience" and "[E] 청중에서 나오기" or "[E] 동작 취소"
     elseif Target then
         local Status = Town.FacilityStatus(Target)

@@ -7,6 +7,7 @@
 #include "Engine/Collision/FHitResult.h"
 #include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/USceneComponent.h"
+#include "Engine/Component/UStaticMeshComponent.h"
 #include "Engine/UWorld.h"
 #include "Engine/UWorldSettings.h"
 #include "PhysicsRuntime/FPhysicsScene.h"
@@ -20,6 +21,7 @@ namespace Engine {
 	namespace {
 		constexpr float StandardGravityZ = 9.81f;
 		constexpr float FloorRecoveryLift{0.025f};
+		constexpr float PatrolStepHeight{0.25f};
 		// 언리얼 MAX_FLOOR_DIST 2.4 cm, SWEEP_EDGE_REJECT_DISTANCE 0.15 cm를 m로 옮긴 값입니다.
 		constexpr float MaxFloorDistance{0.024f};
 		constexpr float SweepEdgeRejectDistance{0.0015f};
@@ -534,12 +536,15 @@ namespace Engine {
 		Engine::USceneComponent* Updated{GetUpdatedComponent()};
 		const auto* Capsule{CoreUObject::Cast<Engine::UCapsuleComponent>(GetUpdatedPrimitive())};
 
-		if (Updated == nullptr || Capsule == nullptr || mMaxStepHeight <= 0.0f || !Hit.mBlockingHit || Hit.mStartPenetrating) {
+		const float MaxStepHeight{mAllowActorRootMovement ? std::min(mMaxStepHeight, PatrolStepHeight) : mMaxStepHeight};
+		if (Updated == nullptr || Capsule == nullptr || MaxStepHeight <= 0.0f
+			|| !Hit.mBlockingHit || Hit.mStartPenetrating || Delta.IsNearlyZero()) {
 			return false;
 		}
 
 		// 언리얼 ACharacter는 캡슐의 CanCharacterStepUpOn을 ECB_No로 두어 다른 캐릭터 위로 올라서지 않습니다.
-		if (CoreUObject::Cast<Engine::UCapsuleComponent>(Hit.GetComponent()) != nullptr) {
+		if (CoreUObject::Cast<Engine::UCapsuleComponent>(Hit.GetComponent()) != nullptr
+			|| (mAllowActorRootMovement && CoreUObject::Cast<Engine::UStaticMeshComponent>(Hit.GetComponent()) == nullptr)) {
 			return false;
 		}
 
@@ -553,17 +558,17 @@ namespace Engine {
 			return false;
 		}
 
-		float StepTravelUpHeight{mMaxStepHeight};
-		float StepTravelDownHeight{mMaxStepHeight};
+		float StepTravelUpHeight{MaxStepHeight};
+		float StepTravelDownHeight{MaxStepHeight};
 		float PawnInitialFloorBaseZ{OldLocation.z - HalfHeight};
 		float PawnFloorPointZ{PawnInitialFloorBaseZ};
-		const Engine::FFindFloorResult CurrentFloor{FindFloor(mMaxStepHeight + MaxFloorDistance)};
+		const Engine::FFindFloorResult CurrentFloor{FindFloor(MaxStepHeight + MaxFloorDistance)};
 
 		if (CurrentFloor.mWalkableFloor) {
 			const float FloorDist{std::max(0.0f, CurrentFloor.mFloorDist)};
 			PawnInitialFloorBaseZ -= FloorDist;
 			StepTravelUpHeight = std::max(StepTravelUpHeight - FloorDist, 0.0f);
-			StepTravelDownHeight = mMaxStepHeight + MaxFloorDistance * 2.0f;
+			StepTravelDownHeight = MaxStepHeight + MaxFloorDistance * 2.0f;
 			const bool HitVerticalFace{!IsWithinEdgeTolerance(Hit.mLocation, Hit.mImpactPoint)};
 			PawnFloorPointZ = !CurrentFloor.mLineTrace && !HitVerticalFace ? CurrentFloor.mImpactPoint.z : PawnFloorPointZ - CurrentFloor.mFloorDist;
 		}
@@ -603,13 +608,14 @@ namespace Engine {
 
 		Engine::FHitResult DownHit{};
 		MoveUpdatedComponent({0.0f, 0.0f, -StepTravelDownHeight}, Rotation, true, &DownHit);
-		if (DownHit.mStartPenetrating) {
+		if (DownHit.mStartPenetrating
+			|| (mAllowActorRootMovement && (!DownHit.mBlockingHit || DownHit.mLocation.z <= OldLocation.z))) {
 			return RevertMove();
 		}
 
 		if (DownHit.mBlockingHit) {
 			// 올라선 바닥이 원래 바닥보다 MaxStepHeight 넘게 높으면 턱이 아닙니다.
-			if (DownHit.mImpactPoint.z - PawnFloorPointZ > mMaxStepHeight) {
+			if (DownHit.mImpactPoint.z - PawnFloorPointZ > MaxStepHeight) {
 				return RevertMove();
 			}
 
