@@ -1,6 +1,6 @@
 cbuffer DecalConstants : register(b0) {
-    row_major float4x4 InverseViewProjection;
-    row_major float4x4 WorldToDecal;
+    row_major float4x4 InverseCameraRelativeViewProjection;
+    row_major float4x4 CameraRelativeToDecal;
     float4 ScreenAndOpacity;
     uint4 TextureFlags;
 };
@@ -21,16 +21,10 @@ float4 VertexMain(uint VertexId : SV_VertexID) : SV_POSITION {
     return float4(UV * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
 }
 
-float2 GetDecalUV(float4 Position) {
-    const float Depth = {SceneDepth.Load(int3(int2(Position.xy), 0))};
-    const float2 UV = {Position.xy * ScreenAndOpacity.xy};
-    const float2 Ndc = {UV * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f)};
-    const float4 World = {mul(float4(Ndc, Depth, 1.0f), InverseViewProjection)};
-    const float3 Local = {mul(World, WorldToDecal).xyz / World.w};
-
-    clip(1.0f - abs(Local));
-
-    return Local.yz * float2(0.5f, -0.5f) + 0.5f;
+float2 GetDecalUvGradient(float3 SurfaceStep, float3 PixelStep) {
+    const float3 Step = {dot(SurfaceStep, SurfaceStep) <= 64.0f * dot(PixelStep, PixelStep) ? SurfaceStep : PixelStep};
+    const float3 Local = {mul(float4(Step, 0.0f), CameraRelativeToDecal).xyz};
+    return Local.yz * float2(0.5f, -0.5f);
 }
 
 struct FDecalOutput {
@@ -51,10 +45,18 @@ float3 BlendReorientedNormals(float3 CurrentWorldNormal, float3 DetailTangentNor
 }
 
 FDecalOutput PixelMain(float4 Position : SV_POSITION) {
-    const float2 UV = {GetDecalUV(Position)};
-    const float2 UvDx = {ddx(UV)};
-    const float2 UvDy = {ddy(UV)};
     const int3 Texel = {int3(int2(Position.xy), 0)};
+    const float Depth = {SceneDepth.Load(Texel)};
+    const float2 Ndc = {Position.xy * ScreenAndOpacity.xy * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f)};
+    const float4 Relative = {mul(float4(Ndc, Depth, 1.0f), InverseCameraRelativeViewProjection)};
+    const float InverseW = {rcp(Relative.w)};
+    const float3 RelativePosition = {Relative.xyz * InverseW};
+    const float3 Local = {mul(float4(RelativePosition, 1.0f), CameraRelativeToDecal).xyz};
+    const float2 UV = {Local.yz * float2(0.5f, -0.5f) + 0.5f};
+    const float2 PixelScale = {InverseW * ScreenAndOpacity.xy * float2(2.0f, -2.0f)};
+    const float2 UvDx = {GetDecalUvGradient(ddx_fine(RelativePosition), InverseCameraRelativeViewProjection[0].xyz * PixelScale.x)};
+    const float2 UvDy = {GetDecalUvGradient(ddy_fine(RelativePosition), InverseCameraRelativeViewProjection[1].xyz * PixelScale.y)};
+    clip(1.0f - abs(Local));
     FDecalOutput Output = {(FDecalOutput)0};
     float Opacity = {ScreenAndOpacity.z};
 
@@ -83,8 +85,8 @@ FDecalOutput PixelMain(float4 Position : SV_POSITION) {
     }
 
     const float3 Normal = {normalize(Receiver.xyz)};
-    const float3 UAxis = {normalize(float3(WorldToDecal[0][1], WorldToDecal[1][1], WorldToDecal[2][1]))};
-    const float3 VAxis = {-normalize(float3(WorldToDecal[0][2], WorldToDecal[1][2], WorldToDecal[2][2]))};
+    const float3 UAxis = {normalize(float3(CameraRelativeToDecal[0][1], CameraRelativeToDecal[1][1], CameraRelativeToDecal[2][1]))};
+    const float3 VAxis = {-normalize(float3(CameraRelativeToDecal[0][2], CameraRelativeToDecal[1][2], CameraRelativeToDecal[2][2]))};
     const float Facing = {abs(dot(cross(UAxis, VAxis), Normal))};
 
     if (Facing < 0.0001f) {
