@@ -1496,6 +1496,7 @@ function BeginPlay()
     assert(World.SpawnScriptActor("Western Game Mode", "Scripts/GameMode.lua"))
     Shared.Config.PlayerRole, Shared.Config.BotHiders = "Hider", 0
     Shared.Config.WesternPractice = true
+    Shared.Config.WesternIntroCinematic = true
     Shared.Config.IdleLimit = 10000
 end
 
@@ -1534,6 +1535,11 @@ local function UpdateTown(DeltaTime)
     if Town.Round ~= Shared.Round.Number then
         Reset()
         Town.Round = Shared.Round.Number
+    end
+    if (Shared.Round.IntroLeft or 0) > 0 then
+        UI.SetVisible("WesternStatus", false)
+        UI.SetVisible("WesternPrompt", false)
+        return
     end
     if Shared.Round.State ~= "Playing" then return end
     Town.Clock = Town.Clock + DeltaTime

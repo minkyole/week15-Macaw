@@ -402,6 +402,7 @@ namespace Core {
          * @param[in] Enabled 해당 입력 경로 또는 스냅의 활성 여부입니다.
          */
         void SetGameInputEnabled(bool Enabled);
+        void SetGameMouseScale(const FVector2& Scale);
 
         /**
          * @brief 애플리케이션 창의 입력 포커스 상태를 반환합니다.
@@ -533,6 +534,7 @@ namespace Core {
          * @brief 이번 프레임의 누적 마우스 이동량입니다.
          */
         FVector2 mMouseDelta{};
+        FVector2 mGameMouseScale{1.0f, 1.0f};
 
         /**
          * @brief 이번 프레임의 누적 휠 이동량입니다.

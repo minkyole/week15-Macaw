@@ -28,17 +28,22 @@ namespace Editor {
         mRenderer = Renderer;
         mPlatform.SetQuitOnClose(false);
 
-        if (!mPlatform.Create(L"Macaw - Play in Editor | Shift+F1: Release input | Esc: Stop", Width, Height, false)) {
+        if (!mPlatform.Create(L"Macaw - Play in Editor | Shift+F1: Release input | Esc: Menu", Width, Height, false)) {
             return false;
         }
 
         mPlatform.SetDarkMode(true);
         mPlatform.SetMinimumClientSize(320, 180);
         mPlatform.SetCenteredClientSize(Width, Height);
-        mPlatform.SetMessageHandler([this](HWND, UINT Message, WPARAM, LPARAM) {
+        mPlatform.SetMessageHandler([this](HWND, UINT Message, WPARAM, LPARAM LParam) {
             if (Message == WM_CLOSE) {
                 mCloseRequested = true;
 
+                return true;
+            }
+
+            if (mMenuOpen && Message == WM_SETCURSOR && LOWORD(LParam) == HTCLIENT && mPlatform.GetInput().IsFocused()) {
+                SetCursor(nullptr);
                 return true;
             }
 
@@ -93,7 +98,7 @@ namespace Editor {
         mInputCaptured = false;
     }
 
-    bool FPlayInEditorWindow::Draw(const Editor::FViewportStatistics& Statistics) {
+    bool FPlayInEditorWindow::Draw(const Editor::FViewportStatistics& Statistics, const Engine::FWidgetDrawList& MenuOverlay, bool VSync) {
         const Uint32 Width{mPlatform.GetWidth()};
         const Uint32 Height{mPlatform.GetHeight()};
 
@@ -130,6 +135,9 @@ namespace Editor {
         Engine::FWidgetDrawList Overlay{};
         Statistics.BuildOverlay(Overlay, ViewportSize);
         mRenderer->RenderViewportUI(mViewport->GetRenderTarget(), Overlay, ViewportSize);
+        if (!MenuOverlay.IsEmpty()) {
+            mRenderer->RenderViewportUI(mViewport->GetRenderTarget(), MenuOverlay, ViewportSize);
+        }
         Context->OMSetRenderTargets(0, nullptr, nullptr);
 
         auto* Texture{static_cast<ID3D11ShaderResourceView*>(mViewport->GetRenderTarget()->GetNativeTexture())};
@@ -144,7 +152,7 @@ namespace Editor {
 
         Context->CopyResource(Destination.Get(), Source.Get());
 
-        return SUCCEEDED(mSwapChain->Present(0, 0));
+        return SUCCEEDED(mSwapChain->Present(VSync ? 1u : 0u, 0));
     }
 
     bool FPlayInEditorWindow::IsOpen() const {
@@ -177,6 +185,35 @@ namespace Editor {
     void FPlayInEditorWindow::ReleaseInput() {
         mInputCaptured = false;
         mPlatform.ReleaseMouseCapture();
+    }
+
+    void FPlayInEditorWindow::CaptureInput() {
+        mInputCaptured = true;
+    }
+
+    void FPlayInEditorWindow::SetMenuOpen(bool Open) {
+        mMenuOpen = Open;
+        if (Open) {
+            ReleaseInput();
+        }
+
+        const FVector2 Mouse{GetMenuMousePosition()};
+        const FVector2 Size{GetSize()};
+        if (mPlatform.GetInput().IsFocused() && Mouse.x >= 0.0f && Mouse.y >= 0.0f && Mouse.x < Size.x && Mouse.y < Size.y) {
+            SetCursor(Open ? nullptr : LoadCursorW(nullptr, IDC_ARROW));
+        }
+    }
+
+    FVector2 FPlayInEditorWindow::GetSize() const {
+        return {static_cast<float>(mPlatform.GetWidth()), static_cast<float>(mPlatform.GetHeight())};
+    }
+
+    FVector2 FPlayInEditorWindow::GetMenuMousePosition() const {
+        POINT Mouse{};
+        if (!GetCursorPos(&Mouse) || !ScreenToClient(mPlatform.GetWindowHandle(), &Mouse)) {
+            return {-1.0f, -1.0f};
+        }
+        return {static_cast<float>(Mouse.x), static_cast<float>(Mouse.y)};
     }
 
 }
