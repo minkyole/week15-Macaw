@@ -55,7 +55,6 @@ local function StartRippleAtOffset(OffsetX, OffsetY, Distance, Shore)
         end
     end
     if not Chosen then
-        -- Recycle the oldest active ripple when the lake is busy.
         for _, Ripple in ipairs(Ripples) do
             if not Chosen or (Ripple.Age or 0) > (Chosen.Age or 0) then
                 Chosen = Ripple
@@ -105,9 +104,13 @@ local function TrackActor(Key, TargetActor)
     local Position = TargetActor:GetActorLocation()
     local OffsetX, OffsetY, Distance, Shore = NormalizePoint(Position)
     local Feet = Position.z - Capsule:GetCapsuleHalfHeight()
-    local VelZ = TargetActor.Velocity and math.abs(TargetActor.Velocity.z) or 0
-    -- Allow deeper wade depth across the larger lake basin.
-    if Distance > Shore * 0.94 or math.abs(Feet - Surface.Location.z) > 0.42 or VelZ > 0.75 then
+    if Distance > Shore * 0.94 or math.abs(Feet - Surface.Location.z) > 0.42 then
+        Trackers[Key] = nil
+        return
+    end
+
+    local Movement = TargetActor:GetComponentByClass("UCharacterMovementComponent")
+    if Movement and math.abs(Movement:GetCharacterVelocity().z) > 0.75 then
         Trackers[Key] = nil
         return
     end
@@ -141,7 +144,6 @@ local function UpdateLakeInteractionRipples()
                 InteractionTimers[Id] = Clock + InteractionRippleInterval
                 local Pos = Owner.Actor:GetActorLocation()
                 local Center = Surface.Location
-                -- Push the splash slightly toward the lake center from the shoreline character.
                 local DirX, DirY = Center.x - Pos.x, Center.y - Pos.y
                 local Len = math.sqrt(DirX * DirX + DirY * DirY)
                 if Len > 0.001 then
