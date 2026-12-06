@@ -5,6 +5,8 @@
  */
 
 #include "FAssetImportScope.h"
+#include "Asset/FAssetFile.h"
+#include "Core/FilePath.h"
 
 #include <utility>
 
@@ -25,6 +27,14 @@ namespace Asset {
             std::error_code Code{};
 
             for (const std::filesystem::path& Path : mFiles) {
+                if (Core::FilePath::ToLowerExtension(Path) == L".masset") {
+                    Core::FString Error{};
+                    std::filesystem::path Parts{};
+                    if (Asset::FAssetFile::GetPartsDirectory(Path, Parts, Error) && !Parts.empty()) {
+                        std::filesystem::remove_all(Parts, Code);
+                    }
+                }
+
                 std::filesystem::remove(Path, Code);
             }
 

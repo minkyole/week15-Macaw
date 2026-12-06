@@ -7,6 +7,8 @@
 
 namespace Asset {
 
+    class FAssetPayloadReader;
+
     struct FTextureMipRange {
         Uint64 mOffset{};
         Uint32 mRowPitch{};
@@ -27,6 +29,9 @@ namespace Asset {
         bool IsCurrent() const;
         bool ReadMips(Uint32 FirstMip, Uint32 EndMip, Core::TArray<Core::TArray<Uint8>>& Levels) const;
         bool ReadDDS(Core::TArray<Uint8>& Bytes) const;
+
+    private:
+        bool OpenReader(Asset::FAssetPayloadReader& Reader) const;
     };
 
     struct FTextureMipStreaming {

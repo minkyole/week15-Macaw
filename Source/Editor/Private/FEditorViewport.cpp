@@ -14,7 +14,10 @@
 #include "Editor/FAssetDragDrop.h"
 
 #include <imgui.h>
+#include <d3d11.h>
 #include <algorithm>
+#include <cmath>
+#include <format>
 #include <utility>
 
 namespace Editor {
@@ -137,17 +140,36 @@ namespace Editor {
     /**
      * @brief PIE에 사용할 클라이언트를 연결하거나 해제하고 입력 캡처를 초기화합니다.
      */
-    void Editor::FEditorViewport::SetPlayClient(Engine::FViewportClient* Client) {
+    void Editor::FEditorViewport::SetPlayClient(Engine::FViewportClient* Client, const FVector2& RenderResolution, Uint32 ScreenPercentage) {
         SetPlayInputCaptured(false);
         mClient.GetGizmo().Cancel();
         mMouseCaptured = false;
         mActorContextClick = false;
         mPlayClient = Client;
+        mPlayRenderResolution = RenderResolution;
+        mPlayScreenPercentage = ScreenPercentage;
+        mPlayMousePosition = {-1.0f, -1.0f};
         mPlayInputCaptured = false;
         mPlayInputPending = false;
+        mPlayMenuOpen = false;
 
         if (mViewport != nullptr) {
             mViewport->SetClient(GetActiveClient());
+        }
+    }
+
+    FVector2 Editor::FEditorViewport::GetPlayMousePosition() const {
+        return mPlayMousePosition;
+    }
+
+    FVector2 Editor::FEditorViewport::GetPlayRenderSize() const {
+        return mPlayClient != nullptr && mImageSize.x > 0.0f && mImageSize.y > 0.0f && mViewport != nullptr ? mViewport->GetSize() : FVector2{};
+    }
+
+    void Editor::FEditorViewport::SetPlayMenuOpen(bool Open) {
+        mPlayMenuOpen = Open;
+        if (Open) {
+            ReleasePlayInput();
         }
     }
 
@@ -227,6 +249,7 @@ namespace Editor {
         mActorContextClick = false;
         mPlayInputCaptured = false;
         mImageSize = {};
+        mPlayMousePosition = {-1.0f, -1.0f};
         mDrawList = nullptr;
     }
 
@@ -236,7 +259,9 @@ namespace Editor {
     void Editor::FEditorViewport::DrawContents(const Core::FInput& Input, float DeltaTime, bool AllowInput, const std::function<void(Editor::EEditorViewportType)>& SetViewType, const std::function<void()>& DrawLayout) {
         using Core::EKey;
 
+        const FVector2 PreviousPlaySize{GetPlayRenderSize()};
         mImageSize = {};
+        mPlayMousePosition = {-1.0f, -1.0f};
         mDrawList = nullptr;
 
         if (mViewport == nullptr) {
@@ -249,25 +274,48 @@ namespace Editor {
             const ImVec2 Region{ImGui::GetContentRegionAvail()};
 
             if (Region.x >= 1.0f && Region.y >= 1.0f) {
-                const char* PlayStatus{};
+                Core::FString PlayStatus{};
 
                 if (mPlayClient != nullptr) {
-                    PlayStatus = mPlayInputCaptured ? "Playing | F8: Eject | Shift+F1: Release input | Esc: Stop" : "Playing | Click viewport to control | F8: Eject | Esc: Stop";
+                    PlayStatus = mPlayMenuOpen ? "Game menu | Esc: Back" : mPlayInputCaptured ? "Playing | F8: Eject | Shift+F1: Release input | Esc: Menu" : "Playing | Click viewport to control | F8: Eject | Esc: Menu";
+                    if (PreviousPlaySize.x > 0.0f && PreviousPlaySize.y > 0.0f) {
+                        PlayStatus += std::format(" | Render {:.0f} x {:.0f}", PreviousPlaySize.x, PreviousPlaySize.y);
+                    }
                 }
 
-                Editor::ViewportToolbar::Draw(&mClient, Region.x, AllowInput, PlayStatus, SetViewType, DrawLayout);
+                Editor::ViewportToolbar::Draw(&mClient, Region.x, AllowInput, PlayStatus.empty() ? nullptr : PlayStatus.c_str(), SetViewType, DrawLayout);
             }
 
             const ImVec2 Available{ImGui::GetContentRegionAvail()};
+            const bool FixedResolution{mPlayClient != nullptr && mPlayRenderResolution.x > 0.0f && mPlayRenderResolution.y > 0.0f};
+            FVector2 RenderSize{Available.x, Available.y};
 
-            if (Available.x >= 1.0f && Available.y >= 1.0f && mViewport->Resize(static_cast<Uint32>(Available.x), static_cast<Uint32>(Available.y))) {
+            if (FixedResolution) {
+                RenderSize = mPlayRenderResolution;
+            } else if (mPlayClient != nullptr && mPlayScreenPercentage != 100 && Available.x >= 1.0f && Available.y >= 1.0f) {
+                const float MaximumDimension{D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION};
+                const float Scale{std::min(static_cast<float>(mPlayScreenPercentage) * 0.01f, MaximumDimension / std::max(Available.x, Available.y))};
+                RenderSize = {std::max(1.0f, std::round(Available.x * Scale)), std::max(1.0f, std::round(Available.y * Scale))};
+            }
+
+            if (Available.x >= 1.0f && Available.y >= 1.0f && mViewport->Resize(static_cast<Uint32>(RenderSize.x), static_cast<Uint32>(RenderSize.y))) {
                 Engine::FRenderTarget* Target{mViewport->GetRenderTarget()};
-                ImGui::Image(ImTextureRef{static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(Target->GetNativeTexture()))}, Available);
+                ImVec2 ImageSize{Available};
+
+                if (FixedResolution) {
+                    const float Scale{std::min(Available.x / RenderSize.x, Available.y / RenderSize.y)};
+                    ImageSize = {RenderSize.x * Scale, RenderSize.y * Scale};
+                    const ImVec2 PanelOrigin{ImGui::GetCursorScreenPos()};
+                    ImGui::GetWindowDrawList()->AddRectFilled(PanelOrigin, {PanelOrigin.x + Available.x, PanelOrigin.y + Available.y}, IM_COL32(0, 0, 0, 255));
+                    ImGui::SetCursorScreenPos({PanelOrigin.x + (Available.x - ImageSize.x) * 0.5f, PanelOrigin.y + (Available.y - ImageSize.y) * 0.5f});
+                }
+
+                ImGui::Image(ImTextureRef{static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(Target->GetNativeTexture()))}, ImageSize);
 
                 const ImVec2 Origin{ImGui::GetItemRectMin()};
 
                 mImageOrigin = {Origin.x, Origin.y};
-                mImageSize = {Available.x, Available.y};
+                mImageSize = {ImageSize.x, ImageSize.y};
                 mDrawList = ImGui::GetWindowDrawList();
 
                 const bool Hovered{AllowInput && ImGui::IsItemHovered()};
@@ -275,6 +323,18 @@ namespace Editor {
                 const bool Blocked{!AllowInput || !Input.IsFocused() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)};
 
                 if (mPlayClient != nullptr) {
+                    const ImVec2 Mouse{ImGui::GetMousePos()};
+                    if (ImGui::IsMousePosValid(&Mouse) && Mouse.x >= Origin.x && Mouse.x < Origin.x + ImageSize.x && Mouse.y >= Origin.y && Mouse.y < Origin.y + ImageSize.y) {
+                        mPlayMousePosition = {(Mouse.x - Origin.x) * Target->GetWidth() / ImageSize.x, (Mouse.y - Origin.y) * Target->GetHeight() / ImageSize.y};
+                    }
+
+                    if (mPlayMenuOpen) {
+                        if (Hovered) {
+                            ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+                        }
+                        return;
+                    }
+
                     const bool Pending{mPlayInputPending && !Blocked};
 
                     if (Pending) {

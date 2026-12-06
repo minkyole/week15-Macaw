@@ -11,10 +11,12 @@
 #include "Editor/FEditorViewport.h"
 #include "FPlayInEditorWindow.h"
 #include "FMultiplayerPlaySession.h"
+#include "FGameMenu.h"
 #include "GameRuntime.h"
 #include "Network/FServerSession.h"
 #include "Engine/Engine.h"
 #include "Engine/APlayerController.h"
+#include "Engine/Audio/FAudioSystem.h"
 #include "Engine/FProject.h"
 #include "Engine/UWorld.h"
 #include "Engine/APlayerCameraManager.h"
@@ -28,12 +30,26 @@
 #include "Engine/Component/UCameraComponent.h"
 #include "CoreUObject/FObjectDuplicationContext.h"
 #include "CoreUObject/Reflection/Cast.h"
+#include "RenderCore/IRendererModule.h"
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 using namespace Core::Literals;
 
 namespace Editor {
+
+    struct FPlayInEditorSession::FPlayMenuState {
+        Game::FGameMenu mMenu{};
+        Game::FGameSettings mSettings{};
+        Engine::FWidgetDrawList mOverlay{};
+        std::filesystem::path mSettingsPath{};
+        FVector mPreviousAudioMix{};
+        float mFrameSeconds{};
+        bool mSettingsDirty{};
+        bool mPausedWorld{};
+        bool mResumeCapture{};
+    };
 
     constinit const Core::FTime Editor::FPlayInEditorSession::mDefaultStep{1.0f / 60_Hz};
 
@@ -64,7 +80,8 @@ namespace Editor {
         const bool MissingDedicatedClient{Options.mMultiplayer && !Options.mListenServer && Options.mClientCount == 0};
         const bool InvalidRoomMode{Options.mRoomServer && (!Options.mMultiplayer || Options.mConnectToServer || Options.mListenServer)};
         const bool InvalidRemoteOptions{Options.mRemoteServerPort == 0 || Options.mRemoteServerPort > 65535 || Options.mRemoteClientCount == 0 || Options.mRemoteClientCount > Editor::MaxMultiplayerPlayClients};
-        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || MissingDedicatedClient || Options.mClientCount > Editor::MaxMultiplayerPlayClients || InvalidRemoteOptions || InvalidRoomMode) {
+        const bool InvalidViewportResolution{Options.mViewportResolution > EViewportResolution::ScreenPercentage || Options.mViewportWidth < 320 || Options.mViewportWidth > 7680 || Options.mViewportHeight < 180 || Options.mViewportHeight > 4320 || Options.mScreenPercentage < 25 || Options.mScreenPercentage > 200};
+        if (IsActive() || IsMultiplayerActive() || Options.mWindowWidth < 320 || Options.mWindowWidth > 7680 || Options.mWindowHeight < 180 || Options.mWindowHeight > 4320 || MissingDedicatedClient || Options.mClientCount > Editor::MaxMultiplayerPlayClients || InvalidRemoteOptions || InvalidRoomMode || InvalidViewportResolution) {
             return false;
         }
 
@@ -78,10 +95,27 @@ namespace Editor {
     }
 
     void FPlayInEditorSession::DrawPlayWindow() {
-        if (mPlayWindow != nullptr && !mPlayWindow->Draw()) {
+        if (mPlayWindow != nullptr && mPlayMenu != nullptr && !mPlayWindow->Draw(*mViewport->GetStatistics(), mPlayMenu->mOverlay, mPlayMenu->mSettings.mVSync != 0)) {
             mContext->AddLog("PIE window could not present its frame");
             mStopRequested = true;
         }
+    }
+
+    void FPlayInEditorSession::DrawPlayMenuOverlay() {
+        if (mPlayWindow != nullptr || mPlayMenu == nullptr || mPlayMenu->mOverlay.IsEmpty()) {
+            return;
+        }
+        const FVector2 Size{mViewport->GetPlayRenderSize()};
+        if (Size.x > 0.0f && Size.y > 0.0f) {
+            mEngine->GetRenderer()->RenderViewportUI(mViewport->GetRenderTarget(), mPlayMenu->mOverlay, Size);
+        }
+    }
+
+    void Editor::FPlayInEditorSession::AttachPlayViewport() {
+        const EViewportResolution Resolution{mOptions.mViewportResolution};
+        const FVector2 FixedSize{Resolution == EViewportResolution::Fixed ? FVector2{static_cast<float>(mOptions.mViewportWidth), static_cast<float>(mOptions.mViewportHeight)} : FVector2{}};
+        const Uint32 ScreenPercentage{Resolution == EViewportResolution::ScreenPercentage ? mOptions.mScreenPercentage : 100u};
+        mViewport->SetPlayClient(&mGameClient, FixedSize, ScreenPercentage);
     }
 
     /**
@@ -294,11 +328,15 @@ namespace Editor {
             }
 
             if (Playing && mPlayWindow == nullptr) {
-                mViewport->SetPlayClient(&mGameClient);
+                AttachPlayViewport();
 
                 if (mOptions.mCaptureInput && (Listening || !mOptions.mStartPaused)) {
                     mViewport->CapturePlayInput();
                 }
+            }
+
+            if (Playing) {
+                InitializePlayMenu();
             }
         }
 
@@ -350,7 +388,17 @@ namespace Editor {
             SetInspectingServer(false);
         }
 
+        if (mPlayMenu != nullptr) {
+            ClosePlayMenu(false);
+            SavePlayMenuSettings();
+            const FVector Mix{mPlayMenu->mPreviousAudioMix};
+            Engine::FAudioSystem::Get().SetMixVolumes(Mix.x, Mix.y, Mix.z);
+            mGameClient.SetRenderOverrides(std::nullopt);
+            mPlayMenu.reset();
+        }
+
         if (mInput != nullptr) {
+            mInput->SetGameMouseScale({1.0f, 1.0f});
             mInput->SetGameInputEnabled(false);
             mInput = nullptr;
         }
@@ -425,7 +473,7 @@ namespace Editor {
         const bool CameraMissing{Playing && !LoadingScene && World != nullptr && World->GetActiveCamera() == nullptr};
 		const bool WorldStopped{!LoadingScene && (World == nullptr || World->GetPlayState() == Engine::EWorldPlayState::Stopped)};
 
-        if (mStopRequested || WorldStopped || CameraMissing || (mPlayWindow != nullptr && (!mPlayWindow->IsOpen() || mPlayWindow->GetInput().WasPressed(Core::EKey::Escape)))) {
+        if (mStopRequested || WorldStopped || CameraMissing || (mPlayWindow != nullptr && !mPlayWindow->IsOpen())) {
             if (CameraMissing) {
                 mContext->AddLog("PIE stopped because its active camera was removed");
             }
@@ -437,10 +485,13 @@ namespace Editor {
 
         if (Playing) {
             const Editor::FEditorViewportClient* ViewportClient{mViewport->GetClient()};
-            mGameClient.SetDepthOfFieldShowFlag(ViewportClient->GetShowFlags().mDepthOfField);
             mGameClient.SetMovementPathsShowFlag(ViewportClient->GetShowFlags().mMovementPaths, ViewportClient->GetLineThickness());
             mGameClient.SetPhysicsBodiesView(ViewportClient->GetViewMode() == Engine::EViewMode::PhysicsBodies, ViewportClient->GetLineThickness());
 			mGameClient.SetWorldPartitionCellsView(ViewportClient->GetViewMode() == Engine::EViewMode::WorldPartitionCells);
+        }
+
+        if (mPlayMenu != nullptr && mPlayMenu->mPausedWorld) {
+            return;
         }
 
         Engine::FWorldHandle Replacement{};
@@ -518,6 +569,11 @@ namespace Editor {
             return;
         }
 
+        if (HandlePlayMenuInput(DeltaTime, AllowInput)) {
+            mInput->SetGameInputEnabled(false);
+            return;
+        }
+
         const Engine::UWorld* World{mEngine->GetWorld(mPlayWorld)};
         const bool Playing{!IsSimulating() && World != nullptr && World->GetPlayState() == Engine::EWorldPlayState::Playing && !mStopRequested};
 
@@ -533,9 +589,143 @@ namespace Editor {
 
         mInput->SetGameInputEnabled(Playing && (mPlayWindow != nullptr || AllowInput) && Captured);
 
-        if (Playing) {
+        if (Playing && mPlayWindow != nullptr) {
             mGameClient.ProcessInput(*mInput, DeltaTime);
+        } else if (Playing) {
+            Core::FInput ViewportInput{*mInput};
+            ViewportInput.SetMousePosition(mViewport->GetPlayMousePosition(), false);
+            mGameClient.ProcessInput(ViewportInput, DeltaTime, mViewport->GetPlayRenderSize());
         }
+    }
+
+    void FPlayInEditorSession::InitializePlayMenu() {
+        mPlayMenu = std::make_unique<FPlayMenuState>();
+        mPlayMenu->mPreviousAudioMix = Engine::FAudioSystem::Get().GetMixVolumes();
+        mPlayMenu->mSettings.mVSync = 0;
+        mPlayMenu->mSettings.mDepthOfField = mViewport->GetClient()->GetShowFlags().mDepthOfField ? 1 : 0;
+        if (const auto* Project{mContext->GetProject()}) {
+            mPlayMenu->mSettingsPath = Project->GetRootPath() / "Saved/PIEGameSettings.ini";
+            mPlayMenu->mSettings.Load(mPlayMenu->mSettingsPath);
+        }
+        ApplyPlayMenuSettings();
+    }
+
+    void FPlayInEditorSession::ApplyPlayMenuSettings() {
+        const auto& Settings{mPlayMenu->mSettings};
+        Settings.ApplyToViewport(mGameClient);
+        Settings.ApplyAudio();
+        if (mInput != nullptr) {
+            Settings.ApplyToInput(*mInput);
+        }
+        const auto Shadows{Settings.GetShadows(mEngine->GetRenderer()->GetShadowSettings())};
+        mGameClient.SetRenderOverrides(Engine::FGameViewportClient::FRenderOverrides{Shadows, Settings.mMeshLod != 0, Settings.mOcclusionCulling != 0, Settings.mDepthPrepass != 0, Settings.mSkinCache != 0});
+    }
+
+    void FPlayInEditorSession::SavePlayMenuSettings() {
+        if (mPlayMenu->mSettingsDirty && !mPlayMenu->mSettingsPath.empty()) {
+            Core::FString Error{};
+            mPlayMenu->mSettingsDirty = !mPlayMenu->mSettings.Save(mPlayMenu->mSettingsPath, Error);
+            if (mPlayMenu->mSettingsDirty) {
+                mContext->AddLog("Cannot save PIE game settings: " + Error);
+            }
+        }
+    }
+
+    bool FPlayInEditorSession::HandlePlayMenuInput(float DeltaTime, bool AllowInput) {
+        if (mPlayMenu == nullptr || IsSimulating()) {
+            return false;
+        }
+        using EAction = Game::FGameMenu::EAction;
+        using ESurface = Game::FGameMenu::ESurface;
+
+        auto& State{*mPlayMenu};
+        State.mOverlay.Clear();
+        const bool Focused{mInput->IsFocused() && (mPlayWindow != nullptr || AllowInput)};
+        const FVector2 Size{mPlayWindow != nullptr ? mPlayWindow->GetSize() : mViewport->GetPlayRenderSize()};
+        const bool Visible{Size.x > 0.0f && Size.y > 0.0f};
+        bool Toggle{Focused && Visible && mInput->WasPressed(Core::EKey::Escape)};
+        if (Focused && Visible) {
+            for (Index_t Pad{}; Pad < Core::FInput::MaxGamepads; ++Pad) {
+                Toggle |= mInput->WasGamepadButtonPressed(Pad, Core::EGamepadButton::Start) || (State.mMenu.IsOpen() && mInput->WasGamepadButtonPressed(Pad, Core::EGamepadButton::East));
+            }
+        }
+
+        const bool WasOpen{State.mMenu.IsOpen()};
+        if (Toggle && WasOpen) {
+            if (State.mMenu.Back()) {
+                ClosePlayMenu(true);
+            }
+        } else if (Toggle) {
+            auto* Context{mEngine->GetWorldContext(mPlayWorld)};
+            auto* World{Context != nullptr && !Context->IsLoadingScene() ? Context->GetWorld() : nullptr};
+            if (World != nullptr && !mStopRequested) {
+                State.mMenu.Open(true, State.mSettings.mDisplay, mPlayWindow != nullptr ? ESurface::EditorWindow : ESurface::EditorViewport);
+                State.mPausedWorld = !IsListenServerActive() && World->GetPlayState() == Engine::EWorldPlayState::Playing && World->SetPaused(true);
+                State.mResumeCapture = mPlayWindow != nullptr ? mPlayWindow->IsInputCaptured() : mViewport->IsPlayInputCaptured();
+                if (mPlayWindow != nullptr) {
+                    mPlayWindow->SetMenuOpen(true);
+                } else {
+                    mViewport->SetPlayMenuOpen(true);
+                }
+            }
+        }
+
+        if (State.mMenu.IsOpen() && Visible) {
+            const Core::FInput Unfocused{};
+            const FVector2 Mouse{mPlayWindow != nullptr ? mPlayWindow->GetMenuMousePosition() : mViewport->GetPlayMousePosition()};
+            const auto Previous{State.mSettings};
+            const EAction Action{State.mMenu.Draw(State.mOverlay, Size, Mouse, Focused ? *mInput : Unfocused, DeltaTime, State.mSettings, IsListenServerActive(), false, 0)};
+            if (State.mSettings != Previous) {
+                ApplyPlayMenuSettings();
+                State.mSettingsDirty = true;
+            }
+            if (Action == EAction::Close) {
+                ClosePlayMenu(true);
+            } else if (Action == EAction::Quit) {
+                mStopRequested = true;
+            }
+        }
+
+        if (Visible && State.mSettings.mShowFps && DeltaTime > 0.0f) {
+            State.mFrameSeconds = State.mFrameSeconds > 0.0f ? std::lerp(State.mFrameSeconds, DeltaTime, std::clamp(DeltaTime * 6.0f, 0.0f, 1.0f)) : DeltaTime;
+            const Engine::FWidgetRect Bounds{Size.x - 139.0f, 9.0f, 130.0f, 31.0f};
+            State.mOverlay.AddSolidRect(Bounds, {0.04f, 0.035f, 0.035f, 0.86f}, 14);
+            State.mOverlay.AddText(Bounds, std::format("{:.0f} FPS", 1.0f / State.mFrameSeconds), 18.0f, {1.0f, 0.9f, 0.76f, 1.0f}, Engine::EWidgetHorizontalAlignment::Center, Engine::EWidgetVerticalAlignment::Center, 15);
+        } else {
+            State.mFrameSeconds = 0.0f;
+        }
+
+        return WasOpen || Toggle || State.mMenu.IsOpen();
+    }
+
+    void FPlayInEditorSession::ClosePlayMenu(bool ResumeCapture) {
+        auto& State{*mPlayMenu};
+        if (!State.mMenu.IsOpen()) {
+            return;
+        }
+
+        State.mMenu.Close();
+        State.mOverlay.Clear();
+        if (State.mPausedWorld) {
+            if (auto* World{mEngine->GetWorld(mPlayWorld)}) {
+                World->SetPaused(false);
+            }
+            State.mPausedWorld = false;
+        }
+
+        if (mPlayWindow != nullptr) {
+            mPlayWindow->SetMenuOpen(false);
+            if (ResumeCapture && State.mResumeCapture) {
+                mPlayWindow->CaptureInput();
+            }
+        } else {
+            mViewport->SetPlayMenuOpen(false);
+            if (ResumeCapture && State.mResumeCapture) {
+                mViewport->CapturePlayInput();
+            }
+        }
+        State.mResumeCapture = false;
+        SavePlayMenuSettings();
     }
 
     /**
@@ -681,7 +871,7 @@ namespace Editor {
     }
 
 	bool Editor::FPlayInEditorSession::CanToggleEject() const {
-		return IsActive() && !mTransitioning && mPlayWindow == nullptr && mViewport != nullptr && mEngine != nullptr;
+		return IsActive() && !mTransitioning && mPlayWindow == nullptr && mViewport != nullptr && mEngine != nullptr && (mPlayMenu == nullptr || !mPlayMenu->mMenu.IsOpen());
 	}
 
 	bool Editor::FPlayInEditorSession::ToggleEject() {
@@ -747,7 +937,7 @@ namespace Editor {
 		}
 
 		mMode = EMode::Play;
-		mViewport->SetPlayClient(&mGameClient);
+		AttachPlayViewport();
 
 		if (mOptions.mCaptureInput && !IsPaused()) {
 			mViewport->CapturePlayInput();

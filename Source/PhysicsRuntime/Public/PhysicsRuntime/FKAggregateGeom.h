@@ -45,6 +45,17 @@ namespace PhysicsRuntime {
 
         std::optional<FBox> CalcAABB(const FMatrix& LocalToWorld) const;
 
+        /**
+         * @brief 월드 광선이 형상 중 하나와 처음 만나는 거리를 찾습니다.
+         * @param[in] LocalToWorld 바디 로컬 공간을 월드로 옮기는 행렬입니다.
+         * @param[in] Origin 월드 광선 시작점입니다.
+         * @param[in] Direction 정규화한 월드 광선 방향입니다.
+         * @param[in,out] Distance 검사할 최대 거리이며, 더 가까운 교차를 찾으면 그 거리로 바뀝니다.
+         * @param[in] IncludeEnd 최대 거리와 정확히 같은 교차도 인정할지 여부입니다.
+         * @return Distance보다 가까운 교차를 찾았으면 true이며, 시작점이 구·박스·캡슐 안이면 거리 0으로 맞습니다.
+         */
+        bool Raycast(const FMatrix& LocalToWorld, const FVector& Origin, const FVector& Direction, float& Distance, bool IncludeEnd) const;
+
     public:
 
         /**

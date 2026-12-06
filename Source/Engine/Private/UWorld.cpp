@@ -20,8 +20,11 @@
 #include "Engine/Component/ULightComponentBase.h"
 
 #include "Engine/MeshPicking.h"
+#include "Asset/UStaticMesh.h"
 #include "Engine/Component/UMeshComponent.h"
 #include "Engine/Component/UStaticMeshComponent.h"
+#include "Engine/Component/USkeletalMeshComponent.h"
+#include "Engine/Component/UShapeComponent.h"
 #include "Engine/Component/UBillboardComponent.h"
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/Component/ULuaScriptComponent.h"
@@ -65,6 +68,7 @@
 #include "PhysicsRuntime/PhysicsStats.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -1020,25 +1024,129 @@ namespace Engine {
         GRaycastStructureRevision.fetch_add(1, std::memory_order_relaxed);
     }
 
+    void Engine::UWorld::BuildRaycastNode(Uint32 NodeIndex, Uint32 Parent, Uint32 First, Uint32 Count) const {
+        FBox Bounds{mRaycastEntries[mRaycastNodeEntries[First]].mBounds};
+        const FVector FirstCenter{Bounds.mMinimum * 0.5f + Bounds.mMaximum * 0.5f};
+        FVector CenterMin{FirstCenter};
+        FVector CenterMax{FirstCenter};
+        const Uint32 End{First + Count};
+
+        for (Uint32 Index{First + 1}; Index < End; ++Index) {
+            const FBox& Other{mRaycastEntries[mRaycastNodeEntries[Index]].mBounds};
+            const FVector Center{Other.mMinimum * 0.5f + Other.mMaximum * 0.5f};
+            Bounds.mMinimum = Bounds.mMinimum.Min(Other.mMinimum);
+            Bounds.mMaximum = Bounds.mMaximum.Max(Other.mMaximum);
+            CenterMin = CenterMin.Min(Center);
+            CenterMax = CenterMax.Max(Center);
+        }
+
+        FRaycastNode& Node{mRaycastNodes[NodeIndex]};
+        Node.mBounds = Bounds;
+        Node.mParent = Parent;
+
+        if (Count <= 8) {
+            Node.mFirst = First;
+            Node.mCount = Count;
+            for (Uint32 Index{First}; Index < End; ++Index) {
+                mRaycastEntries[mRaycastNodeEntries[Index]].mLeaf = NodeIndex;
+            }
+            return;
+        }
+
+        const auto Extent{(CenterMax - CenterMin).ToArray()};
+        const auto Axis{std::max_element(Extent.begin(), Extent.end()) - Extent.begin()};
+        const Uint32 Middle{First + Count / 2};
+        std::nth_element(mRaycastNodeEntries.begin() + First, mRaycastNodeEntries.begin() + Middle, mRaycastNodeEntries.begin() + End, [&](Uint32 A, Uint32 B) {
+            const FBox& Left{mRaycastEntries[A].mBounds};
+            const FBox& Right{mRaycastEntries[B].mBounds};
+            return Left.mMinimum.mValue.m128_f32[Axis] * 0.5f + Left.mMaximum.mValue.m128_f32[Axis] * 0.5f < Right.mMinimum.mValue.m128_f32[Axis] * 0.5f + Right.mMaximum.mValue.m128_f32[Axis] * 0.5f;
+        });
+
+        const Uint32 Left{static_cast<Uint32>(mRaycastNodes.size())};
+        Node.mFirst = Left;
+        mRaycastNodes.resize(Left + 2);
+        BuildRaycastNode(Left, NodeIndex, First, Middle - First);
+        BuildRaycastNode(Left + 1, NodeIndex, Middle, End - Middle);
+    }
+
+    void Engine::UWorld::RefitRaycastLeaf(Uint32 NodeIndex) const {
+        FRaycastNode& Leaf{mRaycastNodes[NodeIndex]};
+        FBox Bounds{mRaycastEntries[mRaycastNodeEntries[Leaf.mFirst]].mBounds};
+        const Uint32 End{Leaf.mFirst + Leaf.mCount};
+
+        for (Uint32 Index{Leaf.mFirst + 1}; Index < End; ++Index) {
+            const FBox& Other{mRaycastEntries[mRaycastNodeEntries[Index]].mBounds};
+            Bounds.mMinimum = Bounds.mMinimum.Min(Other.mMinimum);
+            Bounds.mMaximum = Bounds.mMaximum.Max(Other.mMaximum);
+        }
+
+        Leaf.mBounds = Bounds;
+        for (Uint32 Parent{Leaf.mParent}; Parent != InvalidRaycastNode; Parent = mRaycastNodes[Parent].mParent) {
+            FRaycastNode& Node{mRaycastNodes[Parent]};
+            const FBox& Left{mRaycastNodes[Node.mFirst].mBounds};
+            const FBox& Right{mRaycastNodes[Node.mFirst + 1].mBounds};
+            Node.mBounds = FBox{Left.mMinimum.Min(Right.mMinimum), Left.mMaximum.Max(Right.mMaximum)};
+        }
+    }
+
+    void Engine::UWorld::CollectRaycastCandidates(const FRayBoxIntersection& Intersection, float Distance) const {
+        mRaycastCandidates.clear();
+        if (mRaycastNodes.empty()) {
+            return;
+        }
+
+        std::array<Uint32, std::numeric_limits<Uint32>::digits> Stack{};
+        std::size_t StackSize{1};
+
+        while (StackSize != 0) {
+            const FRaycastNode& Node{mRaycastNodes[Stack[--StackSize]]};
+            if (!Intersection.Intersects(Node.mBounds, Distance)) {
+                continue;
+            }
+
+            if (Node.mCount == 0) {
+                Stack[StackSize++] = Node.mFirst + 1;
+                Stack[StackSize++] = Node.mFirst;
+            } else {
+                const auto First{mRaycastNodeEntries.begin() + Node.mFirst};
+                mRaycastCandidates.insert(mRaycastCandidates.end(), First, First + Node.mCount);
+            }
+        }
+
+        std::sort(mRaycastCandidates.begin(), mRaycastCandidates.end());
+    }
+
     /**
      * @brief 월드 프리미티브의 메시를 검사하여 광선에 가장 가까운 충돌을 찾습니다.
      */
-    bool Engine::UWorld::Raycast(const FRay& Ray, Engine::FWorldHit& Hit, const Engine::AActor* Ignored) const {
+    bool Engine::UWorld::Raycast(const FRay& Ray, Engine::FWorldHit& Hit, const Engine::AActor* Ignored, float MaxDistance) const {
         const Core::FScopedStatTimer StatTimer{Engine::EngineStats::Raycast};
         FRay NormalizedRay{Ray};
 
-        if (mPersistentLevel == nullptr || !NormalizedRay.mOrigin.IsFinite() || !NormalizedRay.mDirection.Normalize()) {
+        if (mPersistentLevel == nullptr || !(MaxDistance >= 0.0f) || !NormalizedRay.mOrigin.IsFinite() || !NormalizedRay.mDirection.Normalize()) {
             return false;
         }
 
         const Uint64 StructureRevision{GRaycastStructureRevision.load(std::memory_order_relaxed)};
+        const Uint64 MeshRevision{Asset::UStaticMesh::GetGeometryRevision()};
         const auto ComputeBounds{[](const Engine::UPrimitiveComponent& Primitive) {
-            return Primitive.GetMeshData().GetBounds().Transformed(Primitive.GetWorldMatrix());
+            // 스켈레탈 메시는 정점을 스키닝하지 않고 본 행렬로 현재 포즈와 물리 바디의 경계를 구합니다.
+            const Engine::USkeletalMeshComponent* Skeletal{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Primitive)};
+            const FBox Bounds{Skeletal != nullptr ? Skeletal->GetPoseWorldBounds() : Primitive.GetMeshData().GetBounds().Transformed(Primitive.GetWorldMatrix())};
+            if (Bounds.mMinimum.IsFinite() && Bounds.mMaximum.IsFinite()) {
+                return Bounds;
+            }
+
+            constexpr float Extent{std::numeric_limits<float>::max()};
+            return FBox{FVector{-Extent, -Extent, -Extent}, FVector{Extent, Extent, Extent}};
         }};
 
         // 구성이 바뀌었으면 후보를 처음부터 모으고, 아니면 그사이 움직인 프리미티브의 경계만 고칩니다.
-        if (mRaycastBuiltRevision != StructureRevision) {
+        if (mRaycastBuiltRevision != StructureRevision || mRaycastMeshRevision != MeshRevision) {
             mRaycastEntries.clear();
+            mRaycastNodes.clear();
+            mRaycastNodeEntries.clear();
+            mRaycastDynamicEntries.clear();
             mRaycastRefreshedEntries.clear();
             mRaycastMoved.clear();
 
@@ -1055,27 +1163,47 @@ namespace Engine {
                     for (const auto& Component : Actor->GetComponents()) {
                         Engine::UPrimitiveComponent* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(Component.get())};
 
-                        if (Primitive == nullptr) {
+                        // 캡슐·박스·화살표는 보이는 메시가 없고 형상 데이터도 없어 1m 정육면체로 검사되므로, 몸 옆 빈 공간이나 보이지 않는 표시가 총알을 막습니다.
+                        // 언리얼도 캐릭터 캡슐은 Visibility 채널을 무시하고 메시로 맞힙니다(BaseEngine.ini Pawn 프로필).
+                        if (Primitive == nullptr || CoreUObject::Cast<Engine::UShapeComponent>(Primitive) != nullptr) {
                             continue;
                         }
 
                         Primitive->mRaycastSlot = mRaycastEntries.size();
 
+                        const Uint32 EntryIndex{static_cast<Uint32>(mRaycastEntries.size())};
                         // 메시 교체 지점을 아는 스태틱 메시·지형만 경계를 캐시합니다. 스켈레탈 메시처럼 포즈로 형상이 바뀌는 나머지는 검사마다 다시 계산합니다.
-                        if (CoreUObject::Cast<Engine::UStaticMeshComponent>(Primitive) == nullptr && CoreUObject::Cast<Engine::ULandscapeComponent>(Primitive) == nullptr) {
-                            mRaycastRefreshedEntries.push_back(mRaycastEntries.size());
+                        const bool CacheBounds{CoreUObject::Cast<Engine::UStaticMeshComponent>(Primitive) != nullptr || CoreUObject::Cast<Engine::ULandscapeComponent>(Primitive) != nullptr};
+                        if (!CacheBounds) {
+                            mRaycastRefreshedEntries.push_back(EntryIndex);
+                        }
+                        const FBox Bounds{ComputeBounds(*Primitive)};
+                        if (CacheBounds && Primitive->GetMobility() == Engine::EComponentMobility::Static) {
+                            mRaycastNodeEntries.push_back(EntryIndex);
+                        } else {
+                            mRaycastDynamicEntries.push_back(EntryIndex);
                         }
 
-                        mRaycastEntries.push_back({ComputeBounds(*Primitive), Primitive, Actor.get()});
+                        mRaycastEntries.push_back({Bounds, Primitive, Actor.get(), InvalidRaycastNode});
                     }
                 }
             }
 
+            if (!mRaycastNodeEntries.empty()) {
+                mRaycastNodes.emplace_back();
+                BuildRaycastNode(0, InvalidRaycastNode, 0, static_cast<Uint32>(mRaycastNodeEntries.size()));
+                mRaycastCandidates.reserve(mRaycastNodeEntries.size());
+            }
             mRaycastBuiltRevision = StructureRevision;
+            mRaycastMeshRevision = MeshRevision;
         } else {
             for (Engine::UPrimitiveComponent* Primitive : mRaycastMoved) {
                 if (Primitive->mRaycastSlot < mRaycastEntries.size() && mRaycastEntries[Primitive->mRaycastSlot].mComponent == Primitive) {
-                    mRaycastEntries[Primitive->mRaycastSlot].mBounds = ComputeBounds(*Primitive);
+                    FRaycastEntry& Entry{mRaycastEntries[Primitive->mRaycastSlot]};
+                    Entry.mBounds = ComputeBounds(*Primitive);
+                    if (Entry.mLeaf != InvalidRaycastNode) {
+                        RefitRaycastLeaf(Entry.mLeaf);
+                    }
                 }
             }
 
@@ -1087,20 +1215,34 @@ namespace Engine {
         }
 
         bool Found{};
-        float Closest{std::numeric_limits<float>::max()};
+        const bool Limited{std::isfinite(MaxDistance)};
+        float Closest{std::min(MaxDistance, std::numeric_limits<float>::max())};
+        const FRayBoxIntersection Intersection{NormalizedRay};
 
-        // 예전처럼 레벨·액터·컴포넌트 순서로 검사해, 거리가 같은 충돌도 예전과 같은 결과를 고릅니다.
-        for (const FRaycastEntry& Entry : mRaycastEntries) {
-            if (Entry.mActor == Ignored || !Entry.mBounds.Intersects(NormalizedRay, Closest)) {
-                continue;
+        const auto TestEntry{[&](const FRaycastEntry& Entry) {
+            if (Entry.mActor == Ignored || !Intersection.Intersects(Entry.mBounds, Closest)) {
+                return;
             }
 
-            if (Engine::RaycastMesh(&Entry.mComponent->GetMeshData(), Entry.mComponent->GetWorldMatrix(), NormalizedRay, Closest)) {
+            // 스켈레탈 메시는 바인드 형상 대신 현재 애니메이션·랙돌 포즈로 검사합니다.
+            const Engine::USkeletalMeshComponent* Skeletal{CoreUObject::Cast<Engine::USkeletalMeshComponent>(Entry.mComponent)};
+            const bool Intersected{Skeletal != nullptr ? Skeletal->RaycastPose(NormalizedRay, Closest, Limited && !Found)
+                                                       : Engine::RaycastMeshTriangles(&Entry.mComponent->GetMeshData(), Entry.mComponent->GetWorldMatrix(), NormalizedRay, Closest, Limited && !Found)};
+
+            if (Intersected) {
                 Hit = {CoreUObject::MakeObjectRef(Entry.mActor), CoreUObject::MakeObjectRef(Entry.mComponent), NormalizedRay.mOrigin + NormalizedRay.mDirection * Closest, Core::FLength::FromBase(Closest)};
                 Found = true;
             }
-        }
+        }};
 
+        CollectRaycastCandidates(Intersection, Closest);
+        // 예전처럼 레벨·액터·컴포넌트 순서로 검사해, 거리가 같은 충돌도 예전과 같은 결과를 고릅니다.
+        auto Static{mRaycastCandidates.begin()};
+        auto Dynamic{mRaycastDynamicEntries.begin()};
+        while (Static != mRaycastCandidates.end() || Dynamic != mRaycastDynamicEntries.end()) {
+            const bool UseStatic{Static != mRaycastCandidates.end() && (Dynamic == mRaycastDynamicEntries.end() || *Static < *Dynamic)};
+            TestEntry(mRaycastEntries[UseStatic ? *Static++ : *Dynamic++]);
+        }
 
         return Found;
     }
@@ -1108,10 +1250,10 @@ namespace Engine {
     /**
      * @brief 광선과 처음 만나는 메시를 찾아 값으로 반환합니다.
      */
-    Engine::FWorldHit Engine::UWorld::Raycast(const FVector& Origin, const FVector& Direction, const Engine::AActor* Ignored) const {
+    Engine::FWorldHit Engine::UWorld::Raycast(const FVector& Origin, const FVector& Direction, const Engine::AActor* Ignored, float MaxDistance) const {
         Engine::FWorldHit Hit{};
 
-        Raycast(FRay{Origin, Direction}, Hit, Ignored);
+        Raycast(FRay{Origin, Direction}, Hit, Ignored, MaxDistance);
 
         return Hit;
     }

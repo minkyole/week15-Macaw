@@ -12,7 +12,6 @@
 #include "CoreUObject/Reflection/TNativeEnum.h"
 
 #include <filesystem>
-#include <iosfwd>
 #include <span>
 #include "FAssetFile.generated.h"
 
@@ -128,9 +127,13 @@ namespace Asset {
          */
         static bool Load(const std::filesystem::path& Path, Asset::EAssetType Type, Core::TArray<Uint8>& Payload, Core::FString& Error);
         static bool ReadPayload(const std::filesystem::path& Path, Asset::EAssetType& Type, Core::FGuid& Guid, Core::TArray<Uint8>& Payload, Core::FString& Error, const Asset::EAssetType* ExpectedType = nullptr);
-        static bool OpenPayload(const std::filesystem::path& Path, std::ifstream& Input, Asset::EAssetType& Type, Core::FGuid& Guid, Uint64& Size, Core::FString& Error);
 
         static bool Migrate(const std::filesystem::path& Path, Asset::EAssetType& Type, bool& Migrated, Core::FString& Error);
+
+        static bool Copy(const std::filesystem::path& Source, const std::filesystem::path& Target, Core::FString& Error);
+        static bool Rename(const std::filesystem::path& Source, const std::filesystem::path& Target, Core::FString& Error);
+        static bool GetPartsDirectory(const std::filesystem::path& Path, std::filesystem::path& Directory, Core::FString& Error);
+        static bool IsPartsDirectory(const std::filesystem::path& Path);
 
         static Uint64 GetMaximumPayloadSize();
 

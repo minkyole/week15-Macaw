@@ -1,7 +1,7 @@
 {
     "Version": 4,
     "Name": "CrowdGame",
-    "StartupScene": "Maps/Village120.masset",
+    "StartupScene": "Maps/WesternDesertTown.masset",
     "MultiplayerStartupScene": "Maps/Village120.masset",
     "MultiplayerLobbyScene": "Maps/Lobby.masset",
     "DefaultPlayerCharacter": {

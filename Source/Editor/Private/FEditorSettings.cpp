@@ -810,6 +810,20 @@ void FEditorSettings::SerializeSettings(Serialization::FJsonArchive& Archive) {
         Archive.Serialize("StartAtEditorCamera", Options.mStartAtEditorCamera);
         Archive.Serialize("WindowWidth", Options.mWindowWidth);
         Archive.Serialize("WindowHeight", Options.mWindowHeight);
+        if (!Archive.IsLoading() || Archive.HasField("ViewportResolution")) {
+            Uint32 Resolution{static_cast<Uint32>(Options.mViewportResolution)};
+            Archive.Serialize("ViewportResolution", Resolution);
+            Options.mViewportResolution = static_cast<FPlayInEditorSession::EViewportResolution>(Resolution);
+        }
+        if (!Archive.IsLoading() || Archive.HasField("ViewportWidth")) {
+            Archive.Serialize("ViewportWidth", Options.mViewportWidth);
+        }
+        if (!Archive.IsLoading() || Archive.HasField("ViewportHeight")) {
+            Archive.Serialize("ViewportHeight", Options.mViewportHeight);
+        }
+        if (!Archive.IsLoading() || Archive.HasField("ScreenPercentage")) {
+            Archive.Serialize("ScreenPercentage", Options.mScreenPercentage);
+        }
         Archive.Serialize("CaptureInput", Options.mCaptureInput);
         Archive.Serialize("StartPaused", Options.mStartPaused);
         if (!Archive.IsLoading() || Archive.HasField("Multiplayer")) {

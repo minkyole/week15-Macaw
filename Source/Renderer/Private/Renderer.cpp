@@ -310,8 +310,11 @@ namespace Renderer {
         mDepthAlways.Reset();
 
         mBackBuffer.reset();
+        mScaledSceneTarget.reset();
+        mScaledSceneUsed = false;
         mSwapChain.Reset();
         mAllowTearing = false;
+        mVSyncEnabled = true;
         mTearingSupported = false;
 
         if (mContext != nullptr) {
@@ -444,6 +447,9 @@ namespace Renderer {
      */
     void Renderer::FRenderer::BeginFrame(Uint32 Width, Uint32 Height) {
         mStats = {};
+        if (!std::exchange(mScaledSceneUsed, false)) {
+            mScaledSceneTarget.reset();
+        }
 
         if (mGpuProfiler != nullptr) {
             mGpuProfiler->BeginFrame(mContext.Get());
@@ -501,6 +507,20 @@ namespace Renderer {
             Core::ErrorHandler::Fatal("Renderer", "Invalid scene view family");
         }
 
+        auto* FullSizeTarget{Target};
+        if (Family.mRenderScale >= 0.5f && Family.mRenderScale < 1.0f) {
+            const Uint32 Width{std::max(1u, static_cast<Uint32>(std::lround(Target->GetWidth() * Family.mRenderScale)))};
+            const Uint32 Height{std::max(1u, static_cast<Uint32>(std::lround(Target->GetHeight() * Family.mRenderScale)))};
+            if (mScaledSceneTarget == nullptr) {
+                mScaledSceneTarget = std::make_unique<Renderer::FDXRenderTarget>(mForwardShading);
+            }
+            if ((mScaledSceneTarget->GetWidth() == Width && mScaledSceneTarget->GetHeight() == Height) || ResizeRenderTarget(mScaledSceneTarget.get(), Width, Height)) {
+                Target = mScaledSceneTarget.get();
+                Family.mTarget = Target;
+                mScaledSceneUsed = true;
+            }
+        }
+
         static Core::FStat GpuView{"gpu", "Scene view total", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
         static Core::FStat GpuShadows{"gpu", "Shadow depths", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
         static Core::FStat GpuDecals{"gpu", "Decals", Core::EStatUnit::Milliseconds, Core::EStatMode::Gauge};
@@ -540,14 +560,14 @@ namespace Renderer {
         mActiveVisibility = nullptr;
 
         if (!PhysicsBodies && mViewVisibility != nullptr) {
-            mViewVisibility->Build(*Scene, Family.mView.mViewProjection);
+            mViewVisibility->Build(*Scene, Family);
             mActiveVisibility = mViewVisibility.get();
         }
 
         if (!PhysicsBodies && mShadowResources != nullptr) {
             const Renderer::FGpuScope ShadowScope{mGpuProfiler.get(), mContext.Get(), GpuShadows};
 
-            if (!mShadowResources->Prepare(mDevice.Get(), mContext.Get(), *Scene, Family, mActiveVisibility, mShadowSettings, mStats)) {
+            if (!mShadowResources->Prepare(mDevice.Get(), mContext.Get(), *Scene, Family, mActiveVisibility, mShadowSettings, mStats, IsMeshLodEnabled())) {
                 Core::ErrorHandler::Report("Shadow", "Shadow atlas preparation failed", Core::ErrorHandler::EErrorLevel::Error);
             }
 
@@ -716,6 +736,16 @@ namespace Renderer {
         }
 
         mContext->OMSetRenderTargets(0, nullptr, nullptr);
+        if (FullSizeTarget != Target) {
+            const D3D11_VIEWPORT OutputViewport{0.0f, 0.0f, static_cast<float>(FullSizeTarget->GetWidth()), static_cast<float>(FullSizeTarget->GetHeight()), 0.0f, 1.0f};
+            mContext->GSSetShader(nullptr, nullptr, 0);
+            mContext->HSSetShader(nullptr, nullptr, 0);
+            mContext->DSSetShader(nullptr, nullptr, 0);
+            mContext->RSSetViewports(1, &OutputViewport);
+            mPostProcessResources->RenderTexture(mContext.Get(), *Target->GetOutputColor(), *FullSizeTarget->GetOutputColor(), nullptr);
+            mStats.mGpuBytes += FullSizeTarget->GetResourceBytes();
+            ++mStats.mDrawCalls;
+        }
         Views.Add();
         DrawCalls.Add(mStats.mDrawCalls - PreviousStats.mDrawCalls);
         Primitives.Add(mStats.mVisiblePrimitives - PreviousStats.mVisiblePrimitives);
@@ -849,8 +879,8 @@ namespace Renderer {
         }
 
         BOOL Fullscreen{FALSE};
-        const bool AllowTearing{mAllowTearing && mTearingSupported && SUCCEEDED(mSwapChain->GetFullscreenState(&Fullscreen, nullptr)) && Fullscreen == FALSE};
-        const UINT SyncInterval{AllowTearing ? 0u : 1u};
+        const bool AllowTearing{(!mVSyncEnabled || mAllowTearing) && mTearingSupported && SUCCEEDED(mSwapChain->GetFullscreenState(&Fullscreen, nullptr)) && Fullscreen == FALSE};
+        const UINT SyncInterval{mVSyncEnabled && !AllowTearing ? 1u : 0u};
         const UINT Flags{AllowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0u};
 
         const HRESULT Result{mSwapChain->Present(SyncInterval, Flags)};
@@ -978,6 +1008,41 @@ namespace Renderer {
 
         mAllowTearing = Allow;
 
+        return true;
+    }
+
+    void Renderer::FRenderer::SetVSyncEnabled(bool Enabled) {
+        mVSyncEnabled = Enabled;
+    }
+
+    bool Renderer::FRenderer::SetTextureAnisotropy(Uint32 Anisotropy) {
+        if (mDevice == nullptr || Anisotropy < 1 || Anisotropy > 16) {
+            return false;
+        }
+
+        D3D11_SAMPLER_DESC Description{};
+        Description.Filter = Anisotropy == 1 ? D3D11_FILTER_MIN_MAG_MIP_LINEAR : D3D11_FILTER_ANISOTROPIC;
+        Description.MaxAnisotropy = Anisotropy;
+        Description.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        Description.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+        Description.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+        Description.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+        Description.MaxLOD = D3D11_FLOAT32_MAX;
+
+        Microsoft::WRL::ComPtr<ID3D11SamplerState> Wrap{};
+        Microsoft::WRL::ComPtr<ID3D11SamplerState> Clamp{};
+        if (FAILED(mDevice->CreateSamplerState(&Description, Wrap.GetAddressOf()))) {
+            return false;
+        }
+        Description.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+        Description.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+        Description.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        if (FAILED(mDevice->CreateSamplerState(&Description, Clamp.GetAddressOf()))) {
+            return false;
+        }
+
+        mMaterialSampler = std::move(Wrap);
+        mMaterialClampSampler = std::move(Clamp);
         return true;
     }
 
@@ -1486,21 +1551,7 @@ namespace Renderer {
             return false;
         }
 
-        D3D11_SAMPLER_DESC Sampler{};
-        Sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-        Sampler.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
-        Sampler.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
-        Sampler.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-        Sampler.MaxLOD = D3D11_FLOAT32_MAX;
-
-        if (FAILED(mDevice->CreateSamplerState(&Sampler, mMaterialSampler.GetAddressOf()))) {
-            return false;
-        }
-
-        Sampler.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
-        Sampler.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
-        Sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-        if (FAILED(mDevice->CreateSamplerState(&Sampler, mMaterialClampSampler.GetAddressOf()))) {
+        if (!SetTextureAnisotropy(1)) {
             return false;
         }
 
@@ -2319,6 +2370,7 @@ namespace Renderer {
         const Renderer::FMaterialPipeline* DepthPipeline{Maps.empty() ? nullptr : GetDepthPipeline()};
         bool HasSkinned{};
         bool HasSkinCached{};
+        bool HasCloth{};
         bool HasLandscape{};
         bool HasLandscapeHoles{};
 
@@ -2330,6 +2382,7 @@ namespace Renderer {
                 const Engine::EVertexFactoryType FactoryType{Primitives[Index].GetVertexFactoryType()};
                 HasSkinned |= FactoryType == Engine::EVertexFactoryType::Skinned;
                 HasSkinCached |= FactoryType == Engine::EVertexFactoryType::SkinCached;
+                HasCloth |= FactoryType == Engine::EVertexFactoryType::Skinned && !Primitives[Index].mClothResources.empty();
             }
 
             for (const Index_t Index : Scene.GetLandscapePrimitives()) {
@@ -2341,13 +2394,14 @@ namespace Renderer {
 
         const Renderer::FMaterialPipeline* SkinDepthPipeline{!Maps.empty() && HasSkinned ? GetDepthPipeline(Engine::EVertexFactoryType::Skinned) : nullptr};
         const Renderer::FMaterialPipeline* SkinCachedDepthPipeline{!Maps.empty() && HasSkinCached ? GetDepthPipeline(Engine::EVertexFactoryType::SkinCached) : nullptr};
+        const Renderer::FMaterialPipeline* ClothDepthPipeline{HasCloth ? GetDepthPipeline(Engine::EVertexFactoryType::Skinned, true) : nullptr};
         const Renderer::FMaterialPipeline* LandscapeDepthPipeline{!Maps.empty() && HasLandscape ? GetDepthPipeline(Engine::EVertexFactoryType::Landscape) : nullptr};
 
         // 깊이 셰이더 중 하나가 바뀌면 이전 실루엣을 캐시에서 재사용하지 않습니다.
         const Renderer::FMaterialPipeline* LandscapeHoleDepthPipeline{!Maps.empty() && HasLandscapeHoles ? GetDepthPipeline(Engine::EVertexFactoryType::Landscape, false, true) : nullptr};
         Uint64 DepthShaderRevision{};
 
-        for (const auto* Pipeline : {DepthPipeline, SkinDepthPipeline, SkinCachedDepthPipeline, LandscapeDepthPipeline, LandscapeHoleDepthPipeline}) {
+        for (const auto* Pipeline : {DepthPipeline, SkinDepthPipeline, SkinCachedDepthPipeline, ClothDepthPipeline, LandscapeDepthPipeline, LandscapeHoleDepthPipeline}) {
             if (Pipeline != nullptr) {
                 DepthShaderRevision = std::max(DepthShaderRevision, Pipeline->GetShaderRevision());
             }
@@ -2358,8 +2412,13 @@ namespace Renderer {
         static Core::FStat RedrawnStaticCascades{"shadow", "Redrawn static CSM cascades"};
         // 방향광 캐스케이드는 Build가 연속으로 쌓으므로 첫 캐스케이드에서 열고 마지막 캐스케이드 뒤에서 닫습니다.
         std::optional<Renderer::FGpuScope> CascadeScope{};
+        mShadowDepthPass->SetMergeDepthSections(mShadowSettings.mMergeDepthSections);
 
         for (Index_t Index{}; Index < Maps.size(); ++Index) {
+            if (!mShadowResources->HasTileDepth(Index)) {
+                continue;
+            }
+
             const bool Cascade{mShadowResources->GetDirectionalShadowCull(Index) != nullptr};
 
             if (Cascade && !CascadeScope.has_value()) {
@@ -2381,7 +2440,13 @@ namespace Renderer {
             ShadowParameters.mRasterizer = mShadowDepthPass->GetRasterizer(Stamp.mBiasPreset, Stamp.mSlopeBiasPreset);
             ShadowParameters.mDirectionalShadowCull = mShadowResources->GetDirectionalShadowCull(Index);
             ShadowParameters.mLandscapeLods = &LandscapeLods;
-            ShadowParameters.mCasterCandidates = Cascade && mShadowResources->UsesDynamicCastersOnly(Index) ? &Scene.GetDynamicDirectionalCasters() : mShadowResources->GetTileCasters(Index);
+            ShadowParameters.mCasterCandidates = mShadowResources->GetTileCasters(Index);
+            ShadowParameters.mCasterCandidatesCulled = mShadowSettings.mCullEmptyDynamicFaces && mShadowResources->UsesDynamicCastersOnly(Index) && ShadowParameters.mCasterCandidates != nullptr;
+            if (ShadowParameters.mCasterCandidates == nullptr && Cascade && mShadowResources->UsesDynamicCastersOnly(Index)) {
+                ShadowParameters.mCasterCandidates = &Scene.GetDynamicDirectionalCasters();
+            }
+
+            mShadowDepthPass->SetCasterLods(Scene.GetPrimitives().data(), mShadowResources->GetTileCasterLods(Index));
 
             // 정적 캐스터 깊이는 따로 캐시해 블록에 복사하고, 움직이는 캐스터만 매 프레임 그 위에 그립니다.
             // 캐시에 움직이는 캐스터를 넣으면 쉬는 프레임마다 예전 위치의 그림자가 남아 걷는 캐릭터 그림자가 깜빡입니다.
@@ -2427,6 +2492,7 @@ namespace Renderer {
         }
 
         CascadeScope.reset();
+        mShadowDepthPass->SetCasterLods(nullptr, {});
         mShadowResources->UnbindDepth(mContext.Get());
     }
 
@@ -2460,7 +2526,7 @@ namespace Renderer {
 
         Core::TArray<Renderer::FMeshDrawCommand> Commands{};
         Uint32 Primitives{};
-        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives, Parameters.mCasterMobility, Parameters.mCasterCandidates)};
+        const bool Built{Pass.BuildCommands(Scene, Family, Parameters.mViewProjection, Parameters.mLandscapeLods, Parameters.mDirectionalShadowCull, Commands, Primitives, Parameters.mCasterMobility, Parameters.mCasterCandidates, Parameters.mCasterCandidatesCulled)};
 
         if (Built) {
             const bool Wireframe{OpaquePass && Family.mViewMode == Engine::EViewMode::Wireframe};

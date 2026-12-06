@@ -13,6 +13,7 @@
 #include "Asset/UStaticMesh.h"
 #include "Asset/UMaterial.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace Renderer {
@@ -55,6 +56,25 @@ namespace Renderer {
         return Renderer::EMeshPass::ShadowDepth;
     }
 
+    void Renderer::FShadowDepthPass::SetCasterLods(const Renderer::FScenePrimitive* Primitives, std::span<const FCasterLod> Lods) {
+        mPrimitives = Primitives;
+        mCasterLods = Lods;
+    }
+
+    void Renderer::FShadowDepthPass::SetMergeDepthSections(bool Enabled) {
+        mMergeDepthSections = Enabled;
+    }
+
+    Index_t Renderer::FShadowDepthPass::GetCasterLod(const Renderer::FScenePrimitive& Primitive) const {
+        if (mCasterLods.empty()) {
+            return InvalidIndex;
+        }
+
+        const Index_t Index{static_cast<Index_t>(&Primitive - mPrimitives)};
+        const auto Found{std::ranges::lower_bound(mCasterLods, Index, {}, &FCasterLod::mPrimitive)};
+        return Found != mCasterLods.end() && Found->mPrimitive == Index ? Found->mLod : InvalidIndex;
+    }
+
     /**
      * @brief 모든 드로가 공유할 깊이 전용 파이프라인을 조회합니다.
      */
@@ -84,8 +104,10 @@ namespace Renderer {
         }
 
         const auto& SubMeshes{Mesh.GetMeshData().GetSubMeshes()};
+        const Index_t CasterLod{GetCasterLod(Primitive)};
         // 그림자도 카메라 기준 LOD를 써서 표면과 실루엣이 같게 합니다.
-        const Index_t Lod{SelectLod(Primitive, Mesh, Family)};
+        const Index_t Lod{CasterLod != InvalidIndex ? std::min<Index_t>(CasterLod, Mesh.GetLodCount() - 1) : SelectLod(Primitive, Mesh, Family)};
+        Core::TStaticArray<Uint32, 2> Pending{};
 
         for (Index_t SubMeshIndex{}; SubMeshIndex < SubMeshes.size(); ++SubMeshIndex) {
             const Asset::FSubMesh& SubMesh{SubMeshes[SubMeshIndex]};
@@ -104,7 +126,30 @@ namespace Renderer {
             }
 
             const Core::TStaticArray<Uint32, 2> Range{Mesh.GetLodSubMeshRange(ClothAssetIndex != InvalidIndex ? 0 : Lod, SubMeshIndex)};
-            Commands.emplace_back(Pipeline, nullptr, &Mesh, &Primitive, Range[0], Range[1], ClothAssetIndex);
+            if (Range[1] == 0) {
+                continue;
+            }
+
+            const bool Merge{mMergeDepthSections && ClothAssetIndex == InvalidIndex};
+            if (Merge && Pending[1] > 0 && Pending[0] + Pending[1] == Range[0]) {
+                Pending[1] += Range[1];
+                continue;
+            }
+
+            if (Pending[1] > 0) {
+                Commands.emplace_back(SurfacePipeline, nullptr, &Mesh, &Primitive, Pending[0], Pending[1]);
+                Pending = {};
+            }
+
+            if (Merge) {
+                Pending = Range;
+            } else {
+                Commands.emplace_back(Pipeline, nullptr, &Mesh, &Primitive, Range[0], Range[1], ClothAssetIndex);
+            }
+        }
+
+        if (Pending[1] > 0) {
+            Commands.emplace_back(SurfacePipeline, nullptr, &Mesh, &Primitive, Pending[0], Pending[1]);
         }
     }
 

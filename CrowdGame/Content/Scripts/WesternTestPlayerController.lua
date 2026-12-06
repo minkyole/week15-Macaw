@@ -1044,7 +1044,7 @@ local function DrawStatus(Entry)
     Txt("StatusRole", (Shared.Western and "평지 동작 테스트" or RoleLabels[Role] or Role), At(nil, 36, 17, Dim))
     Txt("StatusScore", "+" .. Entry.Score, At({X = 34, Align = "Right", Width = 250}, 36, 20, Gold))
     Txt("StatusGoal", Shared.Western and "가까운 시설에서 E" or Goal, At(nil, 62, 22, Cream))
-    Txt("StatusDetail", Shared.Western and "E로 시작·취소 / 이동하면 취소" or Detail, At(nil, 94, 16, Dim))
+    Txt("StatusDetail", Shared.Western and "E로 시작/취소 / 이동하면 취소" or Detail, At(nil, 94, 16, Dim))
 end
 
 -- 왼쪽 아래 능력 원 네 개(마름모 배치)
@@ -1115,8 +1115,8 @@ end
 
 local function DrawWarnings(Entry, Step)
     if Entry.Targeted then
-        local Message = Entry.TargetArmLeft > 0 and string.format("타깃설정됨 · %.0f초 뒤 NPC가 공격해요", math.ceil(Entry.TargetArmLeft))
-            or "타깃설정됨 · 근처 NPC를 조심하세요!"
+        local Message = Entry.TargetArmLeft > 0 and string.format("타깃설정됨 / %.0f초 뒤 NPC가 공격해요", math.ceil(Entry.TargetArmLeft))
+            or "타깃설정됨 / 근처 NPC를 조심하세요!"
         PillText("TargetWarning", Message, {AnchorY = 0, Y = 140, Size = 22, Color = Red})
     end
     if Entry.Role == "Hider" and Entry.Exposed > 0 then

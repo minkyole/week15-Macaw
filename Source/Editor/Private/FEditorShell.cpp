@@ -98,7 +98,7 @@ FLevelEditorToolkit::FEditorShell::FEditorShell(FLevelEditorToolkit& Toolkit)
     mSequenceButton.SetToolTip("시퀀스 메뉴");
     mPauseButton.SetToolTip("일시 정지");
     mStepButton.SetToolTip("한 프레임 진행");
-    mStopButton.SetToolTip("중지 (Esc)");
+    mStopButton.SetToolTip("중지");
     mSimulateButton.SetToolTip("시뮬레이션 실행");
     mPlayOptionsButton.SetToolTip("PIE 실행 옵션");
 }
@@ -335,8 +335,8 @@ void FLevelEditorToolkit::FEditorShell::DrawMenu() {
 			mToolkit.mLevelEditor->RequestSimulate(&mToolkit.mPlatform->GetInput());
 		} else if (mToolkit.mPlaySession->CanToggleEject() && Input.WasPressed(EKey::F8)) {
 			mToolkit.mPlaySession->ToggleEject();
-		} else if ((mToolkit.mPlaySession->IsActive() || mToolkit.mPlaySession->IsMultiplayerActive()) && !mToolkit.mDrawers->HasOpenDrawer() && Input.WasPressed(EKey::Escape)) {
-            mToolkit.mLevelEditor->RequestStop();
+		} else if (mToolkit.mPlaySession->IsSimulating() && !mToolkit.mDrawers->HasOpenDrawer() && Input.WasPressed(EKey::Escape)) {
+			mToolkit.mLevelEditor->RequestStop();
         }
     }
 
@@ -862,6 +862,50 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     }
 
     ImGui::EndDisabled();
+
+    if (EditorPlay && !Options.mNewWindow) {
+        using EViewportResolution = FPlayInEditorSession::EViewportResolution;
+
+        ImGui::SeparatorText("Viewport Render Resolution");
+
+        const Core::TStaticArray<const char*, 3> ResolutionModes{"Panel Size", "Fixed Resolution", "Screen Percentage"};
+        const float ControlOffset{ImGui::GetCursorPosX() + ImGui::CalcTextSize("Width / Height").x + ImGui::GetStyle().ItemSpacing.x};
+        const float ControlWidth{180.0f * mToolkit.mUIScale.GetScale()};
+        int ResolutionMode{static_cast<int>(Options.mViewportResolution)};
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Mode");
+        ImGui::SameLine(ControlOffset);
+        ImGui::SetNextItemWidth(ControlWidth);
+        if (ImGui::Combo("##ViewportResolutionMode", &ResolutionMode, ResolutionModes.data(), static_cast<int>(ResolutionModes.size()))) {
+            Options.mViewportResolution = static_cast<EViewportResolution>(ResolutionMode);
+            Changed = true;
+        }
+
+        if (Options.mViewportResolution == EViewportResolution::Fixed) {
+            Core::TStaticArray<int, 2> Resolution{static_cast<int>(Options.mViewportWidth), static_cast<int>(Options.mViewportHeight)};
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Width / Height");
+            ImGui::SameLine(ControlOffset);
+            ImGui::SetNextItemWidth(ControlWidth);
+            if (ImGui::InputInt2("##ViewportResolution", Resolution.data())) {
+                Options.mViewportWidth = static_cast<Uint32>(std::clamp(Resolution[0], 320, 7680));
+                Options.mViewportHeight = static_cast<Uint32>(std::clamp(Resolution[1], 180, 4320));
+                Changed = true;
+            }
+        } else if (Options.mViewportResolution == EViewportResolution::ScreenPercentage) {
+            int Percentage{static_cast<int>(Options.mScreenPercentage)};
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Percentage");
+            ImGui::SameLine(ControlOffset);
+            ImGui::SetNextItemWidth(ControlWidth);
+            if (ImGui::SliderInt("##ViewportScreenPercentage", &Percentage, 25, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+                Options.mScreenPercentage = static_cast<Uint32>(Percentage);
+                Changed = true;
+            }
+        }
+    }
+
     ImGui::SeparatorText("Input & Playback");
     Changed |= ImGui::Checkbox("Capture Input on Start", &Options.mCaptureInput);
     Changed |= ImGui::Checkbox("Start Paused", &Options.mStartPaused);
@@ -882,7 +926,7 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     }
 
     ImGui::Separator();
-    ImGui::TextDisabled("Alt+P: Play | Esc: Stop | Shift+F1: Release input");
+    ImGui::TextDisabled("Alt+P: Play | Esc: Game menu | Shift+F1: Release input");
 }
 
 void FLevelEditorToolkit::FEditorShell::DrawShadowAtlas() {

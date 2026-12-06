@@ -284,11 +284,20 @@ namespace Engine {
 
         Sequence.GetTrackPose(Time, Looping, mTrackPose);
 
+        const auto& Bones{Skeleton->GetBones()};
+        const auto& ReferencePose{Skeleton->GetReferencePose()};
+
         for (Index_t Track{}; Track < std::min(mTrackPose.size(), TrackToBone.size()); ++Track) {
             const Int32 Bone{TrackToBone[Track]};
 
             if (Bone >= 0 && Bone < Pose.size()) {
-                Pose[Bone] = mTrackPose[Track];
+                // 애니메이션의 뼈 위치에는 그 동작을 받은 캐릭터의 뼈 길이가 들어 있습니다.
+                // 체형이 다른 캐릭터에서 목·팔다리가 늘어나지 않도록, 루트가 아닌 뼈는 회전만 쓰고 위치·크기는 이 스켈레톤의 기준 포즈를 유지합니다.
+                if (Bone < Bones.size() && Bone < ReferencePose.size() && Bones[Bone].GetParentIndex() >= 0) {
+                    Pose[Bone] = {ReferencePose[Bone].mLocation, mTrackPose[Track].mRotation, ReferencePose[Bone].mScale};
+                } else {
+                    Pose[Bone] = mTrackPose[Track];
+                }
             }
         }
 

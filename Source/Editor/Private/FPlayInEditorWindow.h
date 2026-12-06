@@ -16,6 +16,7 @@
 namespace Engine {
     class FGameViewportClient;
     class FSceneViewport;
+    struct FWidgetDrawList;
 }
 
 namespace RenderCore {
@@ -23,6 +24,8 @@ namespace RenderCore {
 }
 
 namespace Editor {
+
+    class FViewportStatistics;
 
     /**
      * @brief 별도 PIE 창과 스왑 체인·게임 뷰포트 및 입력 캡처를 관리합니다.
@@ -60,7 +63,7 @@ namespace Editor {
          * @brief 별도 창의 메시지·크기·입력을 처리하고 게임 프레임을 표시합니다.
          * @return 프레임을 표시하거나 최소화로 생략했으면 true이며 렌더링에 실패하면 false입니다.
          */
-        bool Draw();
+        bool Draw(const Editor::FViewportStatistics& Statistics, const Engine::FWidgetDrawList& MenuOverlay, bool VSync);
 
         /**
          * @brief PIE 창이 열려 있고 닫기 요청이 없는지 검사합니다.
@@ -78,6 +81,10 @@ namespace Editor {
          * @brief 게임의 마우스 캡처를 해제하고 입력 전달 상태를 정리합니다.
          */
         void ReleaseInput();
+        void CaptureInput();
+        void SetMenuOpen(bool Open);
+        FVector2 GetSize() const;
+        FVector2 GetMenuMousePosition() const;
 
         /**
          * @brief PIE 창이 보관하는 프레임 입력 상태를 반환합니다.
@@ -125,6 +132,7 @@ namespace Editor {
          * @brief 별도 PIE 창이 게임 입력을 캡처했는지 나타냅니다.
          */
         bool mInputCaptured{};
+        bool mMenuOpen{};
     };
 
 }

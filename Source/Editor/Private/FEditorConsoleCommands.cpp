@@ -529,6 +529,12 @@ namespace Editor {
         RegisterShadowNumber("r.shadow.PCSS.MaxFilter", "[1-64]", {}, &RenderCore::FShadowSettings::mPCSSMaxFilterTexels, 1, 64);
         RegisterShadowNumber("r.shadow.SkipUnseenLights", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mSkipUnseenLights, 0, 1);
         RegisterShadowNumber("r.shadow.CSM.ThrottleFarCascades", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mThrottleFarCascades, 0, 1);
+        RegisterShadowNumber("r.shadow.DynamicCasterLOD", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mDynamicCasterLod, 0, 1);
+        RegisterShadowNumber("r.shadow.CullEmptyDynamicFaces", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mCullEmptyDynamicFaces, 0, 1);
+        RegisterShadowNumber("r.shadow.ScaleBakedLocalMaps", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mScaleBakedLocalMaps, 0, 1);
+        RegisterShadowNumber("r.shadow.CSM.ScaleBakedMaps", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mScaleBakedCsm, 0, 1);
+        RegisterShadowNumber("r.shadow.CompactAtlas", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mCompactAtlas, 0, 1);
+        RegisterShadowNumber("r.shadow.MergeDepthSections", "[0/1]", {"0", "1"}, &RenderCore::FShadowSettings::mMergeDepthSections, 0, 1);
         RegisterShadow("r.shadow.Filter", "[hard/pcf/pcss]", {"hard", "pcf", "pcss"}, [](RenderCore::FShadowSettings& Settings, std::string_view Value) -> std::optional<Core::FString> {
             if (Value == "hard" || Value == "0") {
                 Settings.mFilter = RenderCore::EShadowFilter::Hard;

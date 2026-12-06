@@ -24,6 +24,7 @@ namespace Game {
             Refresh,
             Create,
             Join,
+            Settings,
             Quit
         };
 
@@ -46,7 +47,7 @@ namespace Game {
         const Core::FString& GetRoomName() const;
         void HandleCharacter(wchar_t Character);
 
-        Game::FRoomBrowser::FCommand Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input);
+        Game::FRoomBrowser::FCommand Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input, bool Interactive);
         void DrawLoading(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FString& Message);
         void DrawLobby(Engine::FWidgetDrawList& DrawList, const FVector2& Size, std::optional<Uint8> LobbyState, const Core::FString& Notice);
 

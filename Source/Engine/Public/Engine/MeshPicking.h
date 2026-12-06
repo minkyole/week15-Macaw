@@ -26,5 +26,6 @@ namespace Engine {
      * @return 최근접 교차를 찾으면 true이며 Distance에 월드 거리를 기록합니다.
      */
     bool RaycastMesh(const Asset::FMeshData* Mesh, const FMatrix& World, const FRay& Ray, float& Distance);
+    bool RaycastMeshTriangles(const Asset::FMeshData* Mesh, const FMatrix& World, const FRay& Ray, float& Distance, bool IncludeEnd);
 
 }

@@ -268,6 +268,7 @@ void FLevelEditorToolkit::Draw(float DeltaTime) {
 
 void FLevelEditorToolkit::Render(float DeltaTime) {
     mViewportLayout.Draw(DeltaTime);
+    mPlaySession->DrawPlayMenuOverlay();
     mPlaySession->DrawPlayWindow();
     mShell->DrawShadowAtlas();
     mDrawers->FinishDragFrame();
