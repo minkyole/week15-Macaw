@@ -42,7 +42,7 @@ end
 local pawn=actor('RealPlayer')
 local camera=actor('Follow Camera')
 local state={mCamera=camera}
-local env=setmetatable({Shared=shared,Actor=pawn,State=state,NetworkView={OwnPawn=pawn},NetMode='Standalone',Config={},Game={},
+local env=setmetatable({Shared=shared,Actor=pawn,State=state,NetworkView={OwnPawn=pawn},NetMode='Standalone',Config={ResultShowTime=15},Game={},
     Settings={CameraDistance=4,Gun={Mesh='Meshes/RayGun/Ray Gun/Ray Gun.masset'}},
     Vector={new=vector},Quat={new=quat},Transform={new=transform},UnitZ=vector(0,0,1),UnitY=vector(0,1,0),UnitX=vector(1,0,0),
     Key={Enter=1,Escape=2,Space=3},ControlPressed=function(key)return key==pressedKey end,Sound={Play=function()end},
@@ -82,9 +82,9 @@ for _,key in ipairs({0xBB,env.Key.Enter,env.Key.Escape,env.Key.Space})do
     assert(shared.Round.TimeLeft==300 and shared.Round.IntroLeft==0 and live==0,'skip removes only intro allowance')
 end
 for _,scene in ipairs({C.HiderWin,C.HunterWin})do
-    shared.Round={RestartLeft=C.Length(scene)+6}
+    shared.Round={RestartLeft=C.Length(scene)+15}
     api.Start(scene);pressedKey=0xBB;assert(not api.Update(0));pressedKey=nil
-    assert(shared.Round.RestartLeft==6 and live==0,'equals skips the ending and leaves results time')
+    assert(shared.Round.RestartLeft==15 and live==0,'equals skips the ending and leaves results time')
 end
 env.NetMode='Client';state.mIntroDone=nil;state.mCineRoundState=nil
 shared.Round={State='Playing',IntroLeft=C.Length(C.Intro)-20}
@@ -92,7 +92,7 @@ api.CheckTriggers({Role='Hider'});api.Update(0)
 assert(api.Get().Clock==20 and env.Mode=='UIOnly','late join uses authoritative timeline')
 shared.Round.IntroLeft=0;api.Update(0)
 assert(not api.Get() and live==0 and env.Mode=='GameOnly')
-shared.Round={State='Ended',Final=true,Winner='Hider',RestartLeft=C.Length(C.HiderWin)+6-10}
+shared.Round={State='Ended',Final=true,Winner='Hider',RestartLeft=C.Length(C.HiderWin)+15-10}
 api.CheckTriggers({Role='Hider'});api.Update(0)
 assert(api.Get().Scene==C.HiderWin and api.Get().Clock==10,'late ending snapshot aligns')
 api.Stop();assert(live==0 and spawned==destroyed)

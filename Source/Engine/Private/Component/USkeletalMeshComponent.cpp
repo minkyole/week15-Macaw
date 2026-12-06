@@ -408,6 +408,10 @@ namespace Engine {
         return (mMeshPath.empty() || mSkeletalMesh != nullptr) && (mSkeletonPath.empty() || mSkeleton != nullptr);
     }
 
+    bool USkeletalMeshComponent::IsVisualAssetPending() const {
+        return UMeshComponent::IsVisualAssetPending() || mMeshLoad.IsPending() || mSkeletonLoad.IsPending() || mAnimationLoad.IsPending();
+    }
+
     bool USkeletalMeshComponent::IsCollisionAssetPending() const {
         return mCollisionEnabled && (mMeshLoad.IsPending() || mSkeletonLoad.IsPending() || mPhysicsAssetLoad.IsPending());
     }

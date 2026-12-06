@@ -400,6 +400,12 @@ namespace Asset {
         return mBaseColorTexture;
     }
 
+    bool Asset::UMaterial::AreTexturesReady() const {
+        ResolveDeferredTextures();
+
+        return mTextureDependenciesResolved;
+    }
+
     void Asset::UMaterial::DeferTextureResolution(Asset::FAssetManager& Assets) {
         mTextureAssets = std::shared_ptr<Asset::FAssetManager>{Assets.mLifetime, &Assets};
 

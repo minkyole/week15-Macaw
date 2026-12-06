@@ -229,6 +229,12 @@ namespace Asset {
         Asset::UTexture2D* GetBaseColorTexture() const;
 
         /**
+         * @brief 슬롯 텍스처 읽기를 요청하고, 모두 읽혔는지 반환합니다(시네마틱 로딩 화면용).
+         * @return 읽을 텍스처가 없거나 모두 읽혔으면 true입니다.
+         */
+        bool AreTexturesReady() const;
+
+        /**
          * @brief 저장된 텍스처 경로를 에셋 관리자에서 해석하고 렌더 상태를 갱신합니다.
          * @param[in] Assets 텍스처를 해석할 프로젝트 에셋 관리자입니다.
          * @param[out] Error 실패 시 원인을 받을 문자열입니다.

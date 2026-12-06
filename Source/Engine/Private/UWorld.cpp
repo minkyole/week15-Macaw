@@ -1606,7 +1606,7 @@ namespace Engine {
 		SyncInitialOverlaps();
 
         mPlayState = Engine::EWorldPlayState::Playing;
-        mWaitingForStartupCollision = true;
+        mWaitingForStartupCollision = !mSkipStartupCollisionWait;
 
         return true;
     }
@@ -1824,6 +1824,11 @@ namespace Engine {
         Actor->Input(Input, DeltaTime);
 
         return true;
+    }
+
+    void Engine::UWorld::SkipStartupCollisionWait() {
+        mSkipStartupCollisionWait = true;
+        mWaitingForStartupCollision = false;
     }
 
     bool Engine::UWorld::HasPendingStartupCollisionAssets() const {

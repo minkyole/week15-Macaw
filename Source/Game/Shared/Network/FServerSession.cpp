@@ -22,6 +22,8 @@ namespace Game {
     namespace {
         DEFINE_LOG_CATEGORY_STATIC(LogServerSession, Log, All);
         constexpr std::chrono::seconds HandshakeTimeout{60};
+        // 맵 이동 뒤 클라이언트는 인트로 시네마틱(약 1분)을 보는 동안 맵을 읽고 나서 Ready를 보냅니다.
+        constexpr std::chrono::seconds TravelTimeout{180};
         constexpr std::chrono::milliseconds MoveTimeout{350};
         constexpr std::chrono::milliseconds CharacterMoveHold{50};
         constexpr std::chrono::milliseconds MoveQueueLifetime{150};
@@ -124,11 +126,13 @@ namespace Game {
             }
             auto Connection{std::move(Peer.mConnection)};
             const Uint64 PlayerId{Peer.mPlayerId};
+            auto Nickname{std::move(Peer.mNickname)};
             Peer = {};
+            Peer.mNickname = std::move(Nickname);
             Peer.mConnection = std::move(Connection);
             Peer.mPlayerId = PlayerId;
             Peer.mState = EState::AwaitReady;
-            Peer.mDeadline = Now + HandshakeTimeout;
+            Peer.mDeadline = Now + TravelTimeout;
             return !Peer.mConnection->Queue(Game::ENetMessage::Travel, mMapOffer);
         });
         return HasConnections();
@@ -452,8 +456,25 @@ namespace Game {
     }
 
     bool FServerSession::HandleMessage(FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message) {
+        if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::SetNickname) {
+            if (!Game::IsValidNickname(Message.mPayload)) return Reject(Peer, "Invalid nickname.");
+            // A connection keeps its chosen name for the entire room, including map travel.
+            if (!Peer.mNickname.empty()) return true;
+            Peer.mNickname = Message.mPayload;
+            auto* Controller{Peer.mController.Get()};
+            auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+            if (mHasLuaNetworkGame && Pawn != nullptr) {
+                World.CallLuaNetworkGame("Nickname", *Pawn, Peer.mPlayerId, Peer.mNickname, FVector{});
+            }
+            return true;
+        }
         if (Message.mType == Game::ENetMessage::StartMatch) {
             if (Message.mPayload.empty() && Peer.mState == EState::Joined && mIsLobby && Peer.mPlayerId == GetRoomHost() && CanStartMatch()) {
+                // Flush the loading notification before OpenScene can block on map preparation.
+                for (auto& Client : mPeers) {
+                    Client.mConnection->Queue(Game::ENetMessage::PrepareTravel);
+                    Client.mConnection->Flush();
+                }
                 // 로비 스크립트가 방장이 고른 맵을 "Macaw.MatchScene" 세션 값으로 남기면 그 맵으로 시작합니다.
                 Core::FString ChosenScene{};
                 const auto* Instance{World.GetGameInstance()};
@@ -467,9 +488,11 @@ namespace Game {
                     mMatchStarting = World.OpenScene(mMatchScene);
                 }
                 if (!mMatchStarting) {
-                    return Peer.mConnection->Queue(Game::ENetMessage::RoomError, "게임 맵을 열 수 없습니다.");
+                    for (auto& Client : mPeers) Client.mConnection->Queue(Game::ENetMessage::RoomError, "게임 맵을 열 수 없습니다.");
+                    return true;
                 }
             }
+            if (!mMatchStarting) return Peer.mConnection->Queue(Game::ENetMessage::RoomError, "두 명 이상 입장한 뒤 방장이 시작할 수 있습니다.");
             return true;
         }
         if (Peer.mState == EState::AwaitReady && Peer.mPlayerId != 0 && Message.mType != Game::ENetMessage::Ready) {
@@ -596,6 +619,9 @@ namespace Game {
             return Reject(Peer, "Cannot register the player with the game rules.");
         }
 
+        if (mHasLuaNetworkGame && !Peer.mNickname.empty()) {
+            World.CallLuaNetworkGame("Nickname", *Pawn, PlayerId, Peer.mNickname, FVector{});
+        }
         const auto Assignment{Game::EncodePlayerControllerState({Controller->GetGuid(), Controller->GetClass()->GetName(), 0})};
         if (Assignment.empty()) {
             RemovePlayer(Peer);

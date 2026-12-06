@@ -4,6 +4,7 @@
 #include "Asset/UStaticMesh.h"
 #include "Asset/UTexture2D.h"
 #include "Core/FilePath.h"
+#include "Core/Log/Log.h"
 #include "CoreUObject/Reflection/Cast.h"
 #include "Engine/AActor.h"
 #include "Engine/Component/UDirectionalLightComponent.h"
@@ -26,6 +27,7 @@ using namespace Engine;
 
 namespace {
 
+    DEFINE_LOG_CATEGORY_STATIC(LogStaticLightmap, Log, All);
     constexpr Uint32 AtlasSize{4096};
     constexpr Uint32 ProjectionSize{4096};
     constexpr Uint32 ChartBorder{StaticLightmapChartBorder};
@@ -566,8 +568,10 @@ std::shared_ptr<const FStaticLightmap> Engine::BakeStaticLightmap(UWorld& World,
                             Found->second = Assets->LoadMesh(Core::FilePath::FromUtf8(Path), Error);
                         }
                         if (Found->second == nullptr) {
-                            Error = "Cannot load mesh for static lighting: " + Path + ". " + Error;
-                            return {};
+                            // 파일이 없는 메시는 화면에도 안 나오므로 굽기에서 빼고 계속합니다.
+                            MACAW_LOG(LogStaticLightmap, Warning, "Skipping a mesh that cannot be loaded for static lighting: {}. {}", Path, Error);
+                            Error.clear();
+                            continue;
                         }
                         Entry.mMesh = &Found->second->GetMeshData();
                     }
