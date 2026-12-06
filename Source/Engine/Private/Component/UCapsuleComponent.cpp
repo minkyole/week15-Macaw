@@ -6,6 +6,7 @@
 
 #include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/FPrimitiveDrawInterface.h"
+#include "Engine/UWorld.h"
 #include "PhysicsRuntime/FKAggregateGeom.h"
 #include "Core/Archive.h"
 #include "Core/Literals.h"
@@ -19,6 +20,18 @@ namespace Engine {
     Engine::UCapsuleComponent::UCapsuleComponent()
 		: mCapsuleHalfHeight{1_m},
 		  mCapsuleRadius{0.5_m} {
+    }
+
+    Engine::UCapsuleComponent::~UCapsuleComponent() {
+        UnregisterComponent();
+    }
+
+    void Engine::UCapsuleComponent::OnRegister() {
+        GetWorld()->RegisterCapsule(*this);
+    }
+
+    void Engine::UCapsuleComponent::OnUnregister() {
+        GetWorld()->UnregisterCapsule(*this);
     }
 
     void Engine::UCapsuleComponent::DrawShape(Engine::FPrimitiveDrawInterface& DrawInterface, const FVector& Color, float Opacity) const {
