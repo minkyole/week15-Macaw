@@ -6,6 +6,7 @@ local LastState, FailedFacilities = 0, {}
 local FailedUntil, LastFacilityId = {}, nil
 local Initialized, NextAttempt = false, 0
 local SpeechFacilityId, GunfightFacilityId
+local AngryLeft, AngryStarted = 0, false
 local Idle = "Animations/ActionAdventure/idle.masset"
 local Walk = "Animations/ActionAdventure/walking.masset"
 
@@ -45,7 +46,20 @@ local function Initialize()
         assert(Tree:StartResidentRoutine(), "Cannot start resident StateTree")
     end
     Entry.WesternTree = Tree
+    Entry.OnMistakenShot = function()
+        if AngryLeft > 0 then return end
+        AngryLeft, AngryStarted = Shared.Config.NpcAngryTime, false
+        if Town.Social then Town.Social.CancelEntry(Entry, "오인 사격") end
+        if Tree then
+            Tree:SetBlackboardBoolean(Town.Keys.Interrupted, true)
+            Tree:SetPatrolPaused(true)
+        end
+        Town.Release(Entry)
+        ActionStarted, LastAnimation = false, nil
+        Play(Shared.Config.Anim.Angry, false, "MistakenShot")
+    end
     Entry.OnDown = function()
+        AngryLeft = 0
         if Tree then
             Tree:SetBlackboardBoolean(Town.Keys.Interrupted, true)
             Tree:SetPatrolPaused(true)
@@ -79,6 +93,15 @@ local function UpdateResident(DeltaTime)
         if not Initialize() then return end
     end
     if Shared.Game.IsDown(Entry) then return end
+    if AngryLeft > 0 then
+        AngryLeft = math.max(0, AngryLeft - DeltaTime)
+        local Playing = Mesh:IsAnimationPlaying()
+        if Playing then AngryStarted = true end
+        if AngryLeft > 0 and (Playing or not AngryStarted) then return end
+        AngryLeft = 0
+        LastAnimation, LastPhase, LastLoop = nil, nil, nil
+        if Tree then Tree:SetPatrolPaused(false) end
+    end
     if SpeechFacilityId then
         if Shared.Round.State ~= "Playing" or Town.Clock < NextAttempt then return end
         local Animation, Loop, Phase = Town.UpdateFixedSpeechResident(Entry, SpeechFacilityId, DeltaTime)
@@ -142,15 +165,11 @@ local function UpdateResident(DeltaTime)
             -- A previous interrupt must not cancel the destination selected now.
             Tree:SetBlackboardBoolean(Keys.Interrupted, false)
             NextAttempt = Town.Clock + 0.5
-            local Specific = Entry.FollowTarget or Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
+            local Specific = Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
                 or Entry.WesternSocial or Entry.WesternRecovery
                 or (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1])
             if Specific then
-                local Target = Entry.FollowTarget and {
-                    Id = "Follow", Kind = "Follow",
-                    Position = Entry.FollowTarget.Actor:GetActorLocation() - Vector.new(0, 0, 0.9),
-                    Duration = 0.5, Animation = Idle, Public = true
-                } or Town.Choose(Entry, Entry.WesternHome, Step + 1)
+                local Target = Town.Choose(Entry, Entry.WesternHome, Step + 1)
                 if Town.Reserve(Entry, Target) then
                     if Entry.WesternNext == Target.Id then Entry.WesternNext = nil end
                     local Job = Town.Jobs[Entry.Id]

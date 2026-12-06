@@ -59,6 +59,7 @@ namespace Game {
             Uint32 mActionsInWindow{};
             Game::FServerSession::EState mState{Game::FServerSession::EState::AwaitHello};
             Uint64 mPlayerId{};
+            Core::FString mNickname{};
             Core::TArray<Game::FServerSession::FPawnChannel> mPawnChannels{};
             Uint32 mNextPawnChannelId{1};
             Uint32 mReplicatedPawnChannelId{};

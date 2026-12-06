@@ -85,7 +85,7 @@ api.Triggers({Role='Hider'});api.Update(0)
 assert(api.Get().Clock==20 and env.Mode=='UIOnly','late join uses authoritative timeline')
 shared.Round.IntroLeft=0;api.Update(0)
 assert(not api.Get() and live==0 and env.Mode=='GameOnly')
-shared.Round={State='Ended',Final=true,Winner='Hider',RestartLeft=C.Length(C.HiderWin)+6-10}
+shared.Round={State='Ended',Final=true,Winner='Hider',RestartLeft=C.Length(C.HiderWin)+15-10}
 api.Triggers({Role='Hider'});api.Update(0)
 assert(api.Get().Scene==C.HiderWin and api.Get().Clock==10,'late ending snapshot aligns')
 api.Stop();assert(live==0 and spawned==destroyed)

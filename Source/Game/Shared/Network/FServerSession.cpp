@@ -124,7 +124,9 @@ namespace Game {
             }
             auto Connection{std::move(Peer.mConnection)};
             const Uint64 PlayerId{Peer.mPlayerId};
+            auto Nickname{std::move(Peer.mNickname)};
             Peer = {};
+            Peer.mNickname = std::move(Nickname);
             Peer.mConnection = std::move(Connection);
             Peer.mPlayerId = PlayerId;
             Peer.mState = EState::AwaitReady;
@@ -452,6 +454,18 @@ namespace Game {
     }
 
     bool FServerSession::HandleMessage(FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message) {
+        if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::SetNickname) {
+            if (!Game::IsValidNickname(Message.mPayload)) return Reject(Peer, "Invalid nickname.");
+            // A connection keeps its chosen name for the entire room, including map travel.
+            if (!Peer.mNickname.empty()) return true;
+            Peer.mNickname = Message.mPayload;
+            auto* Controller{Peer.mController.Get()};
+            auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+            if (mHasLuaNetworkGame && Pawn != nullptr) {
+                World.CallLuaNetworkGame("Nickname", *Pawn, Peer.mPlayerId, Peer.mNickname, FVector{});
+            }
+            return true;
+        }
         if (Message.mType == Game::ENetMessage::StartMatch) {
             if (Message.mPayload.empty() && Peer.mState == EState::Joined && mIsLobby && Peer.mPlayerId == GetRoomHost() && CanStartMatch()) {
                 // 로비 스크립트가 방장이 고른 맵을 "Macaw.MatchScene" 세션 값으로 남기면 그 맵으로 시작합니다.
@@ -596,6 +610,9 @@ namespace Game {
             return Reject(Peer, "Cannot register the player with the game rules.");
         }
 
+        if (mHasLuaNetworkGame && !Peer.mNickname.empty()) {
+            World.CallLuaNetworkGame("Nickname", *Pawn, PlayerId, Peer.mNickname, FVector{});
+        }
         const auto Assignment{Game::EncodePlayerControllerState({Controller->GetGuid(), Controller->GetClass()->GetName(), 0})};
         if (Assignment.empty()) {
             RemovePlayer(Peer);

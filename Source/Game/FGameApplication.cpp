@@ -24,6 +24,7 @@
 #include "Engine/Landscape/ALandscape.h"
 #include "Engine/SceneSerializer.h"
 #include "Engine/UWorld.h"
+#include "Engine/UGameInstance.h"
 #include "Network/NetProtocol.h"
 
 #include <algorithm>
@@ -560,6 +561,9 @@ namespace Game {
         if (!Game::LoadRuntimeWorld(mEngine, mProject, Scene, Engine::ENetMode::Standalone, Error)) {
             return false;
         }
+        if (auto* Instance{mEngine.GetWorld()->GetGameInstance()}) {
+            Instance->SetSessionValue("CrowdGame.Nickname", mRoomBrowser.GetNickname());
+        }
         if (!mGameClient.SetWorld(mEngine.GetWorldHandle()) || !mEngine.GetWorld()->BeginPlay()) {
             Error = "Cannot start the game world.";
             return false;
@@ -622,6 +626,10 @@ namespace Game {
             return false;
         }
 
+        if (!mServerConnection->Queue(Game::ENetMessage::SetNickname, mRoomBrowser.GetNickname())) {
+            Error = "Cannot send the nickname.";
+            return false;
+        }
         Game::FPlayerControllerState ControllerState{};
         if (!Game::DecodePlayerControllerState(Joined.mPayload, ControllerState)) {
             Error = "Server returned an invalid player controller assignment.";

@@ -4,6 +4,7 @@ local Step, LastAnimation, ActionStarted = 0, nil, false
 local LastPhase, LastLoop
 local LastState, FailedFacilities = 0, {}
 local Initialized, NextAttempt = false, 0
+local AngryLeft, AngryStarted = 0, false
 local Idle = "Animations/ActionAdventure/idle.masset"
 local Walk = "Animations/ActionAdventure/walking.masset"
 
@@ -34,7 +35,20 @@ local function Initialize()
     Tree = Tree or assert(Actor:StartPatrolStateTree(Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0)))
     assert(Tree:StartResidentRoutine(), "Cannot start resident StateTree")
     Entry.WesternTree = Tree
+    Entry.OnMistakenShot = function()
+        if AngryLeft > 0 then return end
+        AngryLeft, AngryStarted = Shared.Config.NpcAngryTime, false
+        if Town.Social then Town.Social.CancelEntry(Entry, "오인 사격") end
+        if Tree then
+            Tree:SetBlackboardBoolean(Town.Keys.Interrupted, true)
+            Tree:SetPatrolPaused(true)
+        end
+        Town.Release(Entry)
+        ActionStarted, LastAnimation = false, nil
+        Play(Shared.Config.Anim.Angry, false, "MistakenShot")
+    end
     Entry.OnDown = function()
+        AngryLeft = 0
         Tree:SetBlackboardBoolean(Town.Keys.Interrupted, true)
         Tree:SetPatrolPaused(true)
         Town.Release(Entry)
@@ -66,6 +80,15 @@ local function UpdateResident(DeltaTime)
         if not Initialize() then return end
     end
     if Shared.Game.IsDown(Entry) then return end
+    if AngryLeft > 0 then
+        AngryLeft = math.max(0, AngryLeft - DeltaTime)
+        local Playing = Mesh:IsAnimationPlaying()
+        if Playing then AngryStarted = true end
+        if AngryLeft > 0 and (Playing or not AngryStarted) then return end
+        AngryLeft = 0
+        LastAnimation, LastPhase, LastLoop = nil, nil, nil
+        if Tree then Tree:SetPatrolPaused(false) end
+    end
     local Keys, State = Town.Keys, Tree:GetStateTreeState()
     if State == 7 and LastState ~= 7 then
         local Job = Town.Jobs[Entry.Id]
@@ -94,16 +117,12 @@ local function UpdateResident(DeltaTime)
         -- A previous interrupt must not cancel the destination selected now.
         Tree:SetBlackboardBoolean(Keys.Interrupted, false)
         NextAttempt = Town.Clock + 0.5
-        local Specific = Entry.FollowTarget or Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
+        local Specific = Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
             or Entry.WesternSocial or Entry.WesternRecovery
             or (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1])
         for Offset = 1, Specific and 1 or 3 do
             local Candidate = Step + Offset
-            local Target = Entry.FollowTarget and {
-                Id = "Follow", Kind = "Follow",
-                Position = Entry.FollowTarget.Actor:GetActorLocation() - Vector.new(0, 0, 0.9),
-                Duration = 0.5, Animation = Idle, Public = true
-            } or Town.Choose(Entry, Entry.WesternHome, Candidate)
+            local Target = Town.Choose(Entry, Entry.WesternHome, Candidate)
             if Town.Reserve(Entry, Target) then
                 if not Specific then Step = Candidate end
                 if Entry.WesternNext == Target.Id then Entry.WesternNext = nil end

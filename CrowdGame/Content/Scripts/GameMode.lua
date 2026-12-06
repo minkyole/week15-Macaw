@@ -9,6 +9,7 @@
 -- 네트워크를 붙일 때는 클라이언트가 이 함수들을 직접 부르는 대신 서버에 요청을 보내고, 서버에서 이 파일이 판정하면 됩니다.
 
 local Anim = {
+    Angry = "Animations/Mixamo/Angry Gesture.masset",
     -- 임시 애니메이션입니다. Mixamo에서 맞는 동작을 받아 오면 경로만 바꾸세요(목록은 팀 공유 페이지 "CrowdGame 구현 정리").
     Down = "Animations/ActionAdventure/hard landing.masset",
     -- 멀티 클라이언트는 물리를 돌리지 않아 래그돌이 쓰러지지 않으므로, 쓰러진 동안은 이 동작(누운 채로 멈춤)으로 보여 줍니다.
@@ -28,8 +29,9 @@ Shared.Config = {
     -- 라운드
     SkipIntroCinematic = false, -- 임시: 시작 연출 없이 플레이. 복원하려면 false.
     TimeLimit = 300,          -- 초
+    ResultShowTime = 15,      -- 엔딩 후 개인 순위 표시 시간
     RestartDelay = 10,        -- 결과 표시 후 다음 라운드까지
-    PlayerRole = "Hunter",    -- 로컬 테스트용 시작 역할. 플레이 중 P로 바꿉니다.
+    PlayerRole = "Random",    -- 시작 역할은 무작위. 명시적인 StartRound 인자는 로컬 테스트용입니다.
     BotHiders = 2,            -- 로컬 테스트용: NPC 중 몇 명을 하이더로 정할지(서버가 붙으면 0)
     AmmoOutEndsRound = true,  -- 모든 헌터의 탄약이 0이 되면 바로 하이더 승리(false면 회복을 기다림)
 
@@ -40,12 +42,9 @@ Shared.Config = {
     -- 헌터
     StartAmmo = 10,
     AmmoPerCatch = 2,
-    AmmoRecoverTime = 20,     -- 0발일 때 1발 회복까지
-    MarkTime = 10,            -- 용의자 표시 유지
-    MarkCooldown = 90,
+    HintCooldown = 30,        -- T 수동 거리 힌트
     HintRange = {Warm = 8, Normal = 20}, -- 이 거리(m) 안이면 Warm, 그다음 Normal, 그 밖은 Cold
-    HintShowTime = 6,
-    HintAtRemaining = 30,     -- 종료 몇 초 전에 두 번째 힌트
+    HintShowTime = 10,
 
     -- 하이더
     IdleLimit = 20,           -- 이만큼 가만히 있으면 떨면서 노출
@@ -72,13 +71,12 @@ Shared.Config = {
     FacilityRange = 1.6,
 
     -- 로비에서 고르는 값(Lobby.lua가 세션 값 "CrowdGame.*"으로 넘김). 맵을 직접 열면 아래 기본값을 씁니다.
-    Rounds = nil,             -- 라운드 수. nil이면 끝없이 이어집니다(로비 없이 맵을 직접 연 경우).
+    Rounds = 1,               -- 한 경기 한 라운드
     NpcCount = nil,           -- 맵에 남길 NPC 수. nil이면 맵의 NPC를 모두 씁니다.
     LobbyScene = "Maps/Lobby.masset",
 
     -- NPC (AI 팀원이 읽어 쓰는 값)
-    NpcFollowChance = 0.5,    -- 총에 맞은 NPC가 쏜 헌터를 따라갈 확률
-    NpcFollowTime = 8,
+    NpcAngryTime = 4,         -- 서버/로드 실패 시 일회성 분노 반응의 복귀 상한
 
     Models = {"Ch02_nonPBR", "Ch08_nonPBR", "Ch17_nonPBR", "Ch20_nonPBR", "Ch38_nonPBR"},
 
@@ -117,15 +115,16 @@ local Config = Shared.Config
 -- 멀티 로비에서 방장이 고르는 경기 설정입니다(클라이언트도 이 표로 항목 이름을 그립니다).
 -- 값과 기본값은 혼자 플레이 로비(Lobby.lua)의 같은 항목과 맞춥니다. 고른 값은 "CrowdGame.<Key>" 세션 값으로 남아 게임 맵이 읽습니다.
 Config.MatchOptions = {
-    {Key = "Map", Label = "맵", Default = 2, Values = {
+    {Key = "Map", Label = "맵", Default = 5, Values = {
         {Value = "Maps/Main.masset", Text = "연습장"},
         {Value = "Maps/Village120.masset", Text = "마을 (작게)"},
         {Value = "Maps/Village160.masset", Text = "마을 (보통)"},
         {Value = "Maps/VillageFull.masset", Text = "마을 (전체)"},
+        {Value = "Maps/WesternDesertTown.masset", Text = "서부 마을"},
     }},
     {Key = "NpcCount", Label = "NPC 수", Default = 5, Values = {}},
     {Key = "TimeLimit", Label = "시간 제한", Default = 8, Values = {}},
-    {Key = "Rounds", Label = "라운드 수", Default = 3, Values = {}},
+    {Key = "Rounds", Label = "라운드 수", Default = 1, Values = {{Value = "1", Text = "1라운드"}}},
 }
 for Count = 5, 60, 5 do
     table.insert(Config.MatchOptions[2].Values, {Value = tostring(Count), Text = Count .. "명"})
@@ -133,9 +132,6 @@ end
 for Seconds = 60, 600, 30 do
     local Minutes = math.floor(Seconds / 60)
     table.insert(Config.MatchOptions[3].Values, {Value = tostring(Seconds), Text = Seconds % 60 == 0 and (Minutes .. "분") or (Minutes .. "분 30초")})
-end
-for Rounds = 1, 10 do
-    table.insert(Config.MatchOptions[4].Values, {Value = tostring(Rounds), Text = Rounds .. "라운드"})
 end
 local UnitZ = Vector.new(0, 0, 1)
 local NetMode = World.GetNetMode and World.GetNetMode() or "Standalone"
@@ -442,9 +438,7 @@ function Game.Register(ActorRef, Kind)
         Marked = 0,
         Noise = 0,
         Hint = nil,
-        FollowTarget = nil,     -- NPC: 따라갈 헌터 Entry(AI가 읽음)
-        FollowLeft = 0,
-        OnDown = NoOp, OnGetUp = NoOp, OnRoleChanged = NoOp, OnSlapped = NoOp, OnShaking = NoOp,
+        OnMistakenShot = NoOp, OnDown = NoOp, OnGetUp = NoOp, OnRoleChanged = NoOp, OnSlapped = NoOp, OnShaking = NoOp,
     }
 
     if Entry.Marker then
@@ -728,40 +722,42 @@ function Game.RequestShoot(Shooter, Origin, Direction)
 
     if Target.Role == "Hider" then
         Shooter.Score = Shooter.Score + Config.CatchScore
-        Shooter.Ammo = Shooter.Ammo + Config.AmmoPerCatch
+        -- 포획 시점에 이미 코치인 참가자 모두에게 지급합니다.
+        -- 포획된 교육생은 기상 후 기본 탄약으로 코치가 됩니다.
+        for Coach in Game.Each(function(E) return E.Role == "Hunter" end) do
+            Coach.Ammo = Coach.Ammo + Config.AmmoPerCatch
+        end
+        Target.Score, Target.TotalScore = 0, 0 -- 포획 즉시 이전 역할 점수 소멸(마지막 포획도 포함)
         Target.PendingRole = "Hunter"
         KnockDown(Target, Config.RagdollTime, "Caught", true, Shooter)
     elseif Config.IsLobby and Round.State == "Lobby" and Target.Kind == "Player" then
         -- 로비 사격 연습: 다른 플레이어를 맞히면 쓰러뜨립니다(점수·역할 변화 없음).
         KnockDown(Target, Config.RagdollTime, "Shot", true, Shooter)
     elseif Target.Role == "None" then
-        -- 오인 사격당한 NPC. 일어난 뒤 따라갈지는 여기서 정하고, 실제로 따라가는 것은 NPC AI가 합니다.
-        if math.random() < Config.NpcFollowChance then
-            Target.FollowTarget = Shooter
-            Target.FollowLeft = Config.NpcFollowTime
-        end
-        KnockDown(Target, Config.RagdollTime, "Shot", true, Shooter)
+        -- 일반 시민 오인 사격은 분노 동작 한 번만 재생합니다.
+        Game.LeaveFacility(Target)
+        Target.OnMistakenShot(Target, Shooter)
     end
     -- 헌터끼리는 맞아도 아무 일도 없습니다.
 
     return Target
 end
 
--- 시선 끝의 인물에 용의자 표식을 남깁니다. 모든 헌터가 벽 너머로도 봅니다.
-function Game.RequestMark(Hunter, Origin, Direction)
-    if Round.State ~= "Playing" or Hunter.Role ~= "Hunter" or IsDown(Hunter) or Game.CooldownLeft(Hunter, "Mark") > 0 then
-        return nil
+-- T 수동 거리 힌트: 사용한 코치에게만 최근접 미포획 교육생의 거리 단계를 보여줍니다.
+function Game.DistanceHintText(Hunter)
+    local Nearest = math.huge
+    for Hider in Game.Each(function(E) return E.Role == "Hider" and E.PendingRole == nil end) do
+        Nearest = math.min(Nearest, Distance(Hunter, Hider))
     end
+    return Nearest <= Config.HintRange.Warm and "Warm" or Nearest <= Config.HintRange.Normal and "Normal" or "Cold"
+end
 
-    local Hit = World.Raycast(Origin, Direction, Hunter.Actor)
-    local Target = Hit.IsHit and Game.Find(Hit.Actor) or nil
-    if Target == nil or Target == Hunter then
-        return nil
-    end
-
-    Target.Marked = Config.MarkTime
-    Hunter.Cooldowns.Mark = Config.MarkCooldown
-    return Target
+function Game.RequestDistanceHint(Hunter)
+    if Round.State ~= "Playing" or Hunter.Role ~= "Hunter" or IsDown(Hunter)
+        or Game.CooldownLeft(Hunter, "Mark") > 0 then return nil end
+    Hunter.Hint = {Text = Game.DistanceHintText(Hunter), Left = Config.HintShowTime}
+    Hunter.Cooldowns.Mark = Config.HintCooldown -- 기존 네트워크 쿨타임 필드와 호환
+    return Hunter.Hint
 end
 
 ------------------------------------------------------------------ 하이더 행동
@@ -931,11 +927,12 @@ local function EndRound(Winner, Message)
     -- 마지막 라운드는 엔딩 시네마틱을 보여 준 뒤 결과를 몇 초 더 보여 주고 로비로 갑니다.
     if Round.Final then
         local Ending = Winner == "Hider" and Shared.Cinematics.HiderWin or Shared.Cinematics.HunterWin
-        Round.RestartLeft = math.max(Config.RestartDelay, Shared.Cinematics.Length(Ending) + 6)
+        Round.RestartLeft = math.max(Config.RestartDelay, Shared.Cinematics.Length(Ending) + Config.ResultShowTime)
     end
     for Entry in Game.Each() do
-        Entry.TotalScore = (Entry.TotalScore or 0) + Entry.Score
+        Entry.TotalScore = Entry.Score -- 기존 스냅샷 필드: 현재 점수만 표시
     end
+    Round.Results = Game.Scoreboard()
 end
 
 local function MatchPlayers()
@@ -960,9 +957,11 @@ function Game.StartRound(PlayerRole)
         return
     end
 
-    Config.PlayerRole = PlayerRole or Config.PlayerRole
+    local StartingRole = PlayerRole or Config.PlayerRole
+    if StartingRole == "Random" then StartingRole = math.random(2) == 1 and "Hunter" or "Hider" end
     Round.Number = Round.Number + 1
     Round.Final = false
+    Round.Results = nil
     Round.State = "Playing"
     Round.TimeLeft = Config.TimeLimit
     -- 첫 라운드는 각자 화면에서 인트로 시네마틱이 도는 동안 조작을 못 하므로 그만큼 시간을 더 줍니다.
@@ -985,13 +984,12 @@ function Game.StartRound(PlayerRole)
         Entry.DownLeft, Entry.RecoverGrace = 0, 0
         Entry.Action = nil
         if WasDown then Entry.OnGetUp(Entry) end
-        Entry.Score = 0
+        Entry.Score, Entry.TotalScore = 0, 0
         Entry.PendingRole = nil
         Entry.IsBot = false
-        Entry.FollowTarget = nil
         if Entry.Kind == "Player" then Entry.Animation = nil end
         if Entry.Kind == "Player" and not NetworkAuthority then
-            SetRole(Entry, Config.PlayerRole)
+            SetRole(Entry, StartingRole)
         else
             SetRole(Entry, "None")
             if Entry.Kind == "NPC" then table.insert(Npcs, Entry) end
@@ -999,7 +997,7 @@ function Game.StartRound(PlayerRole)
     end
 
     if Players then
-        local HunterIndex = (Round.Number - 1) % #Players + 1
+        local HunterIndex = math.random(#Players)
         for Index, Entry in ipairs(Players) do
             SetRole(Entry, Index == HunterIndex and "Hunter" or "Hider")
         end
@@ -1010,17 +1008,6 @@ function Game.StartRound(PlayerRole)
         local Entry = table.remove(Npcs, math.random(#Npcs))
         Entry.IsBot = true
         SetRole(Entry, "Hider")
-    end
-end
-
-local function GiveDistanceHints()
-    for Hunter in Game.Each(function(E) return E.Role == "Hunter" end) do
-        local Nearest = math.huge
-        for Hider in Game.Each(function(E) return E.Role == "Hider" and E.PendingRole == nil end) do
-            Nearest = math.min(Nearest, Distance(Hunter, Hider))
-        end
-        local Text = Nearest <= Config.HintRange.Warm and "Warm" or Nearest <= Config.HintRange.Normal and "Normal" or "Cold"
-        Hunter.Hint = {Text = Text, Left = Config.HintShowTime}
     end
 end
 
@@ -1047,14 +1034,6 @@ local function UpdateRound(DeltaTime)
 
     Round.TimeLeft = math.max(0, Round.TimeLeft - DeltaTime)
     Round.IntroLeft = math.max(0, (Round.IntroLeft or 0) - DeltaTime)
-
-    -- 거리 감지: 절반이 지났을 때, 종료 HintAtRemaining초 전.
-    local HintTimes = {Config.TimeLimit / 2, Config.HintAtRemaining}
-    local NextHint = HintTimes[Round.HintsGiven + 1]
-    if NextHint and Round.TimeLeft <= NextHint then
-        Round.HintsGiven = Round.HintsGiven + 1
-        GiveDistanceHints()
-    end
 
     -- 마지막 하이더를 마지막 탄환으로 잡은 경우는 헌터 승리가 먼저입니다.
     local Hiders, Hunters, HuntersWithAmmo = CountRoles()
@@ -1094,15 +1073,10 @@ local function UpdateCharacter(Entry, DeltaTime)
         Entry.Hint.Left = Entry.Hint.Left - DeltaTime
         if Entry.Hint.Left <= 0 then
             Entry.Hint = nil
+        else
+            Entry.Hint.Text = Game.DistanceHintText(Entry)
         end
     end
-    if Entry.FollowTarget then
-        Entry.FollowLeft = Entry.FollowLeft - DeltaTime
-        if Entry.FollowLeft <= 0 or not IsAlive(Entry.FollowTarget) then
-            Entry.FollowTarget = nil
-        end
-    end
-
     -- 쓰러짐과 역할 전환
     if Entry.DownLeft > 0 then
         Entry.DownLeft = Entry.DownLeft - DeltaTime
@@ -1112,27 +1086,10 @@ local function UpdateCharacter(Entry, DeltaTime)
             if Entry.PendingRole then
                 local Role = Entry.PendingRole
                 Entry.PendingRole = nil
-                -- 잡히기 전까지 하이더로 번 점수는 총점에 넣고, 헌터 점수는 새로 셉니다.
-                -- 라운드가 이미 끝났으면 EndRound가 총점에 넣었으므로 그대로 둡니다(두 번 더하지 않도록).
-                if Round.State == "Playing" then
-                    Entry.TotalScore = (Entry.TotalScore or 0) + Entry.Score
-                    Entry.Score = 0
-                end
                 SetRole(Entry, Role)
             end
             Entry.OnGetUp(Entry)
         end
-    end
-
-    -- 탄약 회복
-    if Entry.Role == "Hunter" and Entry.Ammo <= 0 then
-        Entry.AmmoRecover = Entry.AmmoRecover + DeltaTime
-        if Entry.AmmoRecover >= Config.AmmoRecoverTime then
-            Entry.Ammo = 1
-            Entry.AmmoRecover = 0
-        end
-    else
-        Entry.AmmoRecover = 0
     end
 
     -- 오래 가만히 있는 플레이어 하이더는 떨면서 헌터에게 노출됩니다. 봇은 제자리 NPC라 제외합니다.
@@ -1194,20 +1151,29 @@ end
 
 ------------------------------------------------------------------ 점수판
 
--- 점수판에 올릴 참가자(플레이어와 봇)입니다. {Name, Role, Score, Down}
+-- 동점은 공동 순위(1, 1, 3). 같은 점수의 표시 순서는 고정 ID로 결정합니다.
+function Game.RankScoreboard(Rows)
+    table.sort(Rows, function(A, B)
+        if A.Score ~= B.Score then return A.Score > B.Score end
+        return tostring(A.PlayerId or A.Id or A.Name) < tostring(B.PlayerId or B.Id or B.Name)
+    end)
+    local Previous, Rank
+    for I, Row in ipairs(Rows) do
+        if Previous == nil or Row.Score ~= Previous then Rank = I end
+        Row.Rank, Previous = Rank, Row.Score
+    end
+    return Rows
+end
+
 function Game.Scoreboard()
+    if Round.Results and (Round.State == "Ended" or Round.State == "Leaving") then return Round.Results end
     local Rows = {}
     for Entry in Game.Each(function(E) return E.Kind == "Player" or E.IsBot or E.Role ~= "None" end) do
-        table.insert(Rows, {Name = Entry.Kind == "Player" and "You" or ("Bot " .. Entry.Name),
-                            Role = Entry.PendingRole or Entry.Role, Score = Entry.Score, Down = IsDown(Entry)})
+        local Name = Entry.Kind == "Player" and (Entry.Nickname or (not NetworkAuthority and World.GetSessionValue("CrowdGame.Nickname")) or (NetworkAuthority and ("Player "..tostring(Entry.PlayerId or Entry.Id)) or "You")) or ("Bot "..Entry.Name)
+        table.insert(Rows, {Id=Entry.Id,PlayerId=Entry.PlayerId,IsSelf=not NetworkAuthority and Entry.Kind=="Player",
+            Name=Name,Role=Entry.PendingRole or Entry.Role,Score=Entry.Score,Down=IsDown(Entry)})
     end
-    table.sort(Rows, function(A, B)
-        if A.Role ~= B.Role then
-            return A.Role == "Hider"
-        end
-        return A.Score > B.Score
-    end)
-    return Rows
+    return Game.RankScoreboard(Rows)
 end
 
 ------------------------------------------------------------------ 수명
@@ -1219,13 +1185,10 @@ local function ApplyLobbySettings()
         return Value and tonumber(Value)
     end
     Config.TimeLimit = Number("TimeLimit") or Config.TimeLimit
-    Config.Rounds = Number("Rounds") or Config.Rounds
+    Config.Rounds = 1 -- 이전 세션의 다중 라운드 설정도 덮어씁니다.
     Config.NpcCount = Number("NpcCount") or Config.NpcCount
     Config.BotHiders = Number("BotHiders") or Config.BotHiders
-    local Role = World.GetSessionValue("CrowdGame.PlayerRole")
-    if Role == "Hunter" or Role == "Hider" then
-        Config.PlayerRole = Role
-    end
+    Config.PlayerRole = "Random"
     Round.TimeLeft = Config.TimeLimit
 
     -- NPC 수: 남길 NPC 이름을 정해 두면 NpcCharacter.lua가 BeginPlay에서 나머지를 지웁니다.
@@ -1262,7 +1225,7 @@ function Network.Join(Pawn, PlayerId)
         DownEntry.AnimationLoop = false
         DownEntry.AnimationId = (DownEntry.AnimationId or 0) + 1
         -- 싱글플레이(PlayerController의 OnDown)와 같은 이유 안내를 보냅니다.
-        DownEntry.Notice = Reason == "Caught" and "잡혔어요! 곧 헌터로 일어나요" or Reason == "NpcAttack" and "NPC에게 공격당했어요! 5초 뒤 일어나요"
+        DownEntry.Notice = Reason == "Caught" and "잡혔어요! 점수 초기화 / 5초 뒤 헌터 전환" or Reason == "NpcAttack" and "NPC에게 공격당했어요! 5초 뒤 일어나요"
             or Reason == "Slapped" and "공격당했어요! 5초 뒤 일어나요" or Reason == "Shot" and "총에 맞았어요! 5초 뒤 일어나요" or "쓰러졌어요"
         DownEntry.NoticeId = (DownEntry.NoticeId or 0) + 1
     end
@@ -1275,6 +1238,13 @@ function Network.Join(Pawn, PlayerId)
         -- 두 명이 모이면 라운드가 바로 시작되므로, 그 뒤에 들어온 플레이어는 하이더로 합류합니다.
         SetRole(Entry, "Hider")
     end
+    return ""
+end
+
+-- Names are display data. PlayerId remains the authoritative identity, including ties.
+function Network.Nickname(Pawn, PlayerId, Name)
+    local Entry = Game.Find(Pawn)
+    if Entry and Entry.PlayerId == PlayerId then Entry.Nickname = Name end
     return ""
 end
 
@@ -1432,10 +1402,10 @@ function Network.Action(Pawn, _, Action, Direction)
             end
         elseif Action == "Mark" then
             if Game.CooldownLeft(Entry, "Mark") > 0 then
-                NetworkNotice(Entry, string.format("표시는 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Mark"))))
+                NetworkNotice(Entry, string.format("거리 힌트는 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Mark"))))
             else
-                local Target = Game.RequestMark(Entry, Origin, Direction)
-                NetworkNotice(Entry, Target and "용의자를 표시했어요" or "표시할 사람을 바라보세요")
+                local Hint = Game.RequestDistanceHint(Entry)
+                NetworkNotice(Entry, Hint and "거리 힌트 활성화 (10초)" or "거리 힌트를 사용할 수 없어요")
             end
         end
     elseif Entry.Role == "Hider" then
@@ -1526,7 +1496,7 @@ function Network.Snapshot(Pawn)
         local Marker = SnapshotMarker(Viewer, Entry)
         if Entry.Kind == "Player" then
             local ShowRole = Entry == Viewer or Round.State == "Ended" or Round.State == "Leaving"
-            table.insert(Board, {Name = Entry == Viewer and "You" or ("Player " .. Entry.PlayerId),
+            table.insert(Board, {Id=Entry.Id, PlayerId=Entry.PlayerId, Name = Entry.Nickname or ("Player " .. Entry.PlayerId),
                 Role = ShowRole and (Entry.PendingRole or Entry.Role) or "", Score = Entry.Score, Down = IsDown(Entry)})
             SnapshotRow(Rows, "P", Entry.PlayerId, Entry.Model, Entry.Animation, Entry.AnimationLoop and 1 or 0,
                 Entry.Targeted and 1 or 0, Marker, Entry.AnimationId or 0, IsDown(Entry) and 1 or 0,
@@ -1540,12 +1510,11 @@ function Network.Snapshot(Pawn)
         end
     end
 
-    table.sort(Board, function(A, B)
-        if A.Score ~= B.Score then return A.Score > B.Score end
-        return A.Name < B.Name
-    end)
+    if Round.Results and (Round.State == "Ended" or Round.State == "Leaving") then Board = Round.Results end
+    Game.RankScoreboard(Board)
     for _, Row in ipairs(Board) do
-        SnapshotRow(Rows, "B", Row.Name, Row.Role, Row.Score, Row.Down and 1 or 0)
+        local Name = Row.Name
+        SnapshotRow(Rows, "B", Name, Row.Role, Row.Score, Row.Down and 1 or 0, Row.Rank, Row.PlayerId)
     end
     -- 최근 소리·사격 이벤트. 클라이언트는 처음 보는 Id만 재생합니다.
     SnapshotRow(Rows, "E", Sound.Epoch)
@@ -1577,7 +1546,7 @@ function BeginPlay()
             Config.BotHiders = 0
             if RoomLobbyScene then
                 Config.LobbyScene = RoomLobbyScene
-                Config.Rounds = Config.Rounds or 3
+                Config.Rounds = 1
             end
             Shared.NetworkGame = Game.Network
         end
