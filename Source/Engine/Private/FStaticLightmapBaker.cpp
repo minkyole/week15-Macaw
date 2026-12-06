@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <map>
 #include <thread>
@@ -28,7 +29,6 @@ using namespace Engine;
 namespace {
 
     DEFINE_LOG_CATEGORY_STATIC(LogStaticLightmap, Log, All);
-    constexpr Uint32 AtlasSize{4096};
     constexpr Uint32 ProjectionSize{4096};
     constexpr Uint32 ChartBorder{StaticLightmapChartBorder};
 
@@ -494,7 +494,7 @@ namespace {
             for (Uint32 X{}; X < Size; ++X) {
                 const Int32 Value{Values[Y * Size + X]};
                 if (Value >= 0) {
-                    const Uint32 Index{(Receiver.mY + Y) * AtlasSize + Receiver.mX + X};
+                    const Uint32 Index{(Receiver.mY + Y) * StaticLightmapAtlasWidth + Receiver.mX + X};
                     Texture[Index] = static_cast<Uint8>(Value);
                 }
             }
@@ -620,10 +620,10 @@ std::shared_ptr<const FStaticLightmap> Engine::BakeStaticLightmap(UWorld& World,
 
     std::ranges::stable_sort(Primitives, std::greater<>{}, &FBakePrimitive::mSize);
     auto Result{std::make_shared<FStaticLightmap>()};
-    auto Texture{std::make_shared<Core::TArray<Uint8>>(AtlasSize * AtlasSize, 255)};
+    auto Texture{std::make_shared<Core::TArray<Uint8>>()};
     Result->mLightId = Light.mId;
     Result->mDirection = Light.mDirection;
-    Result->mWidth = AtlasSize;
+    Result->mWidth = StaticLightmapAtlasWidth;
     Uint32 X{};
     Uint32 Y{};
     Uint32 RowHeight{};
@@ -652,21 +652,24 @@ std::shared_ptr<const FStaticLightmap> Engine::BakeStaticLightmap(UWorld& World,
         if (Chart->empty()) {
             continue;
         }
-        if (X + Size > AtlasSize) {
+        if (X + Size > Result->mWidth) {
             Y += RowHeight;
             X = 0;
             RowHeight = 0;
         }
-        if (Y + Size > AtlasSize) {
-            Error = "Static lightmap charts exceed the 4096 x 4096 atlas";
+        if (Y + Size > MaximumStaticLightmapAtlasHeight) {
+            Error = std::format("Static lightmap charts exceed the {} x {} atlas", Result->mWidth, MaximumStaticLightmapAtlasHeight);
             return {};
+        }
+        if (Size > RowHeight) {
+            RowHeight = Size;
+            Texture->resize(static_cast<std::size_t>(Result->mWidth) * (Y + RowHeight), 255u);
         }
 
         const FStaticLightmapReceiver Receiver{Primitive.mWorld, X, Y, Size, Primitive.mLandscape != nullptr};
         BakeChart(Primitive, Receiver, *Chart, Projection, *Texture);
         Result->mReceivers.emplace(Primitive.mComponent->GetGuid(), Receiver);
         X += Size;
-        RowHeight = std::max(RowHeight, Size);
     }
 
     if (Result->mReceivers.empty()) {
@@ -675,7 +678,6 @@ std::shared_ptr<const FStaticLightmap> Engine::BakeStaticLightmap(UWorld& World,
     }
 
     Result->mHeight = Y + RowHeight;
-    Texture->resize(static_cast<std::size_t>(Result->mWidth) * Result->mHeight);
     Result->mTexels = std::move(Texture);
     std::ranges::sort(LocalShadows, {}, [](const FStaticLocalShadow& Shadow) { return Shadow.mLightId.mBytes; });
     Result->mLocalShadows = std::move(LocalShadows);

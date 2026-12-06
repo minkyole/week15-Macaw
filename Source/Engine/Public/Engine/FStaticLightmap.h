@@ -12,6 +12,8 @@ namespace Engine {
     class UWorld;
     struct FLightSceneProxy;
 
+    inline constexpr Uint32 StaticLightmapAtlasWidth{4096};
+    inline constexpr Uint32 MaximumStaticLightmapAtlasHeight{16384};
     inline constexpr Uint32 StaticLightmapChartBorder{2};
     inline constexpr Uint32 StaticLocalShadowResolution{128};
     inline constexpr Uint32 StaticLocalShadowFaces{6};

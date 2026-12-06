@@ -14,7 +14,6 @@ namespace Engine {
         constexpr Uint32 LegacyIndirectFormatVersion{2};
         constexpr Uint32 LegacyDirectFormatVersion{3};
         constexpr Uint32 LocalShadowFormatVersion{4};
-        constexpr Uint32 MaximumSize{4096};
         constexpr Uint32 ReceiverBytes{16 + 16 * sizeof(float) + 4 * sizeof(Uint32)};
         constexpr std::size_t LocalShadowBytes{16 + 4 * sizeof(float) + StaticLocalShadowTexelCount * sizeof(std::uint16_t)};
 
@@ -156,7 +155,7 @@ namespace Engine {
         const Uint32 Height{Result->mHeight};
         const bool HasLegacyLighting{Version == LegacyIndirectFormatVersion || Version == LegacyDirectFormatVersion};
         const bool HasLocalShadows{Version == LocalShadowFormatVersion};
-        if (Archive.HasError() || (Version != FormatVersion && !HasLegacyLighting && !HasLocalShadows) || !Result->mLightId.IsValid() || !Result->mDirection.IsNormalized() || Width == 0 || Height == 0 || Width > MaximumSize || Height > MaximumSize || (HasLegacyLighting && (Width % 2 != 0 || Height % 2 != 0)) || Count == 0) {
+        if (Archive.HasError() || (Version != FormatVersion && !HasLegacyLighting && !HasLocalShadows) || !Result->mLightId.IsValid() || !Result->mDirection.IsNormalized() || Width == 0 || Height == 0 || Width > StaticLightmapAtlasWidth || Height > MaximumStaticLightmapAtlasHeight || (HasLegacyLighting && (Width % 2 != 0 || Height % 2 != 0)) || Count == 0) {
             Error = "Invalid static lightmap header or size";
             return false;
         }
