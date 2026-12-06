@@ -41,6 +41,8 @@ namespace Engine {
 		// 플레이어를 선택된 PlayerStart 위치에 배치하고 컨트롤러로 빙의
 		virtual bool RestartPlayer(Engine::APlayerController* Controller, const Core::FString& IncomingPlayerStartTag);
 
+		bool SetServerSpawnPoints(Core::TArray<FTransform> SpawnPoints);
+
 		const Core::FString& GetDefaultPawnClassName() const;
 		bool SetDefaultPawnClassName(const Core::FString& ClassName);
 
@@ -63,6 +65,8 @@ namespace Engine {
 		Engine::APlayerController* SpawnPlayerController();
 
 	private:
+		Core::TArray<FTransform> mServerSpawnPoints{};
+
 		UPROPERTY(Edit, Serialize, Category = "Classes", Getter = GetDefaultPawnClassName, Setter = SetDefaultPawnClassName)
 		Core::FString mDefaultPawnClassName{"ACharacter"};
 

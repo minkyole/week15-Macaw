@@ -1237,7 +1237,6 @@ function BeginPlay()
     assert(World.SpawnScriptActor("Western Game Mode", "Scripts/GameMode.lua"))
     Shared.Config.PlayerRole, Shared.Config.BotHiders = "Hider", 0
     Shared.Config.WesternPractice = true
-    Shared.Config.IdleLimit = 10000
 end
 
 local function UpdateTest(DeltaTime)

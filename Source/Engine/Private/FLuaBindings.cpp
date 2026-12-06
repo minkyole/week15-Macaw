@@ -1469,6 +1469,25 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         auto* Start{mWorld.SpawnActor(Engine::APlayerStart::StaticClass())};
         return Start != nullptr && Start->SetActorTransform(Transform);
     };
+    World["SetServerSpawnPoints"] = [this](const sol::table& Points) {
+        auto* Mode{mWorld.GetAuthGameMode()};
+        const auto NetMode{mWorld.GetNetMode()};
+        if (Mode == nullptr || (NetMode != Engine::ENetMode::DedicatedServer && NetMode != Engine::ENetMode::ListenServer)) {
+            return false;
+        }
+
+        Core::TArray<FTransform> Transforms{};
+        const std::size_t Count{Points.size()};
+        Transforms.reserve(Count);
+        for (std::size_t Index{1}; Index <= Count; ++Index) {
+            const auto Point{Points.get<sol::optional<FTransform>>(Index)};
+            if (!Point) {
+                return false;
+            }
+            Transforms.push_back(*Point);
+        }
+        return Mode->SetServerSpawnPoints(std::move(Transforms));
+    };
     World["SetActiveCamera"] = [this](const FActorRef& Ref) {
         auto* Camera{static_cast<Engine::UCameraComponent*>(FindComponent(Ref.Resolve(), Engine::UCameraComponent::StaticClass()))};
         return Camera != nullptr && mWorld.SetActiveCamera(Camera);

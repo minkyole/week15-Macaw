@@ -468,7 +468,7 @@ function Game.Register(ActorRef, Kind)
         OnAttack = NoOp,
         PendingRole = nil,
         Cooldowns = {},
-        Action = nil,           -- 하고 있는 동작 이름(시설·동작 선택). 가만히 있기 판정에서 활동으로 칩니다.
+        Action = nil,           -- 하고 있는 동작 이름(시설·동작 선택).
         Facility = nil,
         IdleTime = 0,
         LastLocation = ActorRef:GetActorLocation(),
@@ -628,9 +628,13 @@ local function KnockDown(Entry, Seconds, Reason, Ragdoll, Attacker)
     Entry.OnDown(Entry, Seconds, Reason)
 end
 
+local function IsEmoteActive(Entry)
+    return Entry.Action ~= nil and Entry.Facility == nil and Entry.Action ~= "WesternInteraction"
+end
+
 function Game.SetAction(Entry, Name)
     Entry.Action = Name
-    Entry.IdleTime = 0
+    if IsEmoteActive(Entry) then Entry.IdleTime = 0 end
 end
 
 ------------------------------------------------------------------ 시설
@@ -1331,7 +1335,7 @@ local function UpdateCharacter(Entry, DeltaTime)
         Entry.Action, Entry.Animation = nil, nil
     end
     if Entry.Role == "Hider" and not Entry.IsBot and Round.State == "Playing" then
-        if Moved > 0.3 * DeltaTime or Entry.Action ~= nil or IsDown(Entry) then
+        if Moved > 0.3 * DeltaTime or IsEmoteActive(Entry) or IsDown(Entry) then
             Entry.IdleTime = 0
         else
             Entry.IdleTime = Entry.IdleTime + DeltaTime
@@ -1461,9 +1465,7 @@ function Network.Join(Pawn, PlayerId)
     local Entry = Game.Find(Pawn) or Game.Register(Pawn, "Player")
     Entry.PlayerId = PlayerId
     Entry.SpawnTransform = Pawn:GetActorTransform()
-    -- 서부 마을은 맵 NPC 모델 중에서 플레이어마다 무작위로 고릅니다.
-    local WesternModels = Shared.Western and Shared.Western.PlayerModels
-    Entry.Model = WesternModels and WesternModels[math.random(#WesternModels)] or Config.Models[#Config.Models]
+    Entry.Model = Config.Models[#Config.Models]
     Entry.OnDown = function(DownEntry, _, Reason)
         DownEntry.Animation = Config.Anim.Down
         DownEntry.AnimationLoop = false

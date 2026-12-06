@@ -11,6 +11,15 @@ local Ready = false
 local NetMode = World.GetNetMode()
 local NetworkClient = NetMode == "Client"
 local NetworkServer = NetMode == "DedicatedServer" or NetMode == "ListenServer"
+-- Main street road-surface positions, spaced so one player cannot occupy two starts.
+local ServerSpawnGroundPoints = {
+    {-204.8, 95.1, 1.392}, {-200.6, 94.7, 1.289}, {-209.0, 98.5, 1.978},
+    {-196.4, 94.2, 1.155}, {-192.2, 93.8, 1.402}, {-188.0, 93.4, 1.341},
+    {-183.8, 93.0, 1.208}, {-179.6, 92.6, 1.199}, {-175.4, 92.1, 1.226},
+    {-171.2, 91.7, 1.522}, {-167.0, 91.8, 1.690}, {-162.8, 90.9, 1.987},
+    {-158.6, 90.5, 2.189}, {-154.4, 90.0, 1.842}, {-150.2, 89.6, 1.591},
+    {-146.0, 89.2, 1.472}, {-141.8, 88.8, 1.710},
+}
 local PlayerAttempted = false
 local PlacementRetry = 0
 local TerraceSeats = {}
@@ -1901,15 +1910,19 @@ function BeginPlay()
         return
     end
     if NetworkServer then
-        local Start = assert(World.FindActor("WesternSpawn_Player")):GetActorTransform()
-        Start.Location = Start.Location + PlayerCapsuleOffset
-        World.AddPlayerStart(Start)
+        local Marker = assert(World.FindActor("WesternSpawn_Player"))
+        local Starts = {}
+        for Index, Point in ipairs(ServerSpawnGroundPoints) do
+            local Start = Marker:GetActorTransform()
+            Start.Location = Vector.new(Point[1], Point[2], Point[3] + 0.03) + PlayerCapsuleOffset
+            Starts[Index] = Start
+        end
+        assert(World.SetServerSpawnPoints(Starts), "Cannot set outdoor western player starts")
         return
     end
     Shared.Config.PlayerRole, Shared.Config.BotHiders = "Hider", 0
     Shared.Config.WesternPractice = true
     Shared.Config.WesternIntroCinematic = true
-    Shared.Config.IdleLimit = 10000
 end
 
 local function UpdateTown(DeltaTime)
