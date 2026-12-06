@@ -5,6 +5,7 @@
  */
 
 #include "FPlayInEditorWindow.h"
+#include "FGameMenu.h"
 #include "Editor/FViewportStatistics.h"
 #include "Engine/FGameViewportClient.h"
 #include "Engine/FSceneViewport.h"
@@ -34,7 +35,9 @@ namespace Editor {
 
         mPlatform.SetDarkMode(true);
         mPlatform.SetMinimumClientSize(320, 180);
-        mPlatform.SetCenteredClientSize(Width, Height);
+        if (!Game::FGameDisplayPreview::Apply(mPlatform.GetWindowHandle(), {Width, Height}, false)) {
+            mPlatform.SetCenteredClientSize(Width, Height);
+        }
         mPlatform.SetMessageHandler([this](HWND, UINT Message, WPARAM, LPARAM LParam) {
             if (Message == WM_CLOSE) {
                 mCloseRequested = true;
@@ -202,6 +205,10 @@ namespace Editor {
         if (mPlatform.GetInput().IsFocused() && Mouse.x >= 0.0f && Mouse.y >= 0.0f && Mouse.x < Size.x && Mouse.y < Size.y) {
             SetCursor(Open ? nullptr : LoadCursorW(nullptr, IDC_ARROW));
         }
+    }
+
+    HWND FPlayInEditorWindow::GetWindowHandle() const {
+        return mPlatform.GetWindowHandle();
     }
 
     FVector2 FPlayInEditorWindow::GetSize() const {

@@ -450,8 +450,11 @@ namespace Asset {
             return;
         }
 
-        const Core::TStaticArray<const Core::FString*, 5> Paths{&mBaseColorTexturePath, &mNormalMapTexturePath, &mSpecularTexturePath, &mEmissiveTexturePath, &mReflectionTexturePath};
-        const Core::TStaticArray<CoreUObject::TObjectRef<Asset::UTexture2D>*, 5> Textures{&mBaseColorTexture, &mNormalMapTexture, &mSpecularTexture, &mEmissiveTexture, &mReflectionTexture};
+        const auto& Surface{mPhysicallyBasedSurface};
+        const auto& WorldLayer{Surface.mLayer};
+        const bool UseLayer{Surface.mEnabled && !WorldLayer.mMaskTexturePath.empty()};
+        const Core::TStaticArray<const Core::FString*, 8> Paths{&mBaseColorTexturePath, &mNormalMapTexturePath, &mSpecularTexturePath, &mEmissiveTexturePath, &mReflectionTexturePath, Surface.mEnabled ? &Surface.mORMTexturePath : nullptr, UseLayer ? &WorldLayer.mMaskTexturePath : nullptr, UseLayer && !WorldLayer.mConstantColor ? &WorldLayer.mColorTexturePath : nullptr};
+        const Core::TStaticArray<CoreUObject::TObjectRef<Asset::UTexture2D>*, 8> Textures{&mBaseColorTexture, &mNormalMapTexture, &mSpecularTexture, &mEmissiveTexture, &mReflectionTexture, &mORMTexture, &mLayerMaskTexture, &mLayerColorTexture};
         Core::FString Error{};
         bool Complete{true};
 
@@ -478,7 +481,9 @@ namespace Asset {
         }};
 
         for (Index_t Slot{}; Slot < Paths.size(); ++Slot) {
-            ResolveSlot(Slot, *Paths[Slot], Slot == 1, *Textures[Slot]);
+            if (Paths[Slot] != nullptr) {
+                ResolveSlot(Slot, *Paths[Slot], Slot == 1 || Slot == 5 || Slot == 6, *Textures[Slot]);
+            }
         }
 
         for (Index_t Index{}; Index < mLandscapeLayers.size(); ++Index) {
@@ -601,6 +606,31 @@ namespace Asset {
             return false;
         }
 
+        Asset::UTexture2D* ORMTexture{};
+        if (mPhysicallyBasedSurface.mEnabled && !mPhysicallyBasedSurface.mORMTexturePath.empty()) {
+            ORMTexture = Assets.LoadNormalMap(Core::FilePath::FromUtf8(mPhysicallyBasedSurface.mORMTexturePath), Error);
+            if (ORMTexture == nullptr) {
+                return false;
+            }
+        }
+
+        Asset::UTexture2D* LayerMaskTexture{};
+        Asset::UTexture2D* LayerColorTexture{};
+        const auto& WorldLayer{mPhysicallyBasedSurface.mLayer};
+        if (mPhysicallyBasedSurface.mEnabled && !WorldLayer.mMaskTexturePath.empty()) {
+            LayerMaskTexture = Assets.LoadNormalMap(Core::FilePath::FromUtf8(WorldLayer.mMaskTexturePath), Error);
+            if (LayerMaskTexture == nullptr) {
+                return false;
+            }
+
+            if (!WorldLayer.mConstantColor && !WorldLayer.mColorTexturePath.empty()) {
+                LayerColorTexture = Assets.LoadTexture(Core::FilePath::FromUtf8(WorldLayer.mColorTexturePath), Error);
+                if (LayerColorTexture == nullptr) {
+                    return false;
+                }
+            }
+        }
+
         FLandscapeLayerTextures LandscapeTextures{};
         for (Index_t LayerIndex{}; LayerIndex < mLandscapeLayers.size(); ++LayerIndex) {
             const auto& Layer{mLandscapeLayers[LayerIndex]};
@@ -621,6 +651,9 @@ namespace Asset {
         mSpecularTexture = SpecularTexture;
         mEmissiveTexture = EmissiveTexture;
         mReflectionTexture = ReflectionTexture;
+        mORMTexture = ORMTexture;
+        mLayerMaskTexture = LayerMaskTexture;
+        mLayerColorTexture = LayerColorTexture;
         mConstantsDirty = true;
 
         mBaseColorTexture = BaseTexture;
@@ -683,7 +716,7 @@ namespace Asset {
                 return false;
             }
 
-            const Core::TStaticArray<Asset::UTexture2D*, 3> Textures{mSpecularTexture, mEmissiveTexture, mReflectionTexture};
+            const Core::TStaticArray<Asset::UTexture2D*, 6> Textures{mSpecularTexture, mEmissiveTexture, mReflectionTexture, mORMTexture, mLayerMaskTexture, mLayerColorTexture};
             for (auto* Texture : Textures) {
                 if (Texture != nullptr && !Texture->CreateResources(Device, RequestedTexturePixels)) {
                     return false;
@@ -699,7 +732,31 @@ namespace Asset {
             }
         }
 
-        const Core::TStaticArray<float, 28> Color{mBaseColor.x, mBaseColor.y, mBaseColor.z, mBaseColor.w, mSpecularStrength, mShininess, mNormalStrength, mReflectionStrength, mSpecularColor.x, mSpecularColor.y, mSpecularColor.z, mSpecularColor.w, mAmbientColor.x, mAmbientColor.y, mAmbientColor.z, mAmbientColor.w, mEmissiveColor.x, mEmissiveColor.y, mEmissiveColor.z, mEmissiveColor.w, mReflectionColor.x, mReflectionColor.y, mReflectionColor.z, mReflectionColor.w, mSpecularTexture != nullptr ? 1.0f : 0.0f, mEmissiveTexture != nullptr ? 1.0f : 0.0f, mReflectionTexture != nullptr ? 1.0f : 0.0f, 0.0f};
+        const float ORMStatus{mORMTexture != nullptr ? 1.0f : mPhysicallyBasedSurface.mORMTexturePath.empty() ? 0.0f : -1.0f};
+        const auto& Layer{mPhysicallyBasedSurface.mLayer};
+        float LayerColorSource{};
+        if (mLayerMaskTexture != nullptr) {
+            if (Layer.mConstantColor) {
+                LayerColorSource = 3.0f;
+            } else if (mLayerColorTexture != nullptr) {
+                LayerColorSource = 2.0f;
+            } else if (Layer.mColorTexturePath.empty()) {
+                LayerColorSource = 1.0f;
+            }
+        }
+
+        const Core::TStaticArray<float, 40> Color{
+            mBaseColor.x, mBaseColor.y, mBaseColor.z, mBaseColor.w,
+            mSpecularStrength, mShininess, mNormalStrength, mReflectionStrength,
+            mSpecularColor.x, mSpecularColor.y, mSpecularColor.z, mSpecularColor.w,
+            mAmbientColor.x, mAmbientColor.y, mAmbientColor.z, mAmbientColor.w,
+            mEmissiveColor.x, mEmissiveColor.y, mEmissiveColor.z, mEmissiveColor.w,
+            mReflectionColor.x, mReflectionColor.y, mReflectionColor.z, mReflectionColor.w,
+            mSpecularTexture != nullptr ? 1.0f : 0.0f, mEmissiveTexture != nullptr ? 1.0f : 0.0f, mReflectionTexture != nullptr ? 1.0f : 0.0f, ORMStatus,
+            mPhysicallyBasedSurface.mRoughness, mPhysicallyBasedSurface.mMetallic, mPhysicallyBasedSurface.mOcclusionStrength, mPhysicallyBasedSurface.mUVScale,
+            Layer.mColor.x, Layer.mColor.y, Layer.mColor.z, LayerColorSource,
+            Layer.mTilesPerMeter, Layer.mMaskStrength, static_cast<float>(Layer.mMaskChannel), Layer.mRoughnessScale,
+        };
 
         const bool Created{mConstantBuffer.IsCreated()};
         Core::FString Error{};
@@ -1034,6 +1091,66 @@ namespace Asset {
         ResolveDeferredTextures();
 
         return mReflectionTexture;
+    }
+
+    const Asset::FPhysicallyBasedSurface& Asset::UMaterial::GetPhysicallyBasedSurface() const {
+        return mPhysicallyBasedSurface;
+    }
+
+    bool Asset::UMaterial::SetPhysicallyBasedSurface(Asset::FPhysicallyBasedSurface Surface) {
+        if (!std::isfinite(Surface.mRoughness) || Surface.mRoughness < 0.0f || Surface.mRoughness > 8.0f || !std::isfinite(Surface.mMetallic) || Surface.mMetallic < 0.0f || Surface.mMetallic > 8.0f || !std::isfinite(Surface.mOcclusionStrength) || Surface.mOcclusionStrength < 0.0f || Surface.mOcclusionStrength > 1.0f || !std::isfinite(Surface.mUVScale) || Surface.mUVScale <= 0.0f || (!Surface.mORMTexturePath.empty() && !IsContentPath(Surface.mORMTexturePath))) {
+            return false;
+        }
+
+        const auto& Layer{Surface.mLayer};
+        if (!Layer.mColor.IsFinite() || Layer.mColor.x < 0.0f || Layer.mColor.y < 0.0f || Layer.mColor.z < 0.0f || !std::isfinite(Layer.mRoughnessScale) || Layer.mRoughnessScale < 0.0f || Layer.mRoughnessScale > 8.0f || !std::isfinite(Layer.mTilesPerMeter) || Layer.mTilesPerMeter <= 0.0f || !std::isfinite(Layer.mMaskStrength) || Layer.mMaskStrength < 0.0f || Layer.mMaskChannel > 3 || (!Layer.mMaskTexturePath.empty() && !IsContentPath(Layer.mMaskTexturePath)) || (!Layer.mColorTexturePath.empty() && !IsContentPath(Layer.mColorTexturePath))) {
+            return false;
+        }
+
+        if (mPhysicallyBasedSurface == Surface) {
+            return true;
+        }
+
+        const auto& PreviousLayer{mPhysicallyBasedSurface.mLayer};
+        const bool ModeChanged{mPhysicallyBasedSurface.mEnabled != Surface.mEnabled};
+        const bool ORMChanged{ModeChanged || mPhysicallyBasedSurface.mORMTexturePath != Surface.mORMTexturePath};
+        const bool LayerMaskChanged{ModeChanged || PreviousLayer.mMaskTexturePath != Layer.mMaskTexturePath};
+        const bool LayerColorChanged{LayerMaskChanged || PreviousLayer.mColorTexturePath != Layer.mColorTexturePath || PreviousLayer.mConstantColor != Layer.mConstantColor};
+        if (ORMChanged || LayerMaskChanged || LayerColorChanged) {
+            if (ORMChanged) {
+                mORMTexture = nullptr;
+            }
+            if (LayerMaskChanged) {
+                mLayerMaskTexture = nullptr;
+            }
+            if (LayerColorChanged) {
+                mLayerColorTexture = nullptr;
+            }
+            InvalidateTextureResolution();
+        }
+
+        mPhysicallyBasedSurface = std::move(Surface);
+        mConstantsDirty = true;
+
+        return true;
+    }
+
+    Asset::UTexture2D* Asset::UMaterial::GetORMTexture() const {
+        ResolveDeferredTextures();
+
+        return mORMTexture;
+    }
+
+    Asset::UTexture2D* Asset::UMaterial::GetLayerMaskTexture() const {
+        ResolveDeferredTextures();
+
+        return mLayerMaskTexture;
+    }
+
+    Asset::UTexture2D* Asset::UMaterial::GetLayerColorTexture() const {
+        ResolveDeferredTextures();
+
+        return mLayerColorTexture;
     }
 
 }

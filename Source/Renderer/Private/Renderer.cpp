@@ -1851,6 +1851,7 @@ namespace Renderer {
             return FindMaterialPipeline(Material, Mode, FactoryType, ReceiveShadows, Cloth, LandscapeHoles, Error);
         }
 
+        const auto& Surface{Material.GetPhysicallyBasedSurface()};
         const FPipelineLookupKey Key{
             &Material,
             Material.GetShader().Get(),
@@ -1858,7 +1859,7 @@ namespace Renderer {
             static_cast<Uint8>(Mode),
             static_cast<Uint8>(FactoryType),
             static_cast<Uint8>(Material.GetBlendMode()),
-            static_cast<Uint8>((ReceiveShadows ? 1u : 0u) | (Cloth ? 2u : 0u) | (LandscapeHoles ? 4u : 0u) | (Material.IsTwoSided() ? 8u : 0u)),
+            static_cast<Uint8>((ReceiveShadows ? 1u : 0u) | (Cloth ? 2u : 0u) | (LandscapeHoles ? 4u : 0u) | (Material.IsTwoSided() ? 8u : 0u) | (Surface.mEnabled ? 16u : 0u) | (!Surface.mLayer.mMaskTexturePath.empty() ? 32u : 0u) | (Surface.mEnabled && !Material.GetReflectionTexturePath().empty() ? 64u : 0u)),
         };
 
         if (const auto Existing{mPipelineLookup.find(Key)}; Existing != mPipelineLookup.end()) {
@@ -1918,6 +1919,9 @@ namespace Renderer {
         const Engine::EViewMode PixelMode{Unlit ? Engine::EViewMode::Unlit : Mode == Engine::EViewMode::Lit_Gouraud || Mode == Engine::EViewMode::Lit_Lambert || Mode == Engine::EViewMode::WorldNormal ? Mode : Engine::EViewMode::Lit_Phong};
         const bool Shadowed{ReceiveShadows && !Unlit && (Mode == Engine::EViewMode::Lit_Lambert || Mode == Engine::EViewMode::Lit_Phong)};
         const bool NormalMap{!Graph && Material.GetNormalMapTexture() != nullptr};
+        const bool PhysicallyBased{!Graph && Material.GetPhysicallyBasedSurface().mEnabled};
+        const bool WorldAlignedLayer{PhysicallyBased && !Material.GetPhysicallyBasedSurface().mLayer.mMaskTexturePath.empty()};
+        const bool EnvironmentReflection{PhysicallyBased && !Material.GetReflectionTexturePath().empty()};
         const bool Translucent{Material.GetBlendMode() != Asset::EBlendMode::Opaque};
         const bool OverridePixel{!Graph && (Mode == Engine::EViewMode::Unlit || Mode == Engine::EViewMode::WorldNormal)};
         const Renderer::EMeshPass Pass{Translucent ? Renderer::EMeshPass::TranslucencyMeshPass : Renderer::EMeshPass::OpaqueMeshPass};
@@ -1938,7 +1942,7 @@ namespace Renderer {
             (NormalMap ? "|NormalMap" : "|VertexNormal") + "|" + VertexFactory.GetSurfaceShader() +
             (Cloth ? "|Cloth" : "") + (Shadowed ? "|Shadowed" : "|Unshadowed") +
             (Translucent ? "|Translucent" : "|Opaque") + (LandscapeHoles ? "|LandscapeHoles" : "") +
-            (LandscapeSplat ? "|LandscapeSplat" : ""),
+            (LandscapeSplat ? "|LandscapeSplat" : "") + (PhysicallyBased ? "|PhysicallyBased" : "") + (WorldAlignedLayer ? "|WorldAlignedLayer" : "") + (EnvironmentReflection ? "|EnvironmentReflection" : ""),
         };
         const auto Existing{mMaterialPipelines.find(Key)};
 
@@ -2025,6 +2029,18 @@ namespace Renderer {
 
         if (NormalMap) {
             PixelDescription.mMacros.push_back({"HAS_NORMAL_MAP", "1"});
+        }
+
+        if (PhysicallyBased) {
+            PixelDescription.mMacros.push_back({"MACAW_PHYSICALLY_BASED", "1"});
+        }
+
+        if (WorldAlignedLayer) {
+            PixelDescription.mMacros.push_back({"MACAW_WORLD_ALIGNED_LAYER", "1"});
+        }
+
+        if (EnvironmentReflection) {
+            PixelDescription.mMacros.push_back({"MACAW_PBR_REFLECTION_TEXTURE", "1"});
         }
 
         if (Shadowed) {
@@ -2922,8 +2938,13 @@ namespace Renderer {
                 mContext->VSSetShaderResources(1, 1, &NormalResource);
                 mContext->PSSetShaderResources(1, 1, &NormalResource);
 
-                const Core::TStaticArray<Asset::UTexture2D*, 3> LightingTextures{Command.mMaterial->GetSpecularTexture(), Command.mMaterial->GetEmissiveTexture(), Command.mMaterial->GetReflectionTexture()};
-                const Core::TStaticArray<ID3D11ShaderResourceView*, 3> LightingResources{LightingTextures[0] != nullptr ? LightingTextures[0]->GetShaderResourceView() : nullptr, LightingTextures[1] != nullptr ? LightingTextures[1]->GetShaderResourceView() : nullptr, LightingTextures[2] != nullptr ? LightingTextures[2]->GetShaderResourceView() : nullptr};
+                const Core::TStaticArray<Asset::UTexture2D*, 6> LightingTextures{Command.mMaterial->GetSpecularTexture(), Command.mMaterial->GetEmissiveTexture(), Command.mMaterial->GetReflectionTexture(), Command.mMaterial->GetORMTexture(), Command.mMaterial->GetLayerMaskTexture(), Command.mMaterial->GetLayerColorTexture()};
+                Core::TStaticArray<ID3D11ShaderResourceView*, 6> LightingResources{};
+                for (Index_t Slot{}; Slot < LightingResources.size(); ++Slot) {
+                    if (LightingTextures[Slot] != nullptr) {
+                        LightingResources[Slot] = LightingTextures[Slot]->GetShaderResourceView();
+                    }
+                }
 
                 mContext->PSSetShaderResources(7, static_cast<UINT>(LightingResources.size()), LightingResources.data());
 
@@ -3082,7 +3103,7 @@ namespace Renderer {
             mContext->VSSetShaderResources(1, 1, &Empty);
             mContext->PSSetShaderResources(1, 1, &Empty);
 
-            const Core::TStaticArray<ID3D11ShaderResourceView*, 3> EmptyLightingResources{};
+            const Core::TStaticArray<ID3D11ShaderResourceView*, 6> EmptyLightingResources{};
 
             mContext->PSSetShaderResources(7, static_cast<UINT>(EmptyLightingResources.size()), EmptyLightingResources.data());
         }

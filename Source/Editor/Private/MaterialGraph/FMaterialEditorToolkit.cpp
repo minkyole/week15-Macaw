@@ -664,12 +664,94 @@ void FMaterialEditorToolkit::DrawDetails() {
         mMaterialDirty = true;
     }
 
-    if (ImGui::SliderFloat("Shininess", &Shininess, 1.0f, 1024.0f, "%.1f", ImGuiSliderFlags_Logarithmic) && mEditingMaterial->SetShininess(Shininess)) {
+    if (!mEditingMaterial->GetPhysicallyBasedSurface().mEnabled && ImGui::SliderFloat("Shininess", &Shininess, 1.0f, 1024.0f, "%.1f", ImGuiSliderFlags_Logarithmic) && mEditingMaterial->SetShininess(Shininess)) {
         mMaterialDirty = true;
     }
 
     if (ImGui::SliderFloat("Normal Strength", &NormalStrength, 0.0f, 8.0f) && mEditingMaterial->SetNormalStrength(NormalStrength)) {
         mMaterialDirty = true;
+    }
+
+    auto Surface{mEditingMaterial->GetPhysicallyBasedSurface()};
+    ImGui::TextUnformatted("Physically Based");
+    ImGui::SameLine();
+    bool SurfaceChanged{ImGui::Checkbox("##PhysicallyBasedSurface", &Surface.mEnabled)};
+    bool TextureChanged{};
+    if (Surface.mEnabled) {
+        ImGui::TextUnformatted("ORM Texture");
+        ImGui::SameLine();
+        TextureChanged = mAssetPicker.Draw(*mAssetCatalog, *mThumbnails, "ORM Texture", Surface.mORMTexturePath, Asset::EAssetType::Texture, {}, "None", "Inherited", false);
+        const bool HasORM{!Surface.mORMTexturePath.empty()};
+        ImGui::TextUnformatted(HasORM ? "Roughness Scale" : "Roughness");
+        ImGui::SameLine();
+        SurfaceChanged |= ImGui::DragFloat("##SurfaceRoughness", &Surface.mRoughness, 0.01f, 0.0f, HasORM ? 8.0f : 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::TextUnformatted(HasORM ? "Metallic Scale" : "Metallic");
+        ImGui::SameLine();
+        SurfaceChanged |= ImGui::DragFloat("##SurfaceMetallic", &Surface.mMetallic, 0.01f, 0.0f, HasORM ? 8.0f : 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+        if (HasORM) {
+            ImGui::TextUnformatted("Occlusion Strength");
+            ImGui::SameLine();
+            SurfaceChanged |= ImGui::SliderFloat("##SurfaceOcclusion", &Surface.mOcclusionStrength, 0.0f, 1.0f);
+        }
+        ImGui::TextUnformatted("UV Scale");
+        ImGui::SameLine();
+        SurfaceChanged |= ImGui::DragFloat("##SurfaceUVScale", &Surface.mUVScale, 0.01f, 0.001f, 1024.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+
+        if (ImGui::TreeNode("World Aligned Layer")) {
+            auto& Layer{Surface.mLayer};
+            ImGui::TextUnformatted("Mask Texture");
+            ImGui::SameLine();
+            TextureChanged |= mAssetPicker.Draw(*mAssetCatalog, *mThumbnails, "Layer Mask Texture", Layer.mMaskTexturePath, Asset::EAssetType::Texture, {}, "None", "Inherited", false);
+            if (!Layer.mMaskTexturePath.empty()) {
+                int Channel{static_cast<int>(Layer.mMaskChannel)};
+                ImGui::TextUnformatted("Mask Channel");
+                ImGui::SameLine();
+                if (ImGui::Combo("##LayerMaskChannel", &Channel, "Red\0Green\0Blue\0Alpha\0")) {
+                    Layer.mMaskChannel = static_cast<Uint32>(Channel);
+                    SurfaceChanged = true;
+                }
+
+                ImGui::TextUnformatted("Tiles per Meter");
+                ImGui::SameLine();
+                SurfaceChanged |= ImGui::DragFloat("##LayerTiles", &Layer.mTilesPerMeter, 0.01f, 0.001f, 1024.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::TextUnformatted("Mask Strength");
+                ImGui::SameLine();
+                SurfaceChanged |= ImGui::DragFloat("##LayerMaskStrength", &Layer.mMaskStrength, 0.01f, 0.0f, 32.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::TextUnformatted("Constant Color");
+                ImGui::SameLine();
+                SurfaceChanged |= ImGui::Checkbox("##LayerConstantColor", &Layer.mConstantColor);
+                if (!Layer.mConstantColor) {
+                    ImGui::TextUnformatted("Layer Texture");
+                    ImGui::SameLine();
+                    TextureChanged |= mAssetPicker.Draw(*mAssetCatalog, *mThumbnails, "Layer Color Texture", Layer.mColorTexturePath, Asset::EAssetType::Texture, {}, "Base Color Texture", "Inherited", false);
+                }
+
+                auto LayerColor{Layer.mColor.ToArray()};
+                ImGui::TextUnformatted(Layer.mConstantColor ? "Layer Color" : "Layer Tint");
+                ImGui::SameLine();
+                if (ImGui::ColorEdit3("##LayerColor", LayerColor.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
+                    Layer.mColor = {LayerColor[0], LayerColor[1], LayerColor[2], 1.0f};
+                    SurfaceChanged = true;
+                }
+
+                ImGui::TextUnformatted("Layer Roughness Scale");
+                ImGui::SameLine();
+                SurfaceChanged |= ImGui::DragFloat("##LayerRoughnessScale", &Layer.mRoughnessScale, 0.01f, 0.0f, 8.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            }
+            ImGui::TreePop();
+        }
+    }
+
+    if (TextureChanged || SurfaceChanged) {
+        const auto Previous{mEditingMaterial->GetPhysicallyBasedSurface()};
+        const bool Resolve{TextureChanged || Previous.mEnabled != Surface.mEnabled || Previous.mLayer.mConstantColor != Surface.mLayer.mConstantColor};
+        if (mEditingMaterial->SetPhysicallyBasedSurface(std::move(Surface)) && (!Resolve || mEditingMaterial->ResolveTexture(*mContext->GetProject()->GetAssets(), mMaterialError))) {
+            mMaterialDirty = true;
+        } else {
+            mEditingMaterial->SetPhysicallyBasedSurface(Previous);
+            Core::FString RestoreError{};
+            mEditingMaterial->ResolveTexture(*mContext->GetProject()->GetAssets(), RestoreError);
+        }
     }
 
     DrawLandscapeLayerDetails();

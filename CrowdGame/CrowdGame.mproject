@@ -4,6 +4,7 @@
     "StartupScene": "Maps/WesternDesertTown.masset",
     "MultiplayerStartupScene": "Maps/WesternDesertTown.masset",
     "MultiplayerLobbyScene": "Maps/Lobby.masset",
+    "MultiplayerServerDirectoryUrl": "https://wewe231223.github.io/crowdgame-server/server.json",
     "DefaultPlayerCharacter": {
         "SkeletalMesh": "Characters/Ch38_nonPBR/Ch38_nonPBR.masset",
         "Skeleton": "Characters/Ch38_nonPBR/Ch38_nonPBR_Skeleton.masset",

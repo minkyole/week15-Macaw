@@ -419,6 +419,10 @@ namespace Asset {
         return Lod < mLods.size() ? std::span<const Asset::FStaticMeshLodSection>{mLods[Lod].mSections} : std::span<const Asset::FStaticMeshLodSection>{};
     }
 
+    Core::FRevision Asset::UStaticMesh::GetLodLayoutRevision() const {
+        return mLodLayoutRevision;
+    }
+
     /**
      * @brief 단순화로 LOD를 만들지 정합니다.
      */
@@ -680,6 +684,7 @@ namespace Asset {
         mIndexBuffer = std::move(IndexBuffer);
         mGpuVertexSources = std::move(Sources);
         mLods = std::move(Lods);
+        mLodLayoutRevision = Core::FRevision::Next();
 
         return true;
     }
@@ -690,6 +695,7 @@ namespace Asset {
     void Asset::UStaticMesh::ReleaseResources() {
         mGpuVertexSources.clear();
         mLods.clear();
+        mLodLayoutRevision = {};
         mPositionBuffer.Reset();
         mTangentBuffer.Reset();
         mUVBuffer.Reset();

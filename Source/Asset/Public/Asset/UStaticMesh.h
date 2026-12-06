@@ -252,6 +252,7 @@ namespace Asset {
          */
         Core::TStaticArray<Uint32, 2> GetLodSubMeshRange(Index_t Lod, Index_t SubMeshIndex) const;
         std::span<const Asset::FStaticMeshLodSection> GetLodSections(Index_t Lod) const;
+        Core::FRevision GetLodLayoutRevision() const;
 
         /**
          * @brief 단순화로 LOD를 만들지 정합니다. 지형처럼 자체 LOD가 있는 메시는 끕니다.
@@ -414,6 +415,7 @@ namespace Asset {
          * @brief GPU 인덱스 버퍼에 들어 있는 LOD이며 0번이 원본입니다.
          */
         Core::TArray<FMeshLod> mLods{};
+        Core::FRevision mLodLayoutRevision{};
 
         /**
          * @brief 단순화할 때 비교할 CPU 정점별 본 영향입니다.

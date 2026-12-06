@@ -24,6 +24,8 @@ namespace Asset {
         constexpr Uint32 GraphParameterIdVersion{9};
         constexpr Uint32 TextureParameterGraphVersion{10};
         constexpr Uint32 NormalOutputGraphVersion{11};
+        constexpr Uint32 PhysicallyBasedSurfaceVersion{12};
+        constexpr Uint32 WorldAlignedLayerVersion{13};
 
         void SerializeInput(Serialization::FMemoryArchive& Archive, Asset::FMaterialExpressionInput& Input) {
             Archive.Serialize("Expression", Input.mExpression);
@@ -148,6 +150,7 @@ namespace Asset {
 		  mNormalStrength{Material.GetNormalStrength()},
 		  mTwoSided{Material.IsTwoSided()},
 		  mBlendMode{Material.GetBlendMode()},
+		  mPhysicallyBasedSurface{Material.GetPhysicallyBasedSurface()},
 		  mLandscapeLayers{Material.GetLandscapeLayers()},
 		  mMaterialGraph{Material.GetMaterialGraph()} {
     }
@@ -163,11 +166,13 @@ namespace Asset {
             } else if (std::ranges::find(mMaterialGraph->mExpressions, Asset::EMaterialExpression::TextureObjectParameter, &Asset::FMaterialExpression::mType) != mMaterialGraph->mExpressions.end()) {
                 Version = TextureParameterGraphVersion;
             }
+        } else if (!Archive.IsLoading() && mPhysicallyBasedSurface != Asset::FPhysicallyBasedSurface{}) {
+            Version = mPhysicallyBasedSurface.mLayer == Asset::FWorldAlignedMaterialLayer{} ? PhysicallyBasedSurfaceVersion : WorldAlignedLayerVersion;
         }
 
         Archive.Serialize("Version", Version);
 
-        if (Archive.HasError() || Version < 1 || Version > NormalOutputGraphVersion) {
+        if (Archive.HasError() || Version < 1 || Version > WorldAlignedLayerVersion) {
             Archive.SetError("Unsupported material asset version");
 
             return;
@@ -193,6 +198,9 @@ namespace Asset {
         } else if (HasLandscapeSection) {
             HasGraph = !Archive.IsLoading() && mMaterialGraph.has_value();
             Archive.Serialize("HasGraph", HasGraph);
+            if (Version >= PhysicallyBasedSurfaceVersion && HasGraph) {
+                Archive.SetError("Invalid physically based material format");
+            }
         }
 
         if (Archive.HasError()) {
@@ -211,6 +219,27 @@ namespace Asset {
             SerializeGraph(Archive, *mMaterialGraph, GraphVersion);
         } else {
             SerializeShaderSettings(Archive, Version);
+        }
+
+        if (Version >= PhysicallyBasedSurfaceVersion && !Archive.HasError()) {
+            Archive.Serialize("PhysicallyBased", mPhysicallyBasedSurface.mEnabled);
+            Archive.Serialize("Roughness", mPhysicallyBasedSurface.mRoughness);
+            Archive.Serialize("Metallic", mPhysicallyBasedSurface.mMetallic);
+            Archive.Serialize("OcclusionStrength", mPhysicallyBasedSurface.mOcclusionStrength);
+            Archive.Serialize("UVScale", mPhysicallyBasedSurface.mUVScale);
+            Archive.Serialize("ORMTexture", mPhysicallyBasedSurface.mORMTexturePath);
+        }
+
+        if (Version >= WorldAlignedLayerVersion && !Archive.HasError()) {
+            auto& Layer{mPhysicallyBasedSurface.mLayer};
+            Archive.Serialize("LayerColor", Layer.mColor);
+            Archive.Serialize("LayerRoughnessScale", Layer.mRoughnessScale);
+            Archive.Serialize("LayerTilesPerMeter", Layer.mTilesPerMeter);
+            Archive.Serialize("LayerMaskStrength", Layer.mMaskStrength);
+            Archive.Serialize("LayerMaskChannel", Layer.mMaskChannel);
+            Archive.Serialize("LayerConstantColor", Layer.mConstantColor);
+            Archive.Serialize("LayerMaskTexture", Layer.mMaskTexturePath);
+            Archive.Serialize("LayerColorTexture", Layer.mColorTexturePath);
         }
 
         if (!Archive.HasError() && HasLandscapeSection) {
@@ -325,7 +354,7 @@ namespace Asset {
             return false;
         }
 
-        if (!Material.SetName(mName) || !Material.SetShader(Shader) || !Material.SetBaseColor(mBaseColor) || !Material.SetBlendMode(mBlendMode) || !Material.SetBaseColorTexturePath(mBaseColorTexturePath) || !Material.SetNormalMapTexturePath(mNormalMapTexturePath) || !Material.SetSpecularStrength(mSpecularStrength) || !Material.SetShininess(mShininess) || !Material.SetNormalStrength(mNormalStrength) || !Material.SetTwoSided(mTwoSided) || !Material.SetSpecularColor(mSpecularColor) || !Material.SetAmbientColor(mAmbientColor) || !Material.SetEmissiveColor(mEmissiveColor) || !Material.SetReflectionColor(mReflectionColor) || !Material.SetReflectionStrength(mReflectionStrength) || !Material.SetSpecularTexturePath(mSpecularTexturePath) || !Material.SetEmissiveTexturePath(mEmissiveTexturePath) || !Material.SetReflectionTexturePath(mReflectionTexturePath)) {
+        if (!Material.SetName(mName) || !Material.SetShader(Shader) || !Material.SetBaseColor(mBaseColor) || !Material.SetBlendMode(mBlendMode) || !Material.SetBaseColorTexturePath(mBaseColorTexturePath) || !Material.SetNormalMapTexturePath(mNormalMapTexturePath) || !Material.SetSpecularStrength(mSpecularStrength) || !Material.SetShininess(mShininess) || !Material.SetNormalStrength(mNormalStrength) || !Material.SetTwoSided(mTwoSided) || !Material.SetSpecularColor(mSpecularColor) || !Material.SetAmbientColor(mAmbientColor) || !Material.SetEmissiveColor(mEmissiveColor) || !Material.SetReflectionColor(mReflectionColor) || !Material.SetReflectionStrength(mReflectionStrength) || !Material.SetSpecularTexturePath(mSpecularTexturePath) || !Material.SetEmissiveTexturePath(mEmissiveTexturePath) || !Material.SetReflectionTexturePath(mReflectionTexturePath) || !Material.SetPhysicallyBasedSurface(mPhysicallyBasedSurface)) {
             Error = "Invalid material asset settings";
 
             return false;
@@ -359,7 +388,7 @@ namespace Asset {
             return mMaterialGraph->Build(Program, Error, ErrorExpression);
         }
 
-        for (const Core::FString* Reference : {&mLegacyShaderPath, &mBaseColorTexturePath, &mNormalMapTexturePath, &mSpecularTexturePath, &mEmissiveTexturePath, &mReflectionTexturePath}) {
+        for (const Core::FString* Reference : {&mLegacyShaderPath, &mBaseColorTexturePath, &mNormalMapTexturePath, &mSpecularTexturePath, &mEmissiveTexturePath, &mReflectionTexturePath, &mPhysicallyBasedSurface.mORMTexturePath, &mPhysicallyBasedSurface.mLayer.mMaskTexturePath, &mPhysicallyBasedSurface.mLayer.mColorTexturePath}) {
             if (!Reference->empty() && Assets.ResolvePath(Core::FilePath::FromUtf8(*Reference), Error).empty()) {
                 return false;
             }

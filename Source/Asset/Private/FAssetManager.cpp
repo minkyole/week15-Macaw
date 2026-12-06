@@ -1911,7 +1911,7 @@ namespace Asset {
                 return;
             }
 
-            const bool IsMaterialPath{Type == Asset::EAssetType::Material && (Name == "Shader" || Name == "BaseColorTexture" || Name == "NormalMap" || Name == "SpecularTexture" || Name == "EmissiveTexture" || Name == "ReflectionTexture")};
+            const bool IsMaterialPath{Type == Asset::EAssetType::Material && (Name == "Shader" || Name == "BaseColorTexture" || Name == "NormalMap" || Name == "SpecularTexture" || Name == "EmissiveTexture" || Name == "ReflectionTexture" || Name == "ORMTexture" || Name == "LayerMaskTexture" || Name == "LayerColorTexture")};
             const bool IsMeshPath{(Type == Asset::EAssetType::Mesh || Type == Asset::EAssetType::SkeletalMesh) && (Name == "Material" || Name == "PhysicsAsset" || Name == "PhysicsAssetPath")};
             const bool IsShaderPath{Type == Asset::EAssetType::Shader && Name == "Source"};
             auto Replacement{Remap(Value, IsMaterialPath || IsMeshPath || IsShaderPath || IsTextureOverride)};
@@ -4464,6 +4464,7 @@ namespace Asset {
         Target.SetSpecularTexturePath(Source.GetSpecularTexturePath());
         Target.SetEmissiveTexturePath(Source.GetEmissiveTexturePath());
         Target.SetReflectionTexturePath(Source.GetReflectionTexturePath());
+        Target.SetPhysicallyBasedSurface(Source.GetPhysicallyBasedSurface());
 
         return Source.GetMaterialGraph() || (Target.ResolveShader(*this, Error) && Target.ResolveTexture(*this, Error));
     }

@@ -5,8 +5,8 @@
 #include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/UCharacterMovementComponent.h"
 #include "Engine/FPrimitiveDrawInterface.h"
+#include "Engine/Navigation/ARecastNavMesh.h"
 #include "Engine/Navigation/UNavigationSystem.h"
-#include "Engine/ULevel.h"
 #include "Engine/UWorld.h"
 
 #include <algorithm>
@@ -24,8 +24,8 @@ namespace Engine {
 		constexpr float ProgressDistance{0.025f};
 		constexpr float BlockedTime{1.0f};
 		constexpr float AvoidanceBlockedTime{2.5f};
-		constexpr float AvoidanceFlipDelay{0.6f};
-		constexpr float AvoidanceFlipCooldown{1.5f};
+		constexpr float SideProbeDistance{0.85f};
+		constexpr float SteeringProbeDistance{0.35f};
 		constexpr float AvoidanceDetectPadding{1.15f};
 		constexpr float AvoidanceSeparationPadding{0.35f};
 		constexpr float AvoidanceCorridorPadding{0.45f};
@@ -34,6 +34,12 @@ namespace Engine {
 		struct FAvoidanceSteering {
 			FVector mAvoidance{};
 			float mForwardSuppression{};
+			const Engine::AActor* mBlocker{};
+			float mBlockerDistance{};
+			float mBlockerLateral{};
+			float mCombinedRadius{};
+			float mSideWeight{};
+			bool mHeadOn{};
 			bool mHasNearbyCharacter{};
 		};
 
@@ -60,107 +66,102 @@ namespace Engine {
 		}
 
 		// 주변 NPC/캐릭터 캡슐을 감지해 우측 통행 기반 접선 우회와 근접 분리 벡터를 계산한다.
-		FAvoidanceSteering ComputeAvoidanceSteering(const UWorld& World, const AActor& SelfActor,
-			const UCapsuleComponent& SelfCapsule, const FVector& FeetLocation, const FVector& GoalDir,
-			float DistanceToGoal, bool IsFinalPoint, float AvoidanceSide, bool ForcePreferredSide) {
+		FAvoidanceSteering ComputeAvoidanceSteering(std::span<UCapsuleComponent* const> Capsules, const AActor& SelfActor, const UCapsuleComponent& SelfCapsule, const FVector& FeetLocation, const FVector& GoalDir, float DistanceToGoal, bool IsFinalPoint) {
 			FAvoidanceSteering Result{};
 			const float SelfRadius{std::max(SelfCapsule.GetScaledCapsuleRadius().GetBase(), MinCapsuleRadius)};
-			const float SelfHalfHeight{SelfCapsule.GetScaledCapsuleHalfHeight().GetBase()};
-			const FVector Right{GoalDir.y, -GoalDir.x, 0.0f};
+			const float SelfTop{FeetLocation.z + 2.0f * SelfCapsule.GetScaledCapsuleHalfHeight().GetBase()};
+			const FVector Right{-GoalDir.y, GoalDir.x, 0.0f};
 
 			// 최종 목적지 바로 앞에서는 과도한 회피로 목적지를 맴돌지 않도록 가중치를 낮춘다.
-			const float GoalWeight{IsFinalPoint && DistanceToGoal < AcceptanceRadius * 3.0f
-				? std::clamp((DistanceToGoal - AcceptanceRadius) / (AcceptanceRadius * 2.0f), 0.2f, 1.0f)
-				: 1.0f};
+			const float GoalWeight{IsFinalPoint && DistanceToGoal < AcceptanceRadius * 3.0f ? std::clamp((DistanceToGoal - AcceptanceRadius) / (AcceptanceRadius * 2.0f), 0.2f, 1.0f) : 1.0f};
 
-			for (const auto* Level : World.GetActiveLevels()) {
-				if (Level == nullptr) {
+			for (const UCapsuleComponent* OtherCapsule : Capsules) {
+				const AActor* OtherActor{OtherCapsule->GetOwner()};
+				if (OtherActor == nullptr || OtherActor == &SelfActor || OtherActor->IsPendingDestroy() || OtherCapsule->GetCollisionEnabled() == PhysicsRuntime::ECollisionEnabled::NoCollision || (OtherCapsule != OtherActor->GetRootComponent() && OtherCapsule != FindCapsule(*OtherActor))) {
 					continue;
 				}
-				for (const auto& OtherActorPtr : Level->GetActors()) {
-					const AActor* OtherActor{OtherActorPtr.get()};
-					if (OtherActor == nullptr || OtherActor == &SelfActor || OtherActor->IsPendingDestroy()) {
-						continue;
-					}
 
-					const UCapsuleComponent* OtherCapsule{FindCapsule(*OtherActor)};
-					if (OtherCapsule == nullptr
-						|| OtherCapsule->GetCollisionEnabled() == PhysicsRuntime::ECollisionEnabled::NoCollision) {
-						continue;
-					}
+				const FVector OtherFeet{GetFeetLocation(*OtherCapsule)};
+				const float CombinedRadius{SelfRadius + std::max(OtherCapsule->GetScaledCapsuleRadius().GetBase(), MinCapsuleRadius)};
+				const float DetectRange{CombinedRadius + AvoidanceDetectPadding};
+				const FVector ToOther{OtherFeet.x - FeetLocation.x, OtherFeet.y - FeetLocation.y, 0.0f};
+				const float DistanceSquared{ToOther.LengthSquared()};
+				if (DistanceSquared >= DetectRange * DetectRange || OtherFeet.z > SelfTop || OtherFeet.z + 2.0f * OtherCapsule->GetScaledCapsuleHalfHeight().GetBase() < FeetLocation.z) {
+					continue;
+				}
 
-					const FVector OtherFeet{GetFeetLocation(*OtherCapsule)};
-					const float OtherHalfHeight{OtherCapsule->GetScaledCapsuleHalfHeight().GetBase()};
-					if (std::abs(OtherFeet.z - FeetLocation.z) > SelfHalfHeight + OtherHalfHeight) {
-						continue;
-					}
+				const float Distance{std::sqrt(DistanceSquared)};
+				const float ForwardDistance{ToOther.Dot(GoalDir)};
+				const float LateralOffset{ToOther.Dot(Right)};
+				const float SeparationRange{CombinedRadius + AvoidanceSeparationPadding};
+				const float CorridorWidth{CombinedRadius + AvoidanceCorridorPadding};
+				const bool BlockingForward{ForwardDistance > 0.0f && std::abs(LateralOffset) < CorridorWidth};
+				const bool InSeparationRange{Distance < SeparationRange};
+				if (!InSeparationRange && !BlockingForward) {
+					continue;
+				}
 
-					const float OtherRadius{std::max(OtherCapsule->GetScaledCapsuleRadius().GetBase(), MinCapsuleRadius)};
-					const float CombinedRadius{SelfRadius + OtherRadius};
-					const float DetectRange{CombinedRadius + AvoidanceDetectPadding};
+				Result.mHasNearbyCharacter = true;
+				if (InSeparationRange) {
+					const FVector AwayDirection{Distance > 0.001f ? -ToOther / Distance : Right};
+					Result.mAvoidance += AwayDirection * ((SeparationRange - Distance) / SeparationRange * 1.35f);
+				}
 
-					const FVector ToOther{OtherFeet.x - FeetLocation.x, OtherFeet.y - FeetLocation.y, 0.0f};
-					const float DistSq{ToOther.LengthSquared()};
-					if (DistSq >= DetectRange * DetectRange) {
-						continue;
-					}
+				if (!BlockingForward) {
+					continue;
+				}
 
-					const float Dist{std::sqrt(DistSq)};
-					const FVector ToOtherDir{Dist > 0.001f ? (ToOther / Dist) : Right};
-					const float ForwardDist{ToOther.Dot(GoalDir)};
-					const float LateralOffset{ToOther.Dot(Right)};
-					const float SeparationRange{CombinedRadius + AvoidanceSeparationPadding};
-					const float CorridorWidth{CombinedRadius + AvoidanceCorridorPadding};
-
-					const bool InSeparationRange{Dist < SeparationRange};
-					const bool BlockingForward{ForwardDist > -CombinedRadius * 0.5f && std::abs(LateralOffset) < CorridorWidth};
-					if (!InSeparationRange && !BlockingForward) {
-						continue;
-					}
-
-					Result.mHasNearbyCharacter = true;
-
-					// 마주 오는 상대인지 확인해 정면 교착 시 서로 일관된 방향(우측 통행)으로 비키게 한다.
+				const float Urgency{(1.0f - Distance / DetectRange) * (1.0f - std::abs(LateralOffset) / CorridorWidth)};
+				if (Urgency > Result.mSideWeight) {
 					const auto* OtherMovement{FindCharacterMovement(*OtherActor)};
-					FVector OtherVelocity{};
-					if (OtherMovement != nullptr) {
-						const FVector Vel{OtherMovement->GetVelocity()};
-						OtherVelocity = {Vel.x, Vel.y, 0.0f};
-					}
-					const bool ApproachingHeadOn{OtherVelocity.Dot(GoalDir) < -0.25f};
+					Result.mBlocker = OtherActor;
+					Result.mSideWeight = Urgency;
+					Result.mBlockerDistance = ForwardDistance;
+					Result.mBlockerLateral = LateralOffset;
+					Result.mCombinedRadius = CombinedRadius;
+					Result.mHeadOn = OtherMovement != nullptr && OtherMovement->GetVelocity().Dot(GoalDir) < -0.25f;
+				}
 
-					float PreferredSide{AvoidanceSide};
-					if (!ForcePreferredSide && !ApproachingHeadOn && std::abs(LateralOffset) > CombinedRadius * 0.35f) {
-						PreferredSide = LateralOffset > 0.0f ? -1.0f : 1.0f;
-					}
-					const FVector TangentDir{Right * PreferredSide};
-
-					if (InSeparationRange) {
-						const float SeparationStrength{(SeparationRange - Dist) / SeparationRange};
-						const FVector AwayDir{Dist > 0.001f ? -ToOtherDir : TangentDir};
-						Result.mAvoidance += AwayDir * (SeparationStrength * 1.6f);
-						if (ForwardDist > 0.0f) {
-							Result.mAvoidance += TangentDir * (SeparationStrength * 1.4f);
-						}
-					}
-
-					if (BlockingForward) {
-						const float DistanceFactor{1.0f - std::clamp(Dist / DetectRange, 0.0f, 1.0f)};
-						const float LateralFactor{1.0f - std::clamp(std::abs(LateralOffset) / CorridorWidth, 0.0f, 1.0f)};
-						const float Urgency{DistanceFactor * (0.35f + 0.65f * LateralFactor)};
-						Result.mAvoidance += TangentDir * (Urgency * 2.2f);
-
-						if (ForwardDist > 0.0f && Dist < CombinedRadius + 0.35f) {
-							const float BlockRatio{1.0f - std::clamp((Dist - CombinedRadius * 0.5f) / (CombinedRadius * 0.5f + 0.35f), 0.0f, 1.0f)};
-							Result.mForwardSuppression = std::max(Result.mForwardSuppression, BlockRatio * 0.85f);
-						}
-					}
+				if (std::abs(LateralOffset) < CombinedRadius + 0.04f) {
+					const float ForwardGap{std::max(0.0f, ForwardDistance - CombinedRadius)};
+					Result.mForwardSuppression = std::max(Result.mForwardSuppression, 1.0f - std::clamp(ForwardGap / 0.75f, 0.0f, 1.0f));
 				}
 			}
 
 			Result.mAvoidance *= GoalWeight;
-			Result.mForwardSuppression *= GoalWeight;
+			Result.mSideWeight *= GoalWeight * 2.4f;
 			return Result;
+		}
+
+		float GetSideRoom(const ARecastNavMesh* Nav, const FVector& FeetLocation, const FVector& Side) {
+			float Fraction{};
+			FVector Normal{};
+			if (Nav == nullptr || !Nav->TraceNavigation(FeetLocation, FeetLocation + Side * SideProbeDistance, HeightTolerance, Fraction, Normal)) {
+				return SideProbeDistance;
+			}
+
+			return Fraction * SideProbeDistance;
+		}
+
+		FVector ConstrainSteering(const ARecastNavMesh* Nav, const FVector& FeetLocation, const FVector& Steering) {
+			float Fraction{};
+			FVector Normal{};
+			if (Nav == nullptr || !Nav->TraceNavigation(FeetLocation, FeetLocation + Steering * SteeringProbeDistance, HeightTolerance, Fraction, Normal) || Fraction >= 1.0f) {
+				return Steering;
+			}
+
+			const FVector AcrossBoundary{Normal.x, Normal.y, 0.0f};
+			const FVector Slide{Steering - AcrossBoundary * Steering.Dot(AcrossBoundary)};
+			if (Slide.IsNearlyZero() || !Nav->TraceNavigation(FeetLocation, FeetLocation + Slide * SteeringProbeDistance, HeightTolerance, Fraction, Normal)) {
+				return {};
+			}
+
+			return Slide * Fraction;
+		}
+
+		float RequiredSideRoom(const FAvoidanceSteering& Avoidance, float Side) {
+			const float MissingClearance{Avoidance.mCombinedRadius + 0.06f + Avoidance.mBlockerLateral * Side};
+			return std::max(0.0f, MissingClearance * (Avoidance.mHeadOn ? 0.5f : 1.0f));
 		}
 	}
 
@@ -193,8 +194,7 @@ namespace Engine {
 		mBestDistance = std::numeric_limits<float>::infinity();
 		mTimeWithoutProgress = 0.0f;
 		mSmoothedAvoidance = {};
-		mAvoidanceSide = 1.0f;
-		mAvoidanceFlipTimer = 0.0f;
+		mAvoidanceSide = 0.0f;
 		return true;
 	}
 
@@ -226,10 +226,6 @@ namespace Engine {
 			return Engine::EPathFollowingStatus::Blocked;
 		}
 
-		if (mAvoidanceFlipTimer > 0.0f) {
-			mAvoidanceFlipTimer = std::max(0.0f, mAvoidanceFlipTimer - DeltaTime);
-		}
-
 		mMovingActor = CoreUObject::MakeObjectRef(Actor);
 		const FVector FeetLocation{GetFeetLocation(*Capsule)};
 		for (; mPointIndex < mPoints.size(); ++mPointIndex) {
@@ -245,18 +241,23 @@ namespace Engine {
 			}
 
 			FAvoidanceSteering Avoidance{};
-			const FVector GoalDir{Distance > 0.0001f ? (Direction / Distance) : FVector{}};
+			const FVector GoalDir{Distance > 0.0001f ? Direction / Distance : FVector{}};
 			if (Distance > 0.0001f) {
-				Avoidance = ComputeAvoidanceSteering(*World, *Actor, *Capsule, FeetLocation, GoalDir,
-					Distance, IsFinalPoint, mAvoidanceSide, mAvoidanceFlipTimer > 0.0f);
+				Avoidance = ComputeAvoidanceSteering(World->GetRegisteredCapsules(), *Actor, *Capsule, FeetLocation, GoalDir, Distance, IsFinalPoint);
 			}
 
+			const auto* Navigation{Avoidance.mHasNearbyCharacter || !mSmoothedAvoidance.IsNearlyZero() ? World->GetSubsystem<Engine::UNavigationSystem>() : nullptr};
+			const auto* Nav{Navigation != nullptr ? CoreUObject::Cast<Engine::ARecastNavMesh>(Navigation->GetDefaultNavData()) : nullptr};
+
 			// 회피로 인해 중간 웨이포인트 옆을 스쳐 지나갈 때 되돌아가지 않도록 통과 반경을 완화한다.
-			if (!IsFinalPoint && Avoidance.mHasNearbyCharacter && Distance <= AvoidanceCornerRadius
-				&& std::abs(Offset.z) <= HeightTolerance) {
-				mBestDistance = std::numeric_limits<float>::infinity();
-				mTimeWithoutProgress = 0.0f;
-				continue;
+			if (!IsFinalPoint && Avoidance.mHasNearbyCharacter && Distance <= AvoidanceCornerRadius && std::abs(Offset.z) <= HeightTolerance) {
+				float Fraction{};
+				FVector Normal{};
+				if (Nav != nullptr && Nav->TraceNavigation(FeetLocation, mPoints[mPointIndex + 1], HeightTolerance, Fraction, Normal) && Fraction >= 1.0f) {
+					mBestDistance = std::numeric_limits<float>::infinity();
+					mTimeWithoutProgress = 0.0f;
+					continue;
+				}
 			}
 
 			const float DistanceToPoint{Offset.Length()};
@@ -267,13 +268,29 @@ namespace Engine {
 				mTimeWithoutProgress += DeltaTime;
 			}
 
-			// 한쪽 우회 방향이 벽 등에 막혔을 때 반대쪽 우회를 시도한다.
-			if (Avoidance.mHasNearbyCharacter && mTimeWithoutProgress >= AvoidanceFlipDelay
-				&& mAvoidanceFlipTimer <= 0.0f && Distance > 0.0001f) {
-				mAvoidanceSide = -mAvoidanceSide;
-				mAvoidanceFlipTimer = AvoidanceFlipCooldown;
-				Avoidance = ComputeAvoidanceSteering(*World, *Actor, *Capsule, FeetLocation, GoalDir,
-					Distance, IsFinalPoint, mAvoidanceSide, true);
+			const FVector Right{-GoalDir.y, GoalDir.x, 0.0f};
+			bool Yielding{};
+			if (Avoidance.mBlocker != nullptr) {
+				float Side{mAvoidanceSide};
+				if (Side == 0.0f) {
+					Side = !Avoidance.mHeadOn && Avoidance.mBlockerLateral > Avoidance.mCombinedRadius * 0.35f ? -1.0f : 1.0f;
+				}
+				float Room{GetSideRoom(Nav, FeetLocation, Right * Side)};
+				if (Room + 0.04f < RequiredSideRoom(Avoidance, Side)) {
+					const float OtherRoom{GetSideRoom(Nav, FeetLocation, -Right * Side)};
+					if (OtherRoom + 0.04f >= RequiredSideRoom(Avoidance, -Side)) {
+						Side = -Side;
+						Room = OtherRoom;
+					} else if (Avoidance.mHeadOn && Avoidance.mBlockerDistance < Avoidance.mCombinedRadius + 0.85f) {
+						Yielding = Actor->GetGuid().mBytes > Avoidance.mBlocker->GetGuid().mBytes;
+					}
+				}
+
+				const float SideScale{std::min(1.0f, Room / 0.50f)};
+				Avoidance.mAvoidance += Right * (Side * Avoidance.mSideWeight * SideScale);
+				mAvoidanceSide = Side;
+			} else {
+				mAvoidanceSide = 0.0f;
 			}
 
 			const float ActiveBlockedTime{Avoidance.mHasNearbyCharacter ? AvoidanceBlockedTime : BlockedTime};
@@ -288,19 +305,12 @@ namespace Engine {
 				const float BlendAlpha{std::clamp(DeltaTime * SmoothRate, 0.0f, 1.0f)};
 				mSmoothedAvoidance = mSmoothedAvoidance + (Avoidance.mAvoidance - mSmoothedAvoidance) * BlendAlpha;
 
-				const float GoalScale{std::clamp(1.0f - Avoidance.mForwardSuppression, 0.15f, 1.0f)};
-				FVector SteerDirection{GoalDir * GoalScale + mSmoothedAvoidance};
-				SteerDirection.z = 0.0f;
-				const float SteerLength{SteerDirection.Length()};
-				if (SteerLength > 0.001f) {
-					SteerDirection = SteerDirection / SteerLength;
-				} else {
-					SteerDirection = FVector{GoalDir.y, -GoalDir.x, 0.0f} * mAvoidanceSide;
-				}
-
+				const float GoalScale{1.0f - Avoidance.mForwardSuppression};
+				const FVector Steering{Yielding ? -GoalDir * 0.55f : (GoalDir * GoalScale + mSmoothedAvoidance).ClampedLength(1.0f)};
+				const FVector SafeSteering{ConstrainSteering(Nav, FeetLocation, Steering)};
 				const float Deceleration{std::min(Movement.GetMaxAcceleration(), Movement.GetBrakingDecelerationWalking())};
 				const float Speed{Deceleration > 0.0f ? std::sqrt(2.0f * Deceleration * Distance) : MaxSpeed};
-				Movement.AddWalkingInput(SteerDirection * std::min(Speed / MaxSpeed, 1.0f));
+				Movement.AddWalkingInput(SafeSteering * std::min(Speed / MaxSpeed, 1.0f));
 			}
 
 			return Engine::EPathFollowingStatus::Moving;
@@ -321,8 +331,7 @@ namespace Engine {
 		mBestDistance = 0.0f;
 		mTimeWithoutProgress = 0.0f;
 		mSmoothedAvoidance = {};
-		mAvoidanceSide = 1.0f;
-		mAvoidanceFlipTimer = 0.0f;
+		mAvoidanceSide = 0.0f;
 	}
 
 	bool UPathFollowingComponent::HasActivePath() const {

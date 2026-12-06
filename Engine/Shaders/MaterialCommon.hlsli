@@ -27,11 +27,21 @@ cbuffer MaterialConstants : register(b2) {
     float4 EmissiveColor;
     float4 ReflectionColor;
     float4 TextureFlags;
+    float4 PhysicallyBasedParameters;
+    float4 LayerColorAndSource;
+    float4 LayerMaskParameters;
 };
 
 Texture2D SpecularTexture : register(t7);
 Texture2D EmissiveTexture : register(t8);
 Texture2D ReflectionTexture : register(t9);
+#if defined(MACAW_PHYSICALLY_BASED)
+Texture2D ORMTexture : register(t10);
+#endif
+#if defined(MACAW_WORLD_ALIGNED_LAYER)
+Texture2D LayerMaskTexture : register(t11);
+Texture2D LayerColorTexture : register(t12);
+#endif
 
 /**
  * @brief 재질의 기본색 텍스처입니다.

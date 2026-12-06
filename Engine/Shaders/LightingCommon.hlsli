@@ -71,6 +71,7 @@ cbuffer LightingConstants : register(b3) {
      * @brief 타일 열·행 개수, 한 변의 픽셀 수와 광원 개수이며 마지막 값의 최상위 비트는 전체 광원 순회 여부입니다.
      */
     uint4 TileDimensions;
+    float4 SceneAmbientRadiance;
 };
 
 /**
@@ -111,6 +112,30 @@ float3 MappedNormal(float3 Normal, float4 Tangent, float3 Sampled) {
 
 #include "RectLighting.hlsli"
 
+float EncodeGBufferRoughness(float Roughness) {
+    return Roughness * 0.5f;
+}
+
+float DecodeGBufferRoughness(float Data) {
+    return Data <= 0.5f ? Data * 2.0f : 0.0f;
+}
+
+float3 EvaluateGGX(float3 Normal, float3 View, float3 LightDirection, float NDotL, float Roughness, float3 Reflectance) {
+    const float3 HalfVector = {SafeNormal(View + LightDirection)};
+    const float NDotH = {saturate(dot(Normal, HalfVector))};
+    const float NDotV = {max(saturate(dot(Normal, View)), 0.0001f)};
+    const float OneMinusVDotH = {1.0f - saturate(dot(View, HalfVector))};
+    const float FresnelPower = {OneMinusVDotH * OneMinusVDotH * OneMinusVDotH * OneMinusVDotH * OneMinusVDotH};
+    const float3 Fresnel = {lerp(Reflectance, 1.0f, FresnelPower)};
+    const float Alpha = {Roughness * Roughness};
+    const float AlphaSquared = {Alpha * Alpha};
+    const float DistributionTerm = {(NDotH * AlphaSquared - NDotH) * NDotH + 1.0f};
+    const float Distribution = {AlphaSquared / max(3.14159265f * DistributionTerm * DistributionTerm, 0.0000000001f)};
+    const float SmithV = {NDotL * sqrt((NDotV - NDotV * AlphaSquared) * NDotV + AlphaSquared)};
+    const float SmithL = {NDotV * sqrt((NDotL - NDotL * AlphaSquared) * NDotL + AlphaSquared)};
+    return Fresnel * (0.5f * Distribution / max(SmithV + SmithL, 0.0001f));
+}
+
 /**
  * @brief 단일 광원의 감쇠·원뿔·조명 모델에 따른 확산·정반사 성분을 계산합니다.
  * @param[in] Light 평가할 광원의 GPU 정보입니다.
@@ -118,7 +143,7 @@ float3 MappedNormal(float3 Normal, float4 Tangent, float3 Sampled) {
  * @param[in] Normal 월드 공간 표면 법선입니다.
  * @return 그림자 가시성을 곱하기 전의 RGB 조명 성분입니다.
  */
-FLighting EvaluateLight(FLight Light, float3 Position, float3 Normal, float3 AmbientTint, float2 SpecularParameters) {
+FLighting EvaluateLight(FLight Light, float3 Position, float3 Normal, float3 AmbientTint, float2 SpecularParameters, float Roughness = 0.0f, float3 Reflectance = 0.0f) {
     FLighting Result = {(FLighting)0};
     float3 Radiance = {Light.mColorAndIntensity.rgb * Light.mColorAndIntensity.w};
     uint Type = {(uint)Light.mDirectionAndType.w};
@@ -130,6 +155,14 @@ FLighting EvaluateLight(FLight Light, float3 Position, float3 Normal, float3 Amb
     }
 
     if (Type == 4) {
+        if (Roughness > 0.0f) {
+            const float RoughnessSquared = {Roughness * Roughness};
+            const float Power = {clamp(2.0f / max(RoughnessSquared * RoughnessSquared, 0.0001f) - 2.0f, 1.0f, 1024.0f)};
+            Result = EvaluateRectLight(Light, Position, Normal, float2(SpecularParameters.x, Power), Radiance);
+            Result.mSpecular *= Reflectance;
+            return Result;
+        }
+
         return EvaluateRectLight(Light, Position, Normal, SpecularParameters, Radiance);
     }
 
@@ -162,6 +195,15 @@ FLighting EvaluateLight(FLight Light, float3 Position, float3 Normal, float3 Amb
     Result.mDiffuse = Radiance * (Attenuation * Diffuse);
 
 #if defined(LIGHTING_MODEL_PHONG) || defined(LIGHTING_MODEL_GOURAUD)
+    [branch]
+    if (Roughness > 0.0f) {
+        if (Diffuse > 0.0f && SpecularParameters.x > 0.0f) {
+            const float3 View = {SafeNormal(CameraAndLightCount.xyz - Position)};
+            Result.mSpecular = Result.mDiffuse * EvaluateGGX(Normal, View, L, Diffuse, Roughness, Reflectance);
+        }
+        return Result;
+    }
+
     const float3 V = {SafeNormal(CameraAndLightCount.xyz - Position)};
     const float3 H = {SafeNormal(L + V)};
     const float HalfVectorDeviation = {Light.mFalloffAndCones.w * 0.25f};

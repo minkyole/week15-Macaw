@@ -46,12 +46,6 @@ namespace Game {
 
     class FGameApplication {
     private:
-        struct FDisplayPreview {
-            WINDOWPLACEMENT mPlacement{};
-            LONG_PTR mStyle{};
-            std::chrono::steady_clock::time_point mDeadline{};
-        };
-
         struct FCaptureView {
             std::string mName{};
             bool mGameCamera{};
@@ -142,7 +136,6 @@ namespace Game {
         Game::FGameMenu::EAction DrawGameMenu(Core::FTime DeltaTime);
         void RunGameMenuAction(Game::FGameMenu::EAction Action);
 
-        bool SetDisplayMode(const Game::FGameDisplayMode& Mode);
         void RevertDisplayMode();
         void ApplyGameSettings(const Game::FGameSettings* Previous);
         void SaveGameSettings();
@@ -208,7 +201,7 @@ namespace Game {
         std::filesystem::path mSettingsPath{};
         std::chrono::steady_clock::time_point mSettingsSaveTime{};
         Engine::FWorldHandle mPausedWorld{};
-        FDisplayPreview mDisplayPreview{};
+        Game::FGameDisplayPreview mDisplayPreview{};
         float mSmoothedFrameSeconds{};
         Engine::FWidgetDrawList mMenuDrawList{};
         std::chrono::steady_clock::time_point mRoomDeadline{};

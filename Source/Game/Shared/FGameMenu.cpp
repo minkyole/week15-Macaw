@@ -189,8 +189,104 @@ FGameResolution Game::GetGameResolution(Int32 Index) {
     return Resolutions[std::clamp(Index, 0, static_cast<Int32>(Resolutions.size()) - 1)];
 }
 
+Int32 Game::FindGameResolutionIndex(const FVector2& Size) {
+    const auto Found{std::ranges::find_if(Resolutions, [&Size](const FGameResolution& Resolution) {
+        return Size.x == static_cast<float>(Resolution.mWidth) && Size.y == static_cast<float>(Resolution.mHeight);
+    })};
+    return Found == Resolutions.end() ? -1 : static_cast<Int32>(Found - Resolutions.begin());
+}
+
 Int32 Game::GetGameFrameLimit(Int32 Index) {
     return FrameLimits[std::clamp(Index, 0, static_cast<Int32>(FrameLimits.size()) - 1)];
+}
+
+bool FGameDisplayPreview::Apply(HWND Window, const FGameResolution& Resolution, bool Borderless) {
+    MONITORINFO Monitor{};
+    Monitor.cbSize = sizeof(Monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(Window, MONITOR_DEFAULTTONEAREST), &Monitor)) {
+        return false;
+    }
+
+    const LONG_PTR OldStyle{GetWindowLongPtrW(Window, GWL_STYLE)};
+    const LONG_PTR NewStyle{(OldStyle & ~(WS_OVERLAPPEDWINDOW | WS_POPUP | WS_MAXIMIZE | WS_MINIMIZE)) | (Borderless ? WS_POPUP : WS_OVERLAPPEDWINDOW)};
+    RECT Bounds{Monitor.rcMonitor};
+    if (!Borderless) {
+        RECT Outer{0, 0, static_cast<LONG>(Resolution.mWidth), static_cast<LONG>(Resolution.mHeight)};
+        if (!AdjustWindowRectExForDpi(&Outer, static_cast<DWORD>(NewStyle), FALSE, static_cast<DWORD>(GetWindowLongPtrW(Window, GWL_EXSTYLE)), GetDpiForWindow(Window))) {
+            return false;
+        }
+        const LONG Width{Outer.right - Outer.left};
+        const LONG Height{Outer.bottom - Outer.top};
+        const LONG WorkWidth{Monitor.rcWork.right - Monitor.rcWork.left};
+        const LONG WorkHeight{Monitor.rcWork.bottom - Monitor.rcWork.top};
+        if (Width > WorkWidth || Height > WorkHeight) {
+            return false;
+        }
+        Bounds.left = Monitor.rcWork.left + (WorkWidth - Width) / 2;
+        Bounds.top = Monitor.rcWork.top + (WorkHeight - Height) / 2;
+        Bounds.right = Bounds.left + Width;
+        Bounds.bottom = Bounds.top + Height;
+    }
+
+    if (IsZoomed(Window)) {
+        ShowWindow(Window, SW_RESTORE);
+    }
+    SetLastError(ERROR_SUCCESS);
+    if (SetWindowLongPtrW(Window, GWL_STYLE, NewStyle) == 0 && GetLastError() != ERROR_SUCCESS) {
+        return false;
+    }
+    if (!SetWindowPos(Window, nullptr, Bounds.left, Bounds.top, Bounds.right - Bounds.left, Bounds.bottom - Bounds.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)) {
+        SetWindowLongPtrW(Window, GWL_STYLE, OldStyle);
+        SetWindowPos(Window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        return false;
+    }
+    return true;
+}
+
+bool FGameDisplayPreview::Begin(HWND Window, const FGameDisplayMode& Mode, Core::FString& Error) {
+    mPlacement.length = sizeof(WINDOWPLACEMENT);
+    mStyle = GetWindowLongPtrW(Window, GWL_STYLE);
+    if (!GetWindowPlacement(Window, &mPlacement)) {
+        Error = "현재 화면 설정을 확인할 수 없습니다.";
+        return false;
+    }
+
+    mDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{12};
+    if (!Apply(Window, GetGameResolution(Mode.mResolution), Mode.mBorderless != 0)) {
+        Revert(Window);
+        Error = "이 해상도는 현재 모니터의 창 모드에서 사용할 수 없습니다.";
+        return false;
+    }
+    return true;
+}
+
+void FGameDisplayPreview::Keep() {
+    mDeadline = {};
+}
+
+void FGameDisplayPreview::Revert(HWND Window) {
+    if (IsActive()) {
+        SetWindowLongPtrW(Window, GWL_STYLE, mStyle);
+        SetWindowPlacement(Window, &mPlacement);
+        SetWindowPos(Window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        Keep();
+    }
+}
+
+bool FGameDisplayPreview::IsActive() const {
+    return mDeadline != std::chrono::steady_clock::time_point{};
+}
+
+bool FGameDisplayPreview::IsExpired() const {
+    return IsActive() && std::chrono::steady_clock::now() >= mDeadline;
+}
+
+Int32 FGameDisplayPreview::GetRemainingSeconds() const {
+    if (!IsActive()) {
+        return 0;
+    }
+    const auto Remaining{std::chrono::ceil<std::chrono::seconds>(mDeadline - std::chrono::steady_clock::now()).count()};
+    return static_cast<Int32>(std::max<std::chrono::seconds::rep>(1, Remaining));
 }
 
 void FGameMenu::Open(bool InGame, const FGameDisplayMode& Display, ESurface Surface) {
@@ -356,18 +452,25 @@ FGameMenu::EAction FGameMenu::Draw(FWidgetDrawList& DrawList, const FVector2& Si
 
 void FGameMenu::DrawSettings(FWidgetDrawList& DrawList, FGameSettings& Settings, const FVector2& Size) {
     float Y{102.0f};
+    const bool HasWindow{mSurface != ESurface::EditorViewport};
     if (mPage == EPage::Display && mSurface == ESurface::GameWindow) {
         const Int32 ModeChange{Selector(DrawList, Y, "화면 모드", mDisplayDraft.mBorderless ? "테두리 없는 전체 화면" : "창 모드")};
         mDisplayDraft.mBorderless = Cycle(mDisplayDraft.mBorderless, ModeChange, 2);
         Y += 43.0f;
+    }
 
-        const FGameResolution Resolution{GetGameResolution(mDisplayDraft.mResolution)};
-        if (mDisplayDraft.mBorderless) {
-            Label(DrawList, {255.0f, Y, 340.0f, 38.0f}, "출력 해상도", 21.0f, Cream);
-            Label(DrawList, {625.0f, Y, 338.0f, 38.0f}, "모니터 해상도", 19.0f, Muted, true);
-        } else {
-            const Int32 Change{Selector(DrawList, Y, "창 해상도", std::format("{} x {}", Resolution.mWidth, Resolution.mHeight))};
-            mDisplayDraft.mResolution = Cycle(mDisplayDraft.mResolution, Change, static_cast<Int32>(Resolutions.size()));
+    if (mPage == EPage::Display && HasWindow) {
+        const FGameResolution Resolution{mDisplayDraft.mResolution < 0 ? FGameResolution{static_cast<Uint32>(Size.x), static_cast<Uint32>(Size.y)} : GetGameResolution(mDisplayDraft.mResolution)};
+        const Int32 Change{Selector(DrawList, Y, "창 해상도", std::format("{} x {}", Resolution.mWidth, Resolution.mHeight))};
+        if (Change != 0) {
+            if (mDisplayDraft.mResolution < 0) {
+                const auto Next{std::ranges::upper_bound(Resolutions, Resolution.mWidth * Resolution.mHeight, {}, [](const FGameResolution& Preset) { return Preset.mWidth * Preset.mHeight; })};
+                mDisplayDraft.mResolution = static_cast<Int32>(Next - Resolutions.begin()) - (Change < 0 ? 1 : 0);
+                mDisplayDraft.mResolution = Cycle(mDisplayDraft.mResolution, 0, static_cast<Int32>(Resolutions.size()));
+            } else {
+                mDisplayDraft.mResolution = Cycle(mDisplayDraft.mResolution, Change, static_cast<Int32>(Resolutions.size()));
+            }
+            mDisplayDraft.mBorderless = 0;
         }
         Y += 43.0f;
     } else if (mPage == EPage::Graphics) {
@@ -400,7 +503,9 @@ void FGameMenu::DrawSettings(FWidgetDrawList& DrawList, FGameSettings& Settings,
 
     if (mPage == EPage::Display) {
         Label(DrawList, {255.0f, Y + 12.0f, 350.0f, 38.0f}, std::format("현재 출력 {} x {}", static_cast<Int32>(Size.x), static_cast<Int32>(Size.y)), 18.0f, Muted);
-        if (mSurface == ESurface::GameWindow && mDisplayDraft != Settings.mDisplay && Button(DrawList, {745.0f, Y + 12.0f, 218.0f, 38.0f}, "화면 변경 적용", true)) {
+        const bool ResolutionChanged{mDisplayDraft.mResolution >= 0 && mDisplayDraft.mResolution != FindGameResolutionIndex(Size)};
+        const bool DisplayChanged{mSurface == ESurface::GameWindow ? mDisplayDraft != Settings.mDisplay || (!mDisplayDraft.mBorderless && ResolutionChanged) : ResolutionChanged};
+        if (HasWindow && DisplayChanged && Button(DrawList, {745.0f, Y + 12.0f, 218.0f, 38.0f}, "화면 변경 적용", true)) {
             mAction = EAction::PreviewDisplay;
             mFocus = 0;
         }

@@ -21,6 +21,7 @@ namespace Engine {
 
     public:
         UCapsuleComponent();
+        ~UCapsuleComponent() override;
 
     public:
         /**
@@ -97,6 +98,10 @@ namespace Engine {
          * @param[out] Geometry 비어 있는 상태로 전달되는 바디 셋업의 형상 목록입니다.
          */
         void UpdateBodySetup(PhysicsRuntime::FKAggregateGeom& Geometry) const override;
+
+    private:
+        void OnRegister() override;
+        void OnUnregister() override;
 
     private:
         // 반구를 포함한 높이

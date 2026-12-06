@@ -39,6 +39,7 @@ namespace Renderer {
          * @brief 타일 열·행 개수, 타일 한 변의 픽셀 수와 광원 개수·전체 순회 플래그를 저장합니다.
          */
         Core::TStaticArray<Uint32, 4> mTileDimensions{};
+        FVector4 mAmbientRadiance{};
     };
 
     /**

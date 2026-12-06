@@ -418,6 +418,7 @@ namespace Renderer {
             LandscapeChanged = LandscapeChanged || Primitive.mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape;
             const Uint32 PreviousListFlags{GetListFlags(Primitive)};
             Primitive.mProxy = std::move(Proxy);
+            Primitive.mStaticDrawCache.mLayoutRevision = {};
             mPrimitiveVisibilityData[Position->second] = FPrimitiveVisibilityData{*Primitive.mProxy};
 
             // 스킨 캐시 출력은 스키닝 프록시에만 있어야 스킨 캐시가 스키닝 목록만 돌아도 됩니다.

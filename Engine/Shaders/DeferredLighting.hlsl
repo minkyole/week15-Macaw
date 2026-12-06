@@ -65,8 +65,10 @@ float3 VisualizeMaterialBuffer(int3 Texel) {
         return SurfaceReflection.Load(Texel).rgb;
     case BaseColorAlphaView:
         return SurfaceColor.Load(Texel).a;
-    case ShininessView:
-        return log2(max(SurfaceNormal.Load(Texel).w, 1.0f)) / 10.0f;
+    case ShininessView: {
+        const float Surface = {SurfaceNormal.Load(Texel).w};
+        return Surface > 0.0f && Surface <= 0.5f ? 1.0f - DecodeGBufferRoughness(Surface) : log2(max(Surface, 1.0f)) / 10.0f;
+    }
     case ReceiveShadowsView:
         return HasGBufferFlag(SurfaceSpecular.Load(Texel).w, GBufferReceiveShadowsFlag);
     default:
@@ -145,7 +147,12 @@ float4 PixelMain(float4 Pixel : SV_POSITION) : SV_TARGET {
     const bool ReceiveShadows = {HasGBufferFlag(Specular.w, GBufferReceiveShadowsFlag)};
     const float2 SpecularParameters = {float2(ViewMode == LambertView ? 0.0f : 1.0f, NormalData.w)};
     const float DirectionalShadow = {DirectionalShadowCount > 0 ? DirectionalShadowMask.Load(Texel) : -1.0f};
-    const FLighting Total = {AccumulatePixelLighting(Pixel.xy, Position, Normal, Ambient, SpecularParameters, ReceiveShadows, DirectionalShadow, DecodeStaticVisibility(Specular.w))};
+    const float Roughness = {DecodeGBufferRoughness(NormalData.w)};
+    const FLighting Total = {AccumulatePixelLighting(Pixel.xy, Position, Normal, Ambient, SpecularParameters, ReceiveShadows, DirectionalShadow, DecodeStaticVisibility(Specular.w), Roughness, Specular.rgb)};
+    if (Roughness > 0.0f) {
+        return float4(Color.rgb * Reflection.r * Total.mDiffuse + Total.mSpecular + Emission.rgb, Color.a);
+    }
+
     const float3 Lit = {Color.rgb * Total.mDiffuse + Total.mSpecular * Specular.rgb + Emission.rgb + Total.mAmbient * Reflection.rgb};
 
     return float4(Lit, Color.a);

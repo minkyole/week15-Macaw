@@ -55,11 +55,17 @@ namespace Renderer {
         Unbind(Context);
         mLights.clear();
         mLights.reserve(Lights.size());
+        FVector AmbientRadiance{};
 
         for (Index_t Index{}; Index < Lights.size(); ++Index) {
             const Engine::FLightSceneProxy& Light{Lights[Index]};
 
             if (!Light.mVisible || Light.mIntensity <= 0.0f) {
+                continue;
+            }
+
+            if (Light.mType == Engine::ELightType::Ambient) {
+                AmbientRadiance += FVector{Light.mColor.x, Light.mColor.y, Light.mColor.z} * Light.mIntensity;
                 continue;
             }
 
@@ -89,7 +95,7 @@ namespace Renderer {
 
         mUseGlobalLights = Count == 0 || !mCulling.Dispatch(Device, Context, mLightBuffer, View, Count);
 
-        const Renderer::FLightingConstants Constants{{View.mLocation, static_cast<float>(Count)}, {Columns, Rows, 16, Count | (mUseGlobalLights ? 0x80000000u : 0u)}};
+        const Renderer::FLightingConstants Constants{{View.mLocation, static_cast<float>(Count)}, {Columns, Rows, 16, Count | (mUseGlobalLights ? 0x80000000u : 0u)}, {AmbientRadiance, 0.0f}};
 
         Core::FString Error{};
 

@@ -15,7 +15,6 @@ local ClipDurations = {
     ["Sit To Stand"] = 2.2666666666666666,
     ["Sitting Drinking"] = 15.2,
     ["Looking Through Files Low"] = 14.4,
-    ["Looking Around"] = 6.466666666666667,
     ["Look Over Shoulder"] = 3.7666666666666666,
     ["Arm Stretching"] = 8.866666666666667,
     ["Wiping Sweat"] = 2.6333333333333333,
@@ -63,7 +62,6 @@ local SustainedClips = {
     ["Typing"] = true,
     ["Holding Idle"] = true,
     ["Male Standing Pose"] = true,
-    ["Looking Around"] = true,
     ["Look Over Shoulder"] = true,
     ["Talking"] = true,
 }
@@ -121,8 +119,8 @@ local Configurations = {
     }},
     Piano = {Roles = {
         {Clip("Piano Playing", 8), Clip("Sit To Stand", 2.27)},
-        {Wait(2.24), Clip("Looking Around", 4), Clip("Clapping", 3)},
-        {Wait(3), Clip("Looking Around", 4), Clip("Head Nod Yes", 2.6)},
+        {Wait(2.24), Clip("Male Standing Pose", 4), Clip("Clapping", 3)},
+        {Wait(3), Clip("Male Standing Pose", 4), Clip("Head Nod Yes", 2.6)},
     }, Recovery = StandUp, Audience = true},
     Scale = {Roles = {
         {Clip("Picking Up Object", 3.44), Clip("Inspecting", 3.17)},
@@ -141,7 +139,7 @@ local Configurations = {
     }, Audience = true},
     Map = {Roles = {
         {Clip("Looking Through Files Low", 3.5), Clip("Pointing Gesture", 3)},
-        {Wait(3.5), Clip("Looking Around", 3)},
+        {Wait(3.5), Clip("Male Standing Pose", 3)},
         {Wait(3.5), Clip("Head Nod Yes", 2.6)},
     }, Audience = true},
     Clock = {Roles = {
@@ -287,10 +285,13 @@ local function Free(Entry)
         and not (Job and Job.Started)
 end
 
-local function NearestPartners(Leader, Position, Count)
+local function NearestPartners(Leader, Position, Count, ReplacedSession)
     local Candidates = {}
     for _, Entry in ipairs(Town.Residents) do
-        if Entry ~= Leader and Free(Entry) then
+        local Member = Entry.WesternSocial
+        local CanRejoin = ReplacedSession and Member and Member.Session == ReplacedSession
+            and not Member.Detached and Entry.Kind == "NPC" and Alive(Entry)
+        if Entry ~= Leader and (Free(Entry) or CanRejoin) then
             Candidates[#Candidates + 1] = Entry
         end
     end
@@ -375,17 +376,39 @@ local function EndSession(Session, Cancelled, Reason)
     if not Cancelled then After(Session) end
 end
 
-local function Invite(Leader, Base, Config, Dispatched)
-    local Status = Town.FacilityStatus(Base)
-    if Base.User and Base.User ~= Leader or Base.ReservedFor and Base.ReservedFor ~= Leader then
+local function Invite(Leader, Base, Config, Dispatched, PlayerRequested, Preview)
+    local Status = not Preview and Town.FacilityStatus(Base)
+    local CanTake = PlayerRequested and Town.CanPlayerTakeFacility(Leader, Base)
+    if not CanTake and (Base.User and Base.User ~= Leader or Base.ReservedFor and Base.ReservedFor ~= Leader) then
         return nil, Status
     end
-    if Config.Table and Social.TableSession then return nil, "TableBusy" end
-    local Partners = NearestPartners(Leader, Base.Position, #Config.Roles - 1)
+    local Holder = Base.ReservedFor or Base.User
+    local Member = CanTake and Holder and Holder.WesternSocial
+    local ReplacedSession = Member and Member.Session
+    if Config.Table and Social.TableSession and Social.TableSession ~= ReplacedSession then
+        return nil, "TableBusy"
+    end
+    local Partners = NearestPartners(Leader, Base.Position, #Config.Roles - 1, ReplacedSession)
     if #Partners < #Config.Roles - 1 then return nil, "PartnerUnavailable" end
+    if Preview then return Base end
+    if CanTake then
+        local ReturningPartners = {}
+        for _, Partner in ipairs(Partners) do
+            local Assignment = Partner.WesternSocial
+            if Assignment and Assignment.Session == ReplacedSession then
+                ReturningPartners[#ReturningPartners + 1] = Partner
+            end
+        end
+        Town.YieldFacilityToPlayer(Leader, Base)
+        for _, Partner in ipairs(ReturningPartners) do Partner.WesternRecovery = nil end
+    end
     Serial = Serial + 1
+    -- Crossing sessions time the detour from the original choreography.
+    local MinDuration = Leader.Kind == "NPC" and not Config.Crossing
+        and Town.MinNpcInteractionDuration or 0
     local Session = {Id = Base.Id .. "_" .. Serial, Serial = Serial, Base = Base,
-        Config = Config, Members = {}, Duration = 0, ArrivalDeadline = Town.Clock + 12}
+        Config = Config, Members = {}, Duration = MinDuration, ArrivalDeadline = Town.Clock + 12,
+        PlayerLed = Leader.Kind == "Player"}
     local Participants = {Leader}
     for _, Partner in ipairs(Partners) do Participants[#Participants + 1] = Partner end
     for Index, Entry in ipairs(Participants) do
@@ -438,31 +461,34 @@ function BeginPlay()
     Social = {TableDirty = true}
     Town.Social = Social
 
-    function Social.Select(Entry, Target)
+    function Social.Select(Entry, Target, PlayerRequested, Preview)
         if Entry.WesternRecovery then return Entry.WesternRecovery end
         if Entry.WesternSocial then return Entry.WesternSocial.Slot end
         local Route = Entry.WesternSocialRoute
         if Route and Route[1] then return Route[1] end
         if not Target then return nil end
         local Config = Configurations[Target.Id]
-        if Config then return Invite(Entry, Target, Config) end
-        if Target.Id == "Rest" and Target.User and Target.User ~= Entry then
-            Social.RestSpots = Social.RestSpots or {}
+        if Config then return Invite(Entry, Target, Config, false, PlayerRequested, Preview) end
+        if Target.Id == "Rest" and Target.User and Target.User ~= Entry
+            and not (PlayerRequested and Town.CanPlayerTakeFacility(Entry, Target)) then
+            local RestSpots = Social.RestSpots or {}
+            if not Preview then Social.RestSpots = RestSpots end
             for Index, Offset in ipairs({{0, 2}, {0, -2}, {-1.6, 0}}) do
-                local Spot = Social.RestSpots[Index]
+                local Spot = RestSpots[Index]
                 if not Spot then
                     Spot = Point("LeanRest_" .. Index, LocalPoint(Target, Offset[1], Offset[2]),
                         Target.Rotation, {Clip("Leaning", 3.34)})
-                    Social.RestSpots[Index] = Spot
+                    if not Preview then RestSpots[Index] = Spot end
                 end
                 if not Spot.User then return Spot end
             end
             return nil, "NoFreeSeat"
         end
         if Target.Id == "Stock" and Town.Facilities.Bottle.User then
-            Social.AlternateShelf = Social.AlternateShelf or Point("StockSide",
+            local Spot = Social.AlternateShelf or Point("StockSide",
                 LocalPoint(Target, 0, 1.4), Target.Rotation, Target.Phases)
-            return Social.AlternateShelf
+            if not Preview then Social.AlternateShelf = Spot end
+            return Spot
         end
         if Target.Id == "WipeTable" and (Social.TableSession or not Social.TableDirty) then
             for _, Id in ipairs({"Order", "Cards", "Serve"}) do
@@ -475,7 +501,7 @@ function BeginPlay()
             end
             return nil, "TableBusy"
         end
-        if Target.Id == "ChickenWait" and Town.Clock < Social.ChickenUntil then
+        if not Preview and Target.Id == "ChickenWait" and Town.Clock < Social.ChickenUntil then
             Target.Duration = math.max(1, Social.ChickenUntil - Town.Clock)
         end
         return Target
@@ -516,7 +542,11 @@ function BeginPlay()
             Entry.Actor:SetActorTransform(Pose)
             Member.Looked = true
         end
-        return ChooseAnimation(Entry, Member.Phases, math.max(0, Town.Clock - Session.StartedAt))
+        local Elapsed = math.max(0, Town.Clock - Session.StartedAt)
+        if not Session.PlayerLed then return ChooseAnimation(Entry, Member.Phases, Elapsed) end
+        local Cycle = math.floor(Elapsed / Session.Duration)
+        local Animation, Loop, Phase = ChooseAnimation(Entry, Member.Phases, Elapsed % Session.Duration)
+        return Animation, Loop, Cycle * (#Member.Phases + 1) + Phase
     end
 
     function Social.Advance(Entry, Job)
@@ -541,6 +571,10 @@ function BeginPlay()
             end
         end
         Job.Elapsed = Town.Clock - Session.StartedAt
+        if Session.PlayerLed then
+            Job.LeaseUntil = Town.Clock + Session.Duration + 5
+            return false
+        end
         if Job.Elapsed >= Session.Duration then
             EndSession(Session, false)
             return true
@@ -608,8 +642,9 @@ local function UpdateSocial()
             local Job = Town.Jobs[Entry.Id]
             local MissingJob = Member.Started and (not Job or Job.Social ~= Member)
             local Moved = Member.Started and Distance(Entry.Actor:GetActorLocation(), Member.Slot.Position) > 1.8
-            if not Member.Detached and (not Alive(Entry) or MissingJob or Moved
-                or Town.Clock > Session.ArrivalDeadline + Session.Duration) then
+            local TimedOut = (not Session.PlayerLed or not Session.StartedAt)
+                and Town.Clock > Session.ArrivalDeadline + Session.Duration
+            if not Member.Detached and (not Alive(Entry) or MissingJob or Moved or TimedOut) then
                 EndSession(Session, true, "상대 이탈·접근 실패")
                 break
             end

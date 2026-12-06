@@ -169,6 +169,8 @@ FPixelInput BuildPixelInput(FMeshVertexInput Input) {
 #endif
 
     const float BakedVisibility = {ReadStaticVisibility(Output.mLightmapUV)};
+    Output.mAmbient = SceneAmbientRadiance.rgb;
+    Output.mDiffuse = SceneAmbientRadiance.rgb * AmbientColor.rgb;
     for (uint Index = {0}; Index < (TileDimensions.w & 0x7fffffffu); ++Index) {
         const FLight Light = {Lights[Index]};
         const FLighting Lighting = {EvaluateLight(Light, Output.mWorldPosition, Normal)};

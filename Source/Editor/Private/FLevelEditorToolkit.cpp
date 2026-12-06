@@ -179,6 +179,9 @@ void FLevelEditorToolkit::ConnectServices() {
     mDrawers->SetChangedHandler([this]() {
         mSettings->MarkDirty();
     });
+    mPlaySession->SetWindowResolutionChangedHandler([this]() {
+        mSettings->MarkDirty();
+    });
     mWorkspace->SetToolbar([this]() {
         mShell->DrawEditorToolbar();
     });
@@ -304,6 +307,7 @@ void FLevelEditorToolkit::Shutdown() {
     }
 
     mViewport->SetPlayInputCaptureHandlers({}, {});
+    mPlaySession->SetWindowResolutionChangedHandler({});
     mContext->SetSceneSavedHandler({});
     mContext->SetSequencerOpener({});
     EditorStyle::SetAssetBrowseHandler({});

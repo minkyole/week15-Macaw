@@ -23,8 +23,7 @@ local Settings = {
     JumpLandingTime = 0.24,
     JumpMinLandingAirTime = 0.09,
     TurnSpeed = 10.0,
-    StepHeight = 0.35,
-    WalkableFloorZ = 0.7,
+    WalkableFloorZ = 0.7,     -- 스폰 지점 바닥 판정에만 씁니다. 걷기 경사는 Config.CharacterMovement를 따릅니다.
     CameraDistance = 4.0,
     CameraHeight = 0.5,
     AimDistance = 2.0,
@@ -285,6 +284,7 @@ local function UpdateJumpIntent(Step, CanMove, Pressed)
             State.mJumpPending = State.mJumpPending - Step
             if State.mJumpPending <= 0.000001 then
                 State.mJumpPending = nil
+                if State.mMovement then State.mMovement:CharacterJump() end
                 State.mGrounded = false
                 State.mVerticalSpeed = Settings.JumpSpeed
                 State.mJumpStarted = true
@@ -375,11 +375,8 @@ local function PlaceOnGround(Transform)
             if IsFree(Vector.new(X, Y, Origin.z + SpawnLift)) then
                 local _, Hit = Actor:AddActorWorldOffset(Vector.new(0, 0, -SpawnDrop), true)
                 if Hit.BlockingHit and not Hit.StartPenetrating and Hit.Normal.z >= Settings.WalkableFloorZ then
-                    local Landed = Actor:GetActorLocation() + UnitZ * SpawnClearance
-                    if Shared.Western.TracePlayerNavigation(Landed, Landed, 0.45) == 1 then
-                        Transform.Location = Landed
-                        return Transform
-                    end
+                    Transform.Location = Actor:GetActorLocation() + UnitZ * SpawnClearance
+                    return Transform
                 end
             end
         end
@@ -388,10 +385,37 @@ local function PlaceOnGround(Transform)
     return nil
 end
 
-local function ResetPlayer()
-    Actor:SetActorTransform(State.mSpawn)
+-- 이동은 엔진 UCharacterMovementComponent가 합니다(바닥 판정, 턱 오르기, 경사, 중력, 낙하).
+-- 스크립트는 입력 방향과 속도만 넘기고, 결과 속도와 접지 여부를 State에 옮겨 애니메이션과 점프 연출에 씁니다.
+local function SetupMovement()
+    local Movement, Created = Actor:AddCharacterMovement()
+    State.mMovement = assert(Movement, "The player needs a capsule root for character movement.")
+    -- 맵에서 컴포넌트를 직접 붙여 값을 정했으면 그 값을 쓰고, 여기서 새로 붙였을 때만 스크립트 기본값을 넣습니다.
+    if Created then
+        assert(Movement:ConfigureCharacterMovement({
+            MaxWalkSpeed = Settings.WalkSpeed,
+            MaxAcceleration = Settings.Acceleration,
+            BrakingDecelerationWalking = Settings.Acceleration,
+            JumpZVelocity = Settings.JumpSpeed,
+            GravityScale = Settings.Gravity / 9.81,
+            AirControl = 0.35,
+            -- 몸 방향은 조준·Alt 자유 시점 규칙이 있어 스크립트(ApplyFacing)가 정합니다.
+            OrientRotationToMovement = false,
+        }))
+        -- 턱 높이와 경사는 NPC와 같은 값을 씁니다(GameMode.lua Config.CharacterMovement).
+        assert(Movement:ConfigureCharacterMovement(Config.CharacterMovement))
+    end
+end
+
+local function StopMovement(ResetToWalking)
     State.mVelocity = Vector.new(0, 0, 0)
     State.mVerticalSpeed = 0
+    if State.mMovement then State.mMovement:StopCharacterMovement(ResetToWalking == true) end
+end
+
+local function ResetPlayer()
+    Actor:SetActorTransform(State.mSpawn)
+    StopMovement(true)
     -- 맵에 놓인 Player의 방향을 시작 방향으로 씁니다(몸·카메라·이동 모두 월드 기준 각도).
     local Forward = State.mSpawn.Rotation:RotateVector(Vector.new(1, 0, 0))
     local SpawnYaw = math.atan2(Forward.y, Forward.x)
@@ -410,112 +434,6 @@ local function ResetPlayer()
     UpdateAnimation()
 end
 
-local function SweepHorizontal(Delta)
-    local Start = Actor:GetActorLocation()
-    local Fraction, Normal = Shared.Western.TracePlayerNavigation(Start, Start + Delta, 1.8)
-    if not Fraction then return nil end
-
-    if Fraction > 0 then
-        local _, Hit = Actor:AddActorWorldOffset(Delta * Fraction, true)
-        if Hit.BlockingHit then
-            return {Time = Hit.Time * Fraction, Normal = Hit.Normal}, true
-        end
-    end
-
-    if Fraction < 1 then
-        local IntoEdge = Dot(State.mVelocity, Normal)
-        if IntoEdge < 0 then State.mVelocity = State.mVelocity - Normal * IntoEdge end
-        return {Time = Fraction, Normal = Normal}, false
-    end
-    return nil
-end
-
--- 막힌 면을 따라 남은 이동을 미끄러뜨립니다.
-local function SlideMove(Delta, Hit)
-    for _ = 1, 3 do
-        if not Hit then return end
-        local Remaining = Delta * (1 - Hit.Time)
-        local Normal = Hit.Normal
-
-        if Normal.z < Settings.WalkableFloorZ then
-            Normal = Vector.new(Normal.x, Normal.y, 0)
-            if Normal:LengthSquared() < 0.000001 then
-                return
-            end
-            Normal = Normal:Normalized()
-        end
-
-        Delta = Remaining - Normal * Dot(Remaining, Normal)
-        if Delta:LengthSquared() < 0.00000001 then
-            return
-        end
-
-        Hit = SweepHorizontal(Delta)
-    end
-end
-
--- 낮은 턱은 StepHeight만큼 올라섭니다.
-local function TryStepUp(Delta)
-    local Start = Actor:GetActorLocation()
-    Actor:AddActorWorldOffset(UnitZ * Settings.StepHeight, true)
-    local Raised = Actor:GetActorLocation().z - Start.z
-    SweepHorizontal(Delta)
-    local _, Floor = Actor:AddActorWorldOffset(UnitZ * -(Raised + 0.05), true)
-
-    local Advanced = Actor:GetActorLocation() - Start
-    local Progress = Vector.new(Advanced.x, Advanced.y, 0):LengthSquared()
-    if not Floor.BlockingHit or Floor.Normal.z < Settings.WalkableFloorZ or Progress < 0.000001 then
-        Actor:SetActorLocation(Start)
-        return false
-    end
-
-    return true
-end
-
-local function MoveHorizontal(Delta)
-    if Delta:LengthSquared() < 0.0000000001 then
-        return
-    end
-
-    local Start = Actor:GetActorLocation()
-    local Hit, HitGeometry = SweepHorizontal(Delta)
-    if not Hit then return end
-
-    if HitGeometry and State.mGrounded then
-        local Advanced = Actor:GetActorLocation() - Start
-        local Remaining = Delta - Vector.new(Advanced.x, Advanced.y, 0)
-        if TryStepUp(Remaining) then return end
-    end
-
-    SlideMove(Delta, Hit)
-end
-
-local function MoveVertical(VerticalDistance)
-    if VerticalDistance > 0 then
-        local _, Ceiling = Actor:AddActorWorldOffset(UnitZ * VerticalDistance, true)
-        if Ceiling.BlockingHit then
-            State.mVerticalSpeed = 0
-        end
-        State.mGrounded = false
-        return
-    end
-
-    local Start = Actor:GetActorLocation()
-    local Probe = State.mGrounded and math.min(VerticalDistance, -Settings.StepHeight) or VerticalDistance
-    local _, Floor = Actor:AddActorWorldOffset(UnitZ * Probe, true)
-
-    if Floor.BlockingHit and Floor.Normal.z >= Settings.WalkableFloorZ then
-        State.mGrounded = true
-        State.mVerticalSpeed = 0
-        return
-    end
-
-    if State.mGrounded and not Floor.BlockingHit then
-        Actor:SetActorLocation(Start + UnitZ * VerticalDistance)
-    end
-    State.mGrounded = false
-end
-
 local function ApplyFacing()
     local Facing = State.mFacing
     -- 오래 가만히 있어 노출된 동안 몸을 떱니다.
@@ -532,8 +450,8 @@ local function MovePlayer(Step, CanMove)
         -- 상호작용 중에는 관성·중력·이전 이동 방향이 지정 자세를 덮어쓰지 않습니다.
         local Forward = Actor:GetActorTransform().Rotation:RotateVector(Vector.new(1, 0, 0))
         State.mFacing = math.atan2(Forward.y, Forward.x)
-        State.mVelocity = Vector.new(0, 0, 0)
-        State.mVerticalSpeed, State.mSpeed = 0, 0
+        StopMovement()
+        State.mSpeed = 0
         return
     end
     -- 이동 방향은 카메라 기준입니다. Alt 자유 시점 중에는 누르기 직전 방향을 유지합니다.
@@ -549,11 +467,6 @@ local function MovePlayer(Step, CanMove)
 
     local Running = not State.mGunOut and IsDownAny(Key.Shift, Key.LeftShift, Key.RightShift)
     local Speed = State.mGunOut and Settings.AimSpeed or (Running and Settings.RunSpeed or Settings.WalkSpeed)
-    local Desired = Direction * Speed
-
-    local Difference = Desired - State.mVelocity
-    local Change = Settings.Acceleration * (State.mGrounded and 1 or 0.35) * Step
-    State.mVelocity = State.mVelocity + (Difference:LengthSquared() > Change * Change and Difference:Normalized() * Change or Difference)
 
     -- 조준 중에는 시선 방향을 바라봅니다.
     local Want = nil
@@ -569,10 +482,12 @@ local function MovePlayer(Step, CanMove)
     end
 
     local Previous = Actor:GetActorLocation()
-    MoveHorizontal(Vector.new(State.mVelocity.x, State.mVelocity.y, 0) * Step)
-
-    State.mVerticalSpeed = State.mVerticalSpeed - Settings.Gravity * Step
-    MoveVertical(State.mVerticalSpeed * Step)
+    State.mMovement:SetMaxWalkSpeed(Speed)
+    State.mMovement:SimulateCharacterMove(Step, Direction)
+    local Velocity = State.mMovement:GetCharacterVelocity()
+    State.mVelocity = Vector.new(Velocity.x, Velocity.y, 0)
+    State.mVerticalSpeed = Velocity.z
+    State.mGrounded = State.mMovement:IsMovingOnGround()
 
     local Position = Actor:GetActorLocation()
     local Horizontal = Vector.new(Position.x - Previous.x, Position.y - Previous.y, 0)
@@ -820,8 +735,7 @@ local function OnDown(Entry, Duration, Reason)
     State.mEmoteMenu = nil
     State.mAction = nil
     State.mBlind = false
-    State.mVelocity = Vector.new(0, 0, 0)
-    State.mVerticalSpeed = 0
+    StopMovement()
     if not Entry.Ragdoll then PlayAction(Config.Anim.Down, false) end
     State.mAnimMode = "Down"
     Flash(Reason == "Caught" and "잡혔어요! 곧 헌터로 일어나요" or Reason == "NpcAttack" and "NPC에게 공격당했어요! 5초 뒤 일어나요"
@@ -830,8 +744,7 @@ end
 
 local function OnGetUp()
     State.mBlind = false
-    State.mVerticalSpeed = 0
-    State.mVelocity = Vector.new(0, 0, 0)
+    StopMovement()
     UseGraph()
 end
 
@@ -855,8 +768,7 @@ local function FacilityToggle()
     end
 
     State.mFacing = Found.Yaw
-    State.mVelocity = Vector.new(0, 0, 0)
-    State.mVerticalSpeed = 0
+    StopMovement()
     State.mAction = "Facility"
     PlayAction(Found.Animation, true)
 end
@@ -897,6 +809,10 @@ local function UpdateEmoteMenu(MouseX, MouseY)
 end
 
 local function HiderInput()
+    if State.mAction == "Facility" then
+        if not Shared.Western and Input.WasPressed(Key.E) then FacilityToggle() end
+        return
+    end
     if Shared.Western then return end
     if Input.WasPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
         local Target = Game.RequestTarget(State.mEntry)
@@ -1091,22 +1007,19 @@ local function DrawAbilities(Entry)
     end
 end
 
--- 가까이(이용 거리 안)에 있는 시설 동작의 이름입니다. E를 눌렀을 때와 같은 Game.NearbyFacility로 찾습니다. 없으면 nil.
-local function NearbyFacilityLabel()
-    if NetMode == "Client" then return NetworkView.Facility end
-    local Found = Game.NearbyFacility(State.mEntry)
-    return Found and (Found.Label or "같은 동작 하기")
+local function HasNearbyFacility()
+    if NetMode == "Client" then return NetworkView.Facility ~= nil end
+    return Game.NearbyFacility(State.mEntry) ~= nil
 end
 
 local function DrawBottom(Entry)
+    if Shared.Western then return end
     local Keys
-    if Shared.Western then
-        Keys = {"E 상호작용 / 취소", "이동하면 취소"}
-    elseif Entry.Role == "Hunter" then
+    if Entry.Role == "Hunter" then
         Keys = State.mGunOut and {"좌클릭 발사", "총을 꺼내면 정체가 드러나요"} or {"우클릭 조준", "Shift 달리기", "Tab 점수판"}
         if NetMode ~= "Client" and not State.mGunOut then table.insert(Keys, 3, "Alt 둘러보기") end
     elseif Entry.Role == "Hider" then
-        Keys = State.mAction == "Facility" and {"E 동작 멈추기", "움직이면 동작이 끝나요"}
+        Keys = State.mAction == "Facility" and {"E 동작 멈추기"}
             or {"우클릭 타깃설정", "Shift 달리기", "Space 점프", "Tab 점수판"}
         if NetMode ~= "Client" and State.mAction ~= "Facility" then table.insert(Keys, 4, "Alt 둘러보기") end
     end
@@ -1115,22 +1028,13 @@ local function DrawBottom(Entry)
     end
 end
 
--- 하이더가 시설 가까이(Config.FacilityRange) 오면 화면 가운데 아래에 "[E] 물 주기" 안내를 띄웁니다.
--- 판정은 E를 눌렀을 때와 같은 거리·빈자리 조건이라, 안내가 보이면 E가 반드시 통합니다.
 local function DrawFacilityPrompt(Entry)
     if Shared.Western then return end
     if Entry.Role ~= "Hider" or State.mAction == "Facility" or Game.IsDown(Entry) or State.mEmoteMenu then
         return
     end
-    local Label = NearbyFacilityLabel()
-    if Label == nil then
-        return
-    end
-    local Size, Y = 24, 150
-    local Width = TextWidth(Label, Size) + 90
-    PillText("UsePrompt", Label, {AnchorY = 0.5, X = 22, Y = Y, Size = Size, H = 52, Color = Cream, Z = 6})
-    Img("UsePromptKey", "KeyBadge", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Height = 46, Z = 9})
-    Txt("UsePromptKeyText", "E", {AnchorY = 0.5, X = 22 - Width / 2 - 6, Y = Y, Width = 46, Size = 22, Color = Gold, Z = 10})
+    if not HasNearbyFacility() then return end
+    PillText("UsePrompt", "상호작용", {AnchorY = 0.5, X = 22, Y = 150, Size = 24, H = 52, Color = Cream, Z = 6})
 end
 
 local function DrawWarnings(Entry, Step)
@@ -1617,7 +1521,8 @@ function BeginPlay()
     State.mMesh = assert(Actor:GetComponentByClass("USkeletalMeshComponent"), "The player needs a skeletal mesh.")
     State.mCamera = assert(World.FindActor("Follow Camera"), "The follow camera is missing.")
     assert(World.SetActiveCamera(State.mCamera), "The follow camera needs a camera component.")
-    State.mSpawn = assert(PlaceOnGround(Shared.Western.PlayerPose), "Western player spawn needs a walkable floor on the navigation mesh")
+    State.mSpawn = assert(PlaceOnGround(Shared.Western.PlayerPose), "Western player spawn needs a walkable floor")
+    SetupMovement()
     -- 스크립트를 다시 불러왔을 때 이전 동작 애니메이션이 남지 않도록 항상 그래프로 시작합니다.
     State.mAnimMode = nil
     UseGraph()
@@ -1671,7 +1576,7 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
     -- The lobby controller runs before the player, so opening/closing a menu consumes that frame's input.
     if Config.IsLobby and Shared.Lobby.InputBlocked then
         State.mGunOut = false
-        State.mVelocity = Vector.new(0, 0, 0)
+        StopMovement()
         State.mSpeed = 0
         UpdateAnimation()
         UpdateGun()
@@ -1718,7 +1623,7 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
     if Playing and not Down and not MenuOpen then
         if Entry.Role == "Hider" then
             HiderInput()
-        elseif Entry.Role == "Hunter" then
+        elseif Entry.Role == "Hunter" and State.mAction ~= "Facility" then
             HunterInput()
         end
     else
@@ -1731,7 +1636,7 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
         UseGraph()
     end
 
-    -- 움직이면 시설 이용과 동작이 끝납니다.
+    -- 이동 입력은 이모트 같은 일반 동작을 중단합니다.
     local WantsMove = Axis(Key.W, Key.S) ~= 0 or Axis(Key.D, Key.A) ~= 0
     if WantsMove and State.mAction ~= nil and State.mAction ~= "Facility" then
         StopAction()
@@ -1739,7 +1644,7 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
 
     if Shared.Western then
         local Animation = Shared.Western.SafePlayerTick(Entry, Step,
-            WantsMove or not Playing or MenuOpen or State.mGunOut)
+            WantsMove, not Playing or MenuOpen or State.mGunOut)
         if Animation then
             State.mAction = "Facility"
             local Job = Shared.Western.Jobs[Entry.Id]

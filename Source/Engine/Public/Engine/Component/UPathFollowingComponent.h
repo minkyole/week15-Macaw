@@ -43,8 +43,7 @@ namespace Engine {
 		float mBestDistance{};
 		float mTimeWithoutProgress{};
 		FVector mSmoothedAvoidance{};
-		float mAvoidanceSide{1.0f};
-		float mAvoidanceFlipTimer{};
+		float mAvoidanceSide{};
 	};
 
 }

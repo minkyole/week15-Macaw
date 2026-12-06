@@ -83,6 +83,18 @@ namespace Renderer {
             bool mValid{}; ///< 현재 프레임 패스가 이 출력을 읽어도 되는지 여부입니다.
         };
 
+        struct FStaticDrawSection {
+            CoreUObject::TObjectRef<Asset::UMaterial> mMaterial{};
+            Uint32 mFirstIndex{};
+            Uint32 mIndexCount{};
+        };
+
+        struct FStaticDrawCache {
+            Core::TArray<FStaticDrawSection> mSections{};
+            Core::FRevision mLayoutRevision{};
+            Index_t mLod{InvalidIndex};
+        };
+
         /**
          * @brief 패스가 사용할 정점 팩토리이며 스킨 캐시 출력이 유효하면 SkinCached를 고릅니다.
          * @return 렌더러가 고른 정점 팩토리 종류입니다.
@@ -138,6 +150,8 @@ namespace Renderer {
          * @brief 처음 등록된 뒤 월드 행렬이 바뀐 적이 있으면 true입니다. 언리얼의 Movable처럼 그림자 캐시에 넣지 않고 매 프레임 그립니다.
          */
         bool mMoved{};
+
+        mutable FStaticDrawCache mStaticDrawCache{};
     };
 
 }

@@ -42,11 +42,11 @@ local RoamLastAnim, RoamLastPhase, RoamLastLoop
 local WalkAnimation = "Animations/ActionAdventure/walking.masset"
 local Working = false  -- 시설 동작을 반복 애니메이션으로 쓰는 중인지
 
-local function PlayWestern(Town, Path, Looping, Phase)
+local function PlayWestern(Town, Path, Looping, Phase, Immediate)
     local Resolved = Town.AnimationFor(Entry, Path)
     local LoopFlag = Looping ~= false
     if RoamLastAnim == Resolved and RoamLastPhase == Phase and RoamLastLoop == LoopFlag then return end
-    if Mesh.BeginAnimationBlend then Mesh:BeginAnimationBlend(0.18) end
+    if not Immediate and Mesh.BeginAnimationBlend then Mesh:BeginAnimationBlend(0.18) end
     local Played = Mesh:PlayAnimation(Resolved, LoopFlag, 1)
     if not Played and Resolved ~= Path then
         Resolved = Path
@@ -130,6 +130,7 @@ local function UpdateWesternRoam(DeltaTime)
                 if Animation then
                     if Job then RoamLastFacilityId = Job.Facility.Id end
                     PlayWestern(Town, Animation, Looping, Phase)
+                    return
                 else
                     Patrol:SetBlackboardBoolean(Keys.ActionComplete, true)
                 end
@@ -213,6 +214,15 @@ function BeginPlay()
 
     Entry = Shared.Game.Register(Actor, "NPC")
 
+    Entry.OnFacilityTaken = function()
+        if WesternRoam then
+            RoamActionStarted = false
+            PlayWestern(Shared.Western, IdleAnimation, true, nil, true)
+        elseif not OneShot then
+            Loop, Rate, Working = IdleAnimation, 1, false
+            PlayLoop()
+        end
+    end
     Entry.OnMistakenShot = function()
         if OneShot and Entry.Animation == Config.Anim.Angry then return end
         if WesternRoam and Shared.Western then
@@ -321,6 +331,10 @@ function Tick(DeltaTime)
             RoamNextAttempt = Shared.Western.Clock + 1.0
         end
         return
+    end
+    if Working and not Entry.Facility and not OneShot then
+        TakeWorkSlot()
+        PlayLoop()
     end
     if Patrol and not OneShot then
         local Moving = Patrol:IsPatrolMoving()
