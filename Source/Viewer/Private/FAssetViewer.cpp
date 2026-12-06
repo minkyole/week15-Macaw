@@ -175,7 +175,7 @@ EViewerPrepareResult FAssetViewer::PrepareCapture(Core::FString& Error) {
     return PrepareCapture(mContent != nullptr ? mContent->GetCaptureState() : FViewerCaptureState{}, Error);
 }
 
-bool FAssetViewer::Render(const Engine::FPrimitiveDrawInterface* EditorElements, const Engine::FPrimitiveDrawInterface* BackgroundOverlay, bool CheckerboardBackground) {
+bool FAssetViewer::Render(const Engine::FPrimitiveDrawInterface* EditorElements, const Engine::FPrimitiveDrawInterface* BackgroundOverlay, bool CheckerboardBackground, Index_t ForcedMeshLod) {
     if (mRenderer == nullptr || mContent == nullptr || !mContent->IsReady()) {
         return false;
     }
@@ -194,6 +194,7 @@ bool FAssetViewer::Render(const Engine::FPrimitiveDrawInterface* EditorElements,
     mContent->BuildOverlay(ContentOverlay, mCamera.GetRadius());
 
     Engine::FSceneViewFamily Family{mContent->GetScene(), mTarget.get(), mCamera.CalcSceneView(mSize), EditorElements, mViewMode, mShowFlags, mGridSpacing};
+    Family.mForcedMeshLod = ForcedMeshLod;
     Family.mBackgroundOverlay = BackgroundOverlay != nullptr ? BackgroundOverlay : &ContentOverlay;
     Family.mCheckerboardBackground = CheckerboardBackground;
 

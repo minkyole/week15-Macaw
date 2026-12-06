@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Core/Types.h"
+#include "Core/FRevision.h"
 #include "CoreUObject/UObject.h"
 #include "Asset/FMeshData.h"
 #include "Asset/FMeshSimplifier.h"
@@ -20,7 +21,9 @@
 #include <filesystem>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string_view>
 #include "UStaticMesh.generated.h"
 
 namespace PhysicsRuntime {
@@ -28,6 +31,32 @@ namespace PhysicsRuntime {
 }
 
 namespace Asset {
+
+    enum class EMeshLodGroup {
+        Auto,
+        Architecture,
+        SmallProp,
+        LargeProp,
+        Decoration,
+        Foliage,
+        Vista,
+        Character,
+        NoReduction
+    };
+
+    struct FMeshLodPreset {
+        Asset::EMeshLodGroup mGroup{};
+        const char* mName{};
+        const char* mLabel{};
+        Uint32 mMaxLevels{};
+        Uint32 mTargetTriangles{};
+        float mTriangleRatio{};
+        float mPixelError{};
+    };
+
+    std::span<const Asset::FMeshLodPreset> GetMeshLodPresets();
+    const Asset::FMeshLodPreset& GetMeshLodPreset(Asset::EMeshLodGroup Group);
+    std::optional<Asset::EMeshLodGroup> FindMeshLodGroup(std::string_view Name);
 
     /**
      * @brief CPU 메시 데이터와 Direct3D 정점·인덱스 버퍼 관리를 담당합니다.
@@ -172,6 +201,14 @@ namespace Asset {
          * @return 1 이상의 LOD 수입니다.
          */
         Uint32 GetLodCount() const;
+
+        Uint32 GetLodTriangleCount(Index_t Lod) const;
+        Asset::EMeshLodGroup GetLodGroup() const;
+        Core::FRevision GetLodGroupRevision() const;
+        static Core::FRevision GetLatestLodGroupRevision();
+        std::optional<Asset::EMeshLodGroup> GetLodGroupOverride() const;
+        void ConfigureLodGroup(Asset::EMeshLodGroup DefaultGroup, std::optional<Asset::EMeshLodGroup> Override);
+        void SetLodGroupOverride(std::optional<Asset::EMeshLodGroup> Override);
 
         /**
          * @brief LOD가 원래 표면에서 가장 멀리 벗어난 거리를 반환합니다.
@@ -371,6 +408,9 @@ namespace Asset {
          * @brief 단순화로 LOD를 만들지 여부입니다.
          */
         bool mGeneratedLodsEnabled{true};
+        Asset::EMeshLodGroup mDefaultLodGroup{Asset::EMeshLodGroup::Auto};
+        std::optional<Asset::EMeshLodGroup> mLodGroupOverride{};
+        Core::FRevision mLodGroupRevision{};
 
         /**
          * @brief 정점을 합칠 때 함께 비교할 정점별 추가 속성 바이트입니다.
