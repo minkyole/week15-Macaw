@@ -49,7 +49,9 @@ namespace Game {
         void HandleCharacter(wchar_t Character);
 
         Game::FRoomBrowser::FCommand Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input, bool Interactive);
-        void DrawLoading(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FString& Message);
+        void SetLoadingRole(const Core::FString& Role) { mLoadingRole = Role; }
+        void SetLoadingGuides(Asset::UTexture2D* Hider, Asset::UTexture2D* Hunter);
+        void DrawLoading(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FString& Message, const Core::FInput& Input);
         void DrawLobby(Engine::FWidgetDrawList& DrawList, const FVector2& Size, std::optional<Uint8> LobbyState, const Core::FString& Notice);
 
     private:
@@ -82,6 +84,7 @@ namespace Game {
 
     private:
         CoreUObject::TObjectRef<Asset::UTexture2D> mBackground{};
+        CoreUObject::TObjectRef<Asset::UTexture2D> mLoadingHider{}, mLoadingHunter{};
         Core::TArray<Game::FRoomInfo> mRooms{};
         Core::TArray<Core::FString> mCredits{};
         std::wstring mEndpoint{};
@@ -90,6 +93,7 @@ namespace Game {
         bool mNicknameSinglePlayer{};
         Core::FString mRoomName{};
         Core::FString mStatus{};
+        Core::FString mLoadingRole{};
         Game::FRoomBrowser::FCommand mCommand{};
         Game::FRoomBrowser::EPage mPage{Game::FRoomBrowser::EPage::None};
         FVector2 mSize{};

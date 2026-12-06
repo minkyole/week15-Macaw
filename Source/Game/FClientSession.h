@@ -46,6 +46,8 @@ namespace Game {
         bool Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& TravelOffer, Core::FString& Error);
         std::optional<Uint8> GetLobbyState() const;
         const Core::FString& GetRoomNotice() const;
+        const Core::FString& GetLoadingRole() const { return mLoadingRole; }
+        void ClearLoadingRole() { mLoadingRole.clear(); }
         bool IsTravelPending() const { return mTravelPending; }
         void BeginTravel() { mTravelPending = true; }
 
@@ -75,6 +77,7 @@ namespace Game {
         Core::TArray<Game::FPlayerMove> mUnsentMoves{};
         Core::FString mGameSnapshot{};
         Core::FString mRoomNotice{};
+        Core::FString mLoadingRole{};
         bool mTravelPending{};
         std::optional<Uint8> mLobbyState{};
         FVector mLastMoveDirection{};

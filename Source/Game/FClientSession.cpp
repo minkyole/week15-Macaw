@@ -151,6 +151,7 @@ namespace Game {
         std::optional<Game::FOwnerMoveState> OwnerMove{};
         while (Connection.Read(Message)) {
             if (Message.mType == Game::ENetMessage::PrepareTravel) {
+                mLoadingRole = (Message.mPayload == "Hider" || Message.mPayload == "Hunter") ? Message.mPayload : Core::FString{};
                 mTravelPending = true;
                 continue;
             }

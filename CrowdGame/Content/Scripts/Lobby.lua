@@ -136,6 +136,10 @@ local function Start()
         return
     end
     SaveChoices()
+    local Role = World.GetSessionValue("CrowdGame.PlayerRole") or "Random"
+    if Role == "Random" then Role = math.random(2) == 1 and "Hunter" or "Hider" end
+    World.SetSessionValue("Macaw.MatchRole.Local", Role)
+    World.SetSessionValue("Macaw.Loading.Role", Role)
     World.SetSessionValue("Macaw.Loading.Request", "1")
     Starting = 0.4
 end

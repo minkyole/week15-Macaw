@@ -99,6 +99,7 @@ function BeginPlay()
 end
 
 local function UpdateResident(DeltaTime)
+    if World.GetNetMode and World.GetNetMode() == "Client" then return end
     if not Initialized then
         Town = Shared.Western
         if Town and Town.Clock < NextAttempt then return end

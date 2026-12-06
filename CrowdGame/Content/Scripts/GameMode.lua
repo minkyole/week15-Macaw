@@ -48,9 +48,9 @@ Shared.Config = {
     -- 헌터
     StartAmmo = 10,
     AmmoPerCatch = 2,
-    HintCooldown = 30,        -- T 수동 거리 힌트
+    HintCooldown = 20,        -- T 수동 거리 힌트
     HintRange = {Warm = 8, Normal = 20}, -- 이 거리(m) 안이면 Warm, 그다음 Normal, 그 밖은 Cold
-    HintShowTime = 10,
+    HintShowTime = 2,
 
     -- 하이더
     IdleLimit = 20,           -- 이만큼 가만히 있으면 떨면서 노출
@@ -145,7 +145,7 @@ local NetMode = World.GetNetMode and World.GetNetMode() or "Standalone"
 local NetworkAuthority = NetMode == "DedicatedServer" or NetMode == "ListenServer"
 
 ------------------------------------------------------------------ 시네마틱(대사)
--- 「코치님, 잠깐만요!」 인트로와 엔딩입니다. 대사는 여기만 고치면 됩니다(일반·서부 플레이어가 같은 연출을 재생).
+-- 직접 맵 실행용 대체 대본입니다. 전용 씬의 원본 대본은 CinematicDirector.lua에 함께 반영합니다.
 --   Who  : 말하는 사람(비우면 해설·지문으로 보임)
 --   Text : 자막
 --   Time : 이 줄을 보여 줄 초(없으면 Shared.Cinematics.LineTime)
@@ -160,58 +160,72 @@ Shared.Cinematics = {
     Intro = {
         Chapter = "레퍼런스 체크하고 오겠습니다", Stage = "Lab",
         Lines = {
-            {Who="교육생 A", Text="이번 주 과제 얼마나 진행했지?", Speaker="A", Shot="Desk"},
-            {Who="교육생 B", Text="필수과제는 다 했는데 선택과제는 남았어.", Speaker="B", Shot="Desk", Time=3.4},
-            {Who="교육생 A", Text="필수과제만 다 하면 되는 거 아니야?", Speaker="A", Shot="Close"},
-            {Who="교육생 B", Text="근데 전 기수 선배들은 다 했대.", Speaker="B", Shot="Close"},
+            {Who="교육생 A", Text="이번 주 과제 얼마나 진행했지?", Speaker="A", Shot="Desk", Time=3},
+            {Who="교육생 B", Text="필수과제는 다 했는데 선택과제는 남았어.", Speaker="B", Shot="Desk", Time=3.6},
+            {Who="교육생 A", Text="필수과제만 다 하면 되는 거 아니야?", Speaker="A", Shot="Close", Time=3.05},
+            {Who="교육생 B", Text="근데 전 기수 선배들은 다 했대.", Speaker="B", Shot="Close", Time=3},
             {Text="GTA6 - 출시 카운트다운", Shot="Screen", Card="Countdown", Action="Alert", Time=3},
             {Text="GTA6 - 지금 플레이 가능", Shot="Wide", Card="Launch", Action="Alert", Time=1.8},
-            {Who="교육생 B", Text="GTA6는 해야 되는데...", Speaker="B", Shot="Close"},
+            {Who="교육생 B", Text="GTA6는 해야 되는데...", Speaker="B", Shot="Close", Time=3},
             {Who="교육생 A", Text="하면 하지.", Speaker="A", Shot="Close", Time=1.8},
-            {Who="교육생 C", Text="코치님 오시면?", Speaker="C", Shot="Close", Time=2},
-            {Who="교육생 D", Text="이번 주 과제 내용이 GTA6에 다 들어 있대.", Speaker="D", Shot="Desk", Time=3.4},
-            {Who="교육생 A", Text="그러면 우리 잠깐 레퍼런스 체크하고 돌아올까?", Speaker="A", Shot="Wide", Time=3.6},
-            {Who="교육생 D", Text="그래. 궁금해해야 된다니까.", Speaker="D", Shot="Close", Time=2.6},
-            {Text="레퍼런스 체크하고 오겠습니다.", Shot="Screen", Card="Note", Action="Portal", Time=2.2},
-            {Text="미국 서부 마을 / 레퍼런스 체크 중", Stage="West", Shot="Arrival", Action="Escape", Time=2.2},
-            {Who="코치님", Text="레퍼런스 테스트를 하러 갔다고?", Stage="Lab", Speaker="CoachA", Shot="Coach", Action="Inspect", Time=3},
+            {Who="교육생 C", Text="코치님 오시면?", Speaker="C", Shot="Close", Time=2.0},
+            {Who="교육생 D", Text="이번 주 과제 내용이 GTA6에 다 들어 있대.", Speaker="D", Shot="Desk", Time=3.55},
+            {Who="교육생 A", Text="그러면 우리 잠깐 레퍼런스 체크하고 돌아올까?", Speaker="A", Shot="Wide", Time=3.8},
+            {Who="교육생 B", Text="그래. 궁금해해야 된다니까.", Speaker="B", Shot="Close", Time=2.6},
+            {Who="교육생 D", Text="어? 이거 왜 전체화면이 안 꺼져?", Speaker="D", Shot="Desk", Action="Glitch", Time=3.0},
+            {Who="교육생 C", Text="잠깐, 우리 손이 왜 이래?", Speaker="C", Shot="Hands", Action="Hands", Time=3.0},
+            {Text="", Shot="EnterScreen", Action="Portal", Beat="Absorb", Time=2.4},
+            {Text="레퍼런스 체크하고 오겠습니다.", Shot="Screen", Card="Note", Beat="Gone", Time=2.2},
+            {Text="게임 속 서부 마을", Stage="West", Shot="Arrival", Action="Arrival", Beat="Arrival", Time=2.8},
+            {Who="교육생 B", Text="여기는... 게임 안이잖아?", Speaker="B", Shot="Street", Action="InGame", Time=3.0},
+            {Who="교육생 A", Text="이렇게 된 이상 본격적으로 놀자고.", Speaker="A", Shot="Street", Action="Escape", Beat="Escape", Time=3.6},
+            {Who="코치님 A", Text="레퍼런스 체크하고 오겠다고?", Stage="Lab", Speaker="CoachA", Shot="Empty", Action="Inspect", Beat="Inspect", Time=3.2},
             {Text="위치 추적 완료", Shot="Screen", Card="Identity", Time=4.5},
-            {Who="코치님 A", Text="취업하실 생각이 없으신 건가요?", Speaker="CoachA", Shot="Coach", Time=3},
-            {Who="코치님 B", Text="걸리면 남은 기간은 주말 없이 코딩할 준비 하시길 바랍니다.", Speaker="CoachB", Shot="Coach", Time=4.2},
-            {Text="코치님 접속", Stage="West", Shot="Boots", Action="CoachArrival", Time=2},
-            {Who="교육생", Text="코치님 접속하셨다. NPC인 척해!", Speaker="A", Shot="Wide", Action="Blend", Time=2.5},
-            {Text="", Shot="Handoff", Time=2},
+            {Who="코치님 A", Text="취업하실 생각이 없으신 건가요?", Speaker="CoachA", Shot="Coach", Time=3.4},
+            {Who="코치님 B", Text="직접 데리러 가겠습니다. 걸리면 남은 기간은 주말 없이 코딩할 준비 하시길 바랍니다.", Speaker="CoachB", Shot="Coach", Time=7.0},
+            {Text="", Shot="EnterScreen", Action="Connect", Beat="Connect", Time=1.5},
+            {Text="코치님 접속", Stage="West", Shot="Boots", Action="CoachArrival", Beat="CoachArrival", Time=2.4},
+            {Who="교육생", Text="코치님 들어오셨다! 다들 NPC인 척해!", Speaker="A", Shot="Street", Action="Blend", Time=3.85},
+            {Text="", Shot="Crane", Action="Blend", Time=2.6},
         },
         Goals={Hider="군중에 섞여 코치님을 피하세요!", Hunter="도망친 교육생을 찾아 테크랩으로 복귀시키세요!"}, GoalTime=3,
     },
     HunterWin = {
-        Chapter="강제 테크랩 복귀", Stage="Lab",
+        Chapter="강제 로그아웃", Stage="West",
         Lines={
-            {Text="토요일 오후 / 테크랩 교육실", Shot="Wide", Card="Weekend", Time=2.5},
-            {Who="교육생", Text="게임하고 싶다... GTA 하고 싶어... 증바람 하고 싶어...", Speaker="A", Shot="Desk", Action="Exhausted", Time=4.5},
-            {Text="", Speaker="CoachA", Shot="CoachReveal", Action="Guard", Time=2},
-            {Who="코치님", Text="AI에 잡아먹히면 안 됩니다. 열심히 공부하세요.", Speaker="CoachA", Shot="Coach", Time=4},
+            {Text="강제 로그아웃", Stage="West", Shot="Capture", Action="Logout", Beat="Logout", Time=3.5},
+            {Text="토요일 오후 / 테크랩 교육실", Stage="Lab", Shot="Wide", Action="Respawn", Beat="Respawn", Time=2.8},
+            {Who="교육생 A", Text="게임 속으로 도망쳐도 잡혀오다니.", Speaker="A", Shot="Desk", Time=3.25},
+            {Who="교육생 A", Text="게임하고 싶다... GTA 하고 싶어... 증바람 하고 싶어...", Speaker="A", Shot="Desk", Action="Exhausted", Time=6.35},
+            {Text="", Speaker="CoachA", Shot="CoachReveal", Action="Guard", Beat="Guard", Time=2},
+            {Who="코치님 A", Text="AI에 잡아먹히면 안 됩니다. 열심히 공부하세요.", Speaker="CoachA", Shot="Coach", Time=4.85},
+            {Who="코치님 B", Text="게임은 취업하고 하시길 바랍니다.", Speaker="CoachB", Shot="Coach", Time=2.4},
             {Text="타닥타닥...", Shot="Wide", Action="Typing", Time=2},
-        }, Banner="강제 테크랩 복귀",
+        }, Banner="강제 로그아웃",
     },
     HiderWin = {
         Chapter="딱 한 판만 더", Stage="Studio",
         Lines={
-            {Text="GTA 개발 회사 / 첫 출근", Shot="Wide", Card="Studio", Time=2.2},
-            {Who="교육생 A", Text="우리가 GTA 만드는 회사에 취업할 줄은 꿈에도 몰랐어.", Speaker="A", Shot="Close", Time=4},
-            {Who="교육생 B", Text="그러니까. 게임 좀 했을 뿐인데 이렇게 될 줄이야.", Speaker="B", Shot="Close", Time=3.5},
-            {Who="교육생 C", Text="취업 어렵다는 거 다 호들갑이었네. 역시 놀아도 된다니까!", Speaker="C", Shot="Close", Time=4.2},
+            {Text="GTA 개발 회사 / 첫 출근", Shot="Wide", Card="Studio", Action="Celebrate", Time=2.2},
+            {Who="교육생 A", Text="우리가 GTA 만드는 회사에 취업할 줄은 꿈에도 몰랐어.", Speaker="A", Shot="Close", Time=4.75},
+            {Who="교육생 B", Text="그러니까. 게임 좀 플레이해도 취업하는 데 문제가 없었던 거야.", Speaker="B", Shot="Close", Time=4.4},
+            {Who="교육생 C", Text="취업 어렵다는 거 다 호들갑이었네. 역시 놀아도 된다니까!", Speaker="C", Shot="Close", Time=4.85},
             {Text="입사를 축하합니다!", Shot="Wide", Action="Celebrate", Time=3},
             {Text="", Speaker="A", Shot="DreamBlur", Action="Dream", Time=2},
-            {Who="코치님", Text="지금 주무시는 건가요?", Stage="Lab", Speaker="CoachA", Shot="Wake", Action="Wake", Time=2.8},
-            {Who="코치님", Text="잠은 외출 사용하고 주무시길 바랍니다.", Speaker="CoachA", Shot="Coach", Time=3.4},
-            {Who="교육생 A", Text="꿈이었다니... 이럴 수가.", Speaker="A", Shot="Close", Action="Disbelief", Time=2.2},
-            {Who="교육생 B", Text="이럴 수가.", Speaker="B", Shot="Close", Time=1.1},
-            {Who="교육생 C", Text="이럴 수가.", Speaker="C", Shot="Close", Time=1.1},
+            {Who="코치님 A", Text="지금 주무시는 건가요?", Stage="Lab", Speaker="CoachA", Shot="Wake", Action="Wake", Time=2.8},
+            {Who="코치님 B", Text="잠은 외출 사용하고 주무시길 바랍니다.", Speaker="CoachB", Shot="Coach", Time=3.4},
+            {Who="교육생 A", Text="게임에 들어간 것까지 꿈이었어?\n이럴 수가.", Speaker="A", Shot="Close", Action="Disbelief", Time=4.15},
+            {Who="교육생 B", Text="이럴 수가.", Speaker="B", Shot="Close", Time=1.95},
+            {Who="교육생 C", Text="이럴 수가.", Speaker="C", Shot="Close", Time=1.85},
             {Who="교육생 D", Text="이럴 수가.", Speaker="D", Shot="Close", Time=2.2},
         }, Banner="꿈에서도 레퍼런스 체크 중",
     },
 }
+
+for _, Scene in ipairs({Shared.Cinematics.Intro, Shared.Cinematics.HunterWin, Shared.Cinematics.HiderWin}) do
+    Scene.Beats = {}
+    for I, Line in ipairs(Scene.Lines) do if Line.Beat then Scene.Beats[Line.Beat] = I end end
+end
 
 function Shared.Cinematics.Length(Scene)
     local Total = 2
@@ -245,6 +259,8 @@ Sound.Catalog = {
     SFX_Combat_Revolver_Shot_Player = {"Combat", 5, 1.0, 6, 120}, SFX_Combat_Revolver_Shot_NPC = {"Combat", 5, 0.9, 6, 120},
     SFX_Combat_Revolver_Draw = {"Combat", 3, 0.6, 1.5, 20}, SFX_Combat_Revolver_Holster = {"Combat", 3, 0.5, 1.5, 20},
     SFX_Combat_Revolver_Hammer = {"Combat", 4, 0.7, 1.5, 20},
+    -- 발차기: 휘두르는 가죽 소리, 맞으면 둔탁한 타격음(전용 효과음이 없어 비슷한 소리를 씁니다).
+    SFX_Tack_Rein_Pull = {"Tack", 3, 0.55, 1.5, 20}, SFX_Prop_Crate_SetDown = {"Prop", 4, 1.0, 2, 30},
     SFX_Combat_Impact_Dirt = {"Combat", 5, 0.8, 2, 40}, SFX_Combat_Impact_Wood = {"Combat", 5, 0.8, 2, 40},
     SFX_Combat_Impact_Stone = {"Combat", 5, 0.8, 2, 40}, SFX_Combat_Impact_Metal = {"Combat", 5, 0.8, 2, 40},
     SFX_Horse_Call_Whistle = {"Horse", 2, 1.0, 4, 60},
@@ -817,6 +833,7 @@ function Game.RequestSlap(Slapper, Direction)
     end
 
     local Here = Slapper.Actor:GetActorLocation()
+    Sound.Emit("SFX_Tack_Rein_Pull", Here + Vector.new(0, 0, 0.9))
     local Forward = Direction or Slapper.Actor:GetActorTransform().Rotation:RotateVector(Vector.new(1, 0, 0))
     local Target, Best = nil, Config.SlapRange
     for Entry in Game.Each(function(E) return E ~= Slapper and not IsDown(E) end) do
@@ -835,6 +852,7 @@ function Game.RequestSlap(Slapper, Direction)
     if Target.Role == "Hunter" and not Lobby then
         Slapper.Cooldowns.Slap = Config.SlapCooldown
     end
+    Sound.Emit("SFX_Prop_Crate_SetDown", Target.Actor:GetActorLocation() + Vector.new(0, 0, 1))
     KnockDown(Target, Config.RagdollTime, "Slapped", true, Slapper)
     return Target
 end
@@ -1017,7 +1035,9 @@ function Game.StartRound(PlayerRole)
         return
     end
 
-    local StartingRole = PlayerRole or Config.PlayerRole
+    local ReservedLocal = not NetworkAuthority and World.GetSessionValue and World.GetSessionValue("Macaw.MatchRole.Local")
+    local StartingRole = PlayerRole or ((ReservedLocal == "Hunter" or ReservedLocal == "Hider") and ReservedLocal) or Config.PlayerRole
+    if ReservedLocal and World.SetSessionValue then World.SetSessionValue("Macaw.MatchRole.Local", "") end
     if StartingRole == "Random" then StartingRole = math.random(2) == 1 and "Hunter" or "Hider" end
     Round.Number = Round.Number + 1
     Round.Final = false
@@ -1059,9 +1079,16 @@ function Game.StartRound(PlayerRole)
     end
 
     if Players then
+        local Reserved, HunterCount, Complete = {}, 0, true
+        for _, Entry in ipairs(Players) do
+            local Role = Entry.PlayerId and World.GetSessionValue and World.GetSessionValue("Macaw.MatchRole." .. Entry.PlayerId)
+            Reserved[Entry.PlayerId or Entry.Id] = Role
+            if Role == "Hunter" then HunterCount = HunterCount + 1 end
+            if Role ~= "Hunter" and Role ~= "Hider" then Complete = false end
+        end
         local HunterIndex = math.random(#Players)
         for Index, Entry in ipairs(Players) do
-            SetRole(Entry, Index == HunterIndex and "Hunter" or "Hider")
+            SetRole(Entry, Complete and HunterCount == 1 and Reserved[Entry.PlayerId or Entry.Id] or (Index == HunterIndex and "Hunter" or "Hider"))
         end
         return
     end
@@ -1287,6 +1314,18 @@ end
 local Network = {}
 Game.Network = Network
 
+-- Called only by the server when the host starts: reserve roles before travel.
+function Network.PrepareRoles()
+    local Players = MatchPlayers()
+    if #Players < 2 or not World.SetSessionValue then return nil end
+    local Hunter = math.random(#Players)
+    for Index, Entry in ipairs(Players) do
+        World.SetSessionValue("Macaw.MatchRole." .. Entry.PlayerId, Index == Hunter and "Hunter" or "Hider")
+    end
+    World.SetSessionValue("Macaw.MatchRole.Count", tostring(#Players))
+    return ""
+end
+
 function Network.Join(Pawn, PlayerId)
     local Entry = Game.Find(Pawn) or Game.Register(Pawn, "Player")
     Entry.PlayerId = PlayerId
@@ -1477,7 +1516,7 @@ function Network.Action(Pawn, _, Action, Direction)
                 NetworkNotice(Entry, string.format("거리 힌트는 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Mark"))))
             else
                 local Hint = Game.RequestDistanceHint(Entry)
-                NetworkNotice(Entry, Hint and "거리 힌트 활성화 (10초)" or "거리 힌트를 사용할 수 없어요")
+                NetworkNotice(Entry, Hint and "거리 힌트 활성화 (2초)" or "거리 힌트를 사용할 수 없어요")
             end
         end
     elseif Entry.Role == "Hider" then
@@ -1630,7 +1669,7 @@ end
 
 function Tick(DeltaTime)
     -- 모든 캐릭터가 BeginPlay에서 등록을 마친 뒤 첫 라운드를 시작합니다.
-    if Round.State == "Waiting" and (not NetworkAuthority or Config.IsLobby or #MatchPlayers() >= 2) then
+    if Round.State == "Waiting" and (not NetworkAuthority or Config.IsLobby or #MatchPlayers() >= (tonumber(World.GetSessionValue and World.GetSessionValue("Macaw.MatchRole.Count")) or 2)) then
         Game.StartRound()
         if Config.IsLobby then
             Round.State = "Lobby"
@@ -1773,6 +1812,8 @@ function Shared.Cinematics.CreatePlayback(Actor, State, Settings, NetworkView, C
     function Stage.Play(Person, Animation, Loop)
         if Person and Person.Mesh and Person.Animation ~= Animation then
             local Path = Animation:find("/", 1, true) and Animation or ("Animations/Mixamo/" .. Animation .. ".masset")
+            if Animation == "Running" then Path = "Animations/ActionAdventure/running.masset" end
+            if Animation == "Walking" then Path = "Animations/ActionAdventure/walking.masset" end
             Person.Mesh:PlayAnimation(Path, Loop ~= false, 1)
             Person.Animation = Animation
         end
@@ -1832,7 +1873,7 @@ function Shared.Cinematics.CreatePlayback(Actor, State, Settings, NetworkView, C
         end
         if World.SpawnSkeletalMesh then
             for I, ID in ipairs({"A","B","C","D","CoachA","CoachB"}) do
-                local Model = ({"Ch38_nonPBR","Ch02_nonPBR","Ch08_nonPBR","Ch17_nonPBR","Ch31_nonPBR","Ch38_nonPBR"})[I]
+                local Model = ({"Ch38_nonPBR","Ch02_nonPBR","Ch08_nonPBR","Ch17_nonPBR","Ch31_nonPBR","Ch20_nonPBR"})[I]
                 local A = Stage.Track(World.SpawnSkeletalMesh("Cine_"..ID, "Characters/"..Model.."/"..Model..".masset",
                     "Characters/"..Model.."/"..Model.."_Skeleton.masset", Stage.Pose(Cine.Origin+Cine.Locations[ID], -math.pi/2)))
                 if A then Cine.Cast[ID] = {Actor=A, Mesh=A:GetComponentByClass("USkeletalMeshComponent"), Model=Model, ID=ID} end
@@ -1854,7 +1895,7 @@ function Shared.Cinematics.CreatePlayback(Actor, State, Settings, NetworkView, C
             if Action=="Escape" and not Coach then Stage.Play(P, "Running") end
             if Action=="Blend" and not Coach then Stage.Play(P, ({A="Standing Idle",B="Talking",C="Clapping",D="Standing Idle"})[ID]) end
             if Action=="Exhausted" and not Coach then Stage.Play(P, "Sitting Dazed") end
-            if Cine.Scene==Shared.Cinematics.HunterWin and Index>=3 and Coach then Stage.Play(P, "Animations/Pistol/pistol idle.masset") end
+            if Cine.Scene==Shared.Cinematics.HunterWin and Index >= (Cine.Scene.Beats.Guard or math.huge) and Coach then Stage.Play(P, "Animations/Pistol/pistol idle.masset") end
             if (Action=="Celebrate" or Place=="Studio" and Index==0) and not Coach then Stage.Play(P, "Cheering") end
             if (Action=="Dream" or Action=="Wake") and not Coach then Stage.Play(P, "Sitting Dazed") end
             if Action=="Disbelief" and not Coach then Stage.Play(P, "Sitting Disbelief") end
@@ -1869,7 +1910,7 @@ function Shared.Cinematics.CreatePlayback(Actor, State, Settings, NetworkView, C
                 if P then Cine.Effects = Cine.Effects or {}; table.insert(Cine.Effects,P) end
             end
         end
-        Cine.ShowGuard = Cine.Scene==Shared.Cinematics.HunterWin and Index>=3
+        Cine.ShowGuard = Cine.Scene==Shared.Cinematics.HunterWin and Index >= (Cine.Scene.Beats.Guard or math.huge)
         if Cine.LastPlace and Cine.LastPlace~=Place then
             for _, A in ipairs(Cine.Effects or {}) do if A:IsValid() then
                 local M=A:GetComponentByClass("UParticleSystemComponent")
@@ -1888,9 +1929,14 @@ function Shared.Cinematics.CreatePlayback(Actor, State, Settings, NetworkView, C
             local Coach=ID:find("Coach")~=nil
             local Height=Place=="Lab" and not Coach and 0.45 or 0
             local At = Base+Offset+Vector.new(0,0,Height)
-            if Place=="West" and Line and Line.Action=="Escape" and not Coach then At=At+Vector.new(T*2.2,0,0) end
-            if Place=="Lab" and Cine.Scene==Shared.Cinematics.Intro and Index>=15 and not Coach then At=At+Vector.new(0,0,-1000) end
-            if Coach and ((Cine.Scene==Shared.Cinematics.Intro and Index<15) or (Cine.Scene==Shared.Cinematics.HiderWin and Place=="Studio")) then At=At+Vector.new(0,0,-1000) end
+            if Place=="West" and not Coach then
+                local Escape = Cine.Scene.Beats and Cine.Scene.Beats.Escape or math.huge
+                if Index >= Escape then At=At+Vector.new((Index==Escape and T or 1)*2.2,0,0) end
+            end
+            if Place=="Lab" and Cine.Scene==Shared.Cinematics.Intro and Index >= (Cine.Scene.Beats.Gone or math.huge) and not Coach then At=At+Vector.new(0,0,-1000) end
+            if Line and Line.Action=="Logout" and not Coach and T > 0.3 + (({A=1,B=2,C=3,D=4})[ID] or 1)*0.12 then At=At+Vector.new(0,0,-1000) end
+            if Line and Line.Action=="Respawn" and not Coach and T < (({A=1,B=2,C=3,D=4})[ID] or 1)*0.1 then At=At+Vector.new(0,0,-1000) end
+            if Coach and ((Cine.Scene==Shared.Cinematics.Intro and Index < (Cine.Scene.Beats.Inspect or math.huge)) or (Cine.Scene==Shared.Cinematics.HiderWin and Place=="Studio")) then At=At+Vector.new(0,0,-1000) end
             P.Actor:SetActorTransform(Stage.Pose(At,-math.pi/2))
             if NetMode=="Client" and P.Mesh then P.Mesh:TickClientAnimation(Step) end
         end
@@ -2102,7 +2148,7 @@ function Shared.Cinematics.CreatePlayback(Actor, State, Settings, NetworkView, C
                     Txt("CineCard",Card,{Y=-30,Width=1150,Height=280,Size=46,Color=Gold,Z=64})
                 end
             end
-            if Line.Action=="Portal" or Line.Shot=="DreamBlur" then
+            if Line.Action=="Portal" or Line.Action=="Logout" or Line.Action=="Connect" or Line.Shot=="DreamBlur" then
                 Img("CineFlash",nil,{Stretch=true,Z=65,Color=Line.Action=="Portal" and {0.025,0.79,0.49,T*T*0.85} or {0.75,0.85,1,T*T*0.55}})
                 if Line.Action=="Portal" then
                     Img("CinePortalSymbol","Cinematics/JungleSymbol",{Width=160+T*100,Height=(160+T*100)*865/884,Y=-20,Z=66,Color={1,1,1,T*T}})

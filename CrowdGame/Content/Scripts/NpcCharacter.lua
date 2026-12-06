@@ -198,6 +198,8 @@ end
 local Removed = false
 
 function BeginPlay()
+    -- Replicated client meshes are animated by PlayerController snapshots, never local AI.
+    if World.GetNetMode and World.GetNetMode() == "Client" then Removed = true; return end
     local Config = assert(Shared.Config, "Game Mode must be the first actor in the map.")
     -- 로비에서 NPC 수를 줄였으면 남길 목록에 없는 NPC는 등록하지 않고 사라집니다.
     if Shared.NpcKeep and not Shared.NpcKeep[Actor:GetName()] then

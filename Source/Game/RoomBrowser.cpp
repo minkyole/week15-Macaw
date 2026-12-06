@@ -190,11 +190,63 @@ namespace Game {
         return std::move(mCommand);
     }
 
-    void FRoomBrowser::DrawLoading(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FString& Message) {
+    void FRoomBrowser::SetLoadingGuides(Asset::UTexture2D* Hider, Asset::UTexture2D* Hunter) {
+        mLoadingHider = Hider;
+        mLoadingHunter = Hunter;
+    }
+
+    void FRoomBrowser::DrawLoading(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FString& Message, const Core::FInput& Input) {
         SetLayout(Size);
         DrawBackground(DrawList);
-        DrawPanel(DrawList, {289.0f, 501.0f, 702.0f, 105.0f});
-        DrawLabel(DrawList, {315.0f, 523.0f, 650.0f, 60.0f}, Message, 26.0f, Cream, Engine::EWidgetHorizontalAlignment::Center);
+        const bool Assigned{mLoadingRole == "Hider" || mLoadingRole == "Hunter"};
+        const bool Hider{mLoadingRole == "Hider"};
+        const unsigned Cell{static_cast<unsigned>((GetTickCount64() / 6000) % 6)};
+        auto* Texture{Assigned ? (Hider ? mLoadingHider.Get() : mLoadingHunter.Get()) : nullptr};
+        if (Texture != nullptr) {
+            struct FTip { const char* Key; const char* Title; const char* Detail; };
+            static const FTip HiderTips[]{
+                {"우클릭", "타깃 설정", "상대 등에 표시하면 10초 뒤 근처 NPC가 공격합니다."},
+                {"좌클릭", "발차기", "가까운 상대를 넘어뜨립니다."},
+                {"Q", "변장", "외형을 바꿔 NPC 군중에 섞이세요."},
+                {"E", "시설 이용", "시설 근처에서 NPC와 같은 행동을 합니다."},
+                {"R 유지", "감정 표현", "동작을 선택하고 버튼을 놓으면 실행합니다."},
+                {"T", "도발", "코치의 시선을 끄는 행동입니다."}};
+            static const FTip HunterTips[]{
+                {"우클릭 유지", "조준", "누르고 있는 동안 총을 꺼내 조준합니다."},
+                {"좌클릭", "사격", "조준 중 발사해서 숨은 교육생을 잡으세요."},
+                {"T", "거리 힌트", "10초 동안 거리 안내 / 쿨타임 30초"},
+                {"팀 포획", "전원 탄약 +2", "누군가 교육생을 잡으면 코치 모두 2발 회복합니다."},
+                {"주의", "NPC 오사격", "일반 NPC를 쏘면 탄약만 소모합니다."},
+                {"주의", "탄약 소진", "코치 전원의 탄약이 0이면 교육생이 승리합니다."}};
+            const auto& T{Hider ? HiderTips[Cell] : HunterTips[Cell]};
+            Core::FString Key{T.Key};
+            for (Index_t Slot{}; Slot < Core::FInput::MaxGamepads; ++Slot) {
+                if (!Input.IsGamepadConnected(Slot)) continue;
+                const auto Type{Input.GetGamepadState(Slot).Type};
+                const bool PS{Type == Core::EGamepadType::PlayStation}, N{Type == Core::EGamepadType::Nintendo};
+                if (Cell == 0) Key = PS ? "L2" : N ? "ZL" : "LT";
+                else if (Cell == 1) Key = PS ? "R2" : N ? "ZR" : "RT";
+                else if (Cell == 2) Key = Hider ? (PS ? "네모" : N ? "Y" : "X") : (PS ? "세모" : N ? "X" : "Y");
+                else if (Hider && Cell == 3) Key = PS ? "O" : N ? "A" : "B";
+                else if (Hider && Cell == 4) Key = PS ? "L1 유지" : N ? "L 유지" : "LB 유지";
+                else if (Hider && Cell == 5) Key = PS ? "세모" : N ? "X" : "Y";
+                if (!Hider && Cell == 0) Key += " 유지";
+                break;
+            }
+            DrawPanel(DrawList, {160, 78, 960, 552});
+            DrawLabel(DrawList, {190, 96, 900, 44}, Hider ? "내 역할: 교육생 / 군중 속에서 살아남으세요" : "내 역할: 코치 / 숨어 있는 교육생을 찾으세요", 23, Gold);
+            const float Col{static_cast<float>(Cell % 2)}, Row{static_cast<float>(Cell / 2)};
+            DrawList.AddTexturedRect(ScaleRect({190, 157, 430, 301}), Texture,
+                {Col / 2, Row / 3, (Col + 1) / 2, (Row + 0.70f) / 3}, {1,1,1,1}, 4);
+            DrawLabel(DrawList, {650, 175, 430, 48}, Hider ? "교육생" : "코치", 30, Gold);
+            DrawLabel(DrawList, {650, 236, 430, 50}, "[" + Key + "] " + T.Title, 28, Cream);
+            DrawLabel(DrawList, {650, 310, 420, 120}, T.Detail, 22, Cream);
+            DrawLabel(DrawList, {190, 480, 900, 38}, "게임 중 F1 / 패드 방향키 위로 내 역할 조작법 보기", 21, Muted);
+            DrawLabel(DrawList, {190, 558, 900, 48}, Message, 24, Cream, Engine::EWidgetHorizontalAlignment::Center);
+        } else {
+            DrawPanel(DrawList, {289, 501, 702, 105});
+            DrawLabel(DrawList, {315, 523, 650, 60}, Message, 26, Cream, Engine::EWidgetHorizontalAlignment::Center);
+        }
     }
 
     void FRoomBrowser::DrawLobby(Engine::FWidgetDrawList& DrawList, const FVector2& Size, std::optional<Uint8> LobbyState, const Core::FString& Notice) {

@@ -332,6 +332,13 @@ namespace Game {
                 continue;
             }
 
+            if (!LoadingScene && mPreload != nullptr && World != nullptr && World->GetGameInstance() != nullptr) {
+                Core::FString Commit{};
+                if (World->GetGameInstance()->TryGetSessionValue(PreloadCommitKey, Commit) && Commit == "1") {
+                    ShowLoadingFrame("게임 맵을 준비하는 중");
+                    continue;
+                }
+            }
             if (mLocalLoadingPending) {
                 ShowLoadingFrame("장면을 불러오는 중");
                 continue;
@@ -531,6 +538,9 @@ namespace Game {
         auto* Background{HasTitle ? mProject.GetAssets()->LoadTexture("UI/LoadingScreen.png", BackgroundError) : nullptr};
         const Core::FString Endpoint{std::format("{}:{}", Options.mHost.empty() ? "127.0.0.1" : Options.mHost, Options.mPort)};
         mRoomBrowser.Initialize(Background, Endpoint, HasTitle);
+        Core::FString GuideError{};
+        mRoomBrowser.SetLoadingGuides(mProject.GetAssets()->LoadTexture("UI/RoleInstructionsHider.png", GuideError),
+            mProject.GetAssets()->LoadTexture("UI/RoleInstructionsHunter.png", GuideError));
         // 제목 화면의 크레딧은 콘텐츠의 Credits.txt(UTF-8)에서 읽습니다. 팀원이 빌드 없이 고칠 수 있습니다.
         Core::FString CreditsError{};
         if (const auto CreditsPath{mProject.GetAssets()->ResolvePath(Core::FilePath::FromUtf8("Credits.txt"), CreditsError)}; !CreditsPath.empty()) {
@@ -806,6 +816,7 @@ namespace Game {
         Core::FString Missing{};
         // 게임 맵으로 갈 때는 인트로를, 경기가 끝나 로비로 돌아갈 때는(Ending이 있으면) 엔딩을 재생합니다.
         const bool PlayEnding{Ending == "Hunter" || Ending == "Hider"};
+        if (PlayEnding || Target == mProject.GetMultiplayerLobbyScene()) mClientSession.ClearLoadingRole();
         if ((!PlayEnding && Target == mProject.GetMultiplayerLobbyScene()) ||mProject.GetAssets()->ResolvePath(Core::FilePath::FromUtf8(IntroScene), Missing).empty()) {
             return false;
         }
@@ -820,6 +831,7 @@ namespace Game {
             Instance->SetSessionValue("CrowdGame.Nickname", mRoomBrowser.GetNickname());
             Instance->SetSessionValue(PreloadSceneKey, Scene);
             Instance->SetSessionValue(PreloadNetworkKey, "1");
+            Instance->SetSessionValue("Macaw.Loading.Role", mClientSession.GetLoadingRole());
             if (PlayEnding) {
                 Instance->SetSessionValue(EndingKey, Ending);
             }
@@ -1108,6 +1120,8 @@ namespace Game {
     }
 
     void Game::FGameApplication::ResetRoomConnection() {
+        mClientSession.ClearLoadingRole();
+        mRoomBrowser.SetLoadingRole({});
         mServerConnection.reset();
         mRoomRequest = {};
         mIsRoomConnection = false;
@@ -1393,7 +1407,14 @@ namespace Game {
             return;
         }
         mMenuDrawList.Clear();
-        mRoomBrowser.DrawLoading(mMenuDrawList, mViewport->GetSize(), Message);
+        Core::FString Role{mServerConnection != nullptr ? mClientSession.GetLoadingRole() : Core::FString{}};
+        if (mServerConnection == nullptr) {
+            if (auto* World{mEngine.GetWorld()}; World != nullptr && World->GetGameInstance() != nullptr) {
+                World->GetGameInstance()->TryGetSessionValue("Macaw.Loading.Role", Role);
+            }
+        }
+        mRoomBrowser.SetLoadingRole(Role);
+        mRoomBrowser.DrawLoading(mMenuDrawList, mViewport->GetSize(), Message, mPlatform.GetInput());
         mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, mViewport->GetSize());
         if (mRenderer.CopyToBackBuffer(mViewport->GetRenderTarget())) {
             mRenderer.Present();

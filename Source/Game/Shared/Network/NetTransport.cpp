@@ -2,6 +2,7 @@
 #include <WS2tcpip.h>
 
 #include "NetTransport.h"
+#include "Core/Log/Log.h"
 
 #include <array>
 #include <format>
@@ -9,9 +10,12 @@
 namespace Game {
 
     namespace {
+        DEFINE_LOG_CATEGORY_STATIC(LogNetTransport, Log, All);
         constexpr std::size_t HeaderSize{3};
-        constexpr std::size_t MaxPayloadSize{8192};
-        constexpr std::size_t MaxBufferSize{32768};
+        // 메시지 길이는 헤더 2바이트에 담기므로 65535바이트가 최대입니다. 게임 상태(NPC 수십 명)는 8KB를 넘을 수 있습니다.
+        constexpr std::size_t MaxPayloadSize{65535};
+        // 클라이언트가 로딩 등으로 잠깐 멈춰도 끊기지 않도록 송수신 버퍼를 넉넉히 둡니다.
+        constexpr std::size_t MaxBufferSize{1024 * 1024};
 
         bool SetNonBlocking(SOCKET Socket) {
             u_long Enabled{1};
@@ -128,6 +132,10 @@ namespace Game {
 
     bool FNetConnection::Queue(Game::ENetMessage Type, std::string_view Payload) {
         if (Payload.size() > MaxPayloadSize || mSend.size() + HeaderSize + Payload.size() > MaxBufferSize) {
+            // 어느 한도를 넘었는지 남깁니다(메시지 하나가 너무 큼 / 상대가 못 받아 쌓인 송신 데이터가 넘침).
+            MACAW_LOG(LogNetTransport, Warning, "Cannot queue net message {}: payload {} bytes (limit {}), pending send {} bytes (buffer limit {}). {}",
+                static_cast<int>(Type), Payload.size(), MaxPayloadSize, mSend.size(), MaxBufferSize,
+                Payload.size() > MaxPayloadSize ? "Payload too large." : "Send buffer full.");
             return false;
         }
 

@@ -22,8 +22,8 @@ namespace Game {
     namespace {
         DEFINE_LOG_CATEGORY_STATIC(LogServerSession, Log, All);
         constexpr std::chrono::seconds HandshakeTimeout{60};
-        // 맵 이동 뒤 클라이언트는 인트로 시네마틱(약 1분)을 보는 동안 맵을 읽고 나서 Ready를 보냅니다.
-        constexpr std::chrono::seconds TravelTimeout{180};
+        // 클라이언트는 에셋 준비와 게임 속 진입 인트로를 마친 뒤 Ready를 보냅니다(TTS 길이도 수용).
+        constexpr std::chrono::seconds TravelTimeout{300};
         constexpr std::chrono::milliseconds MoveTimeout{350};
         constexpr std::chrono::milliseconds CharacterMoveHold{50};
         constexpr std::chrono::milliseconds MoveQueueLifetime{150};
@@ -470,9 +470,20 @@ namespace Game {
         }
         if (Message.mType == Game::ENetMessage::StartMatch) {
             if (Message.mPayload.empty() && Peer.mState == EState::Joined && mIsLobby && Peer.mPlayerId == GetRoomHost() && CanStartMatch()) {
-                // Flush the loading notification before OpenScene can block on map preparation.
+                // Reserve roles in the authoritative lobby before travel; the same session values
+                // are consumed by GameMode when every expected player has joined the match.
+                auto* HostController{Peer.mController.Get()};
+                auto* HostPawn{HostController != nullptr ? HostController->GetPawn() : nullptr};
+                if (mHasLuaNetworkGame && HostPawn != nullptr) {
+                    World.CallLuaNetworkGame("PrepareRoles", *HostPawn, Peer.mPlayerId, {}, FVector{});
+                }
+                // Flush each player's private role before OpenScene can block.
                 for (auto& Client : mPeers) {
-                    Client.mConnection->Queue(Game::ENetMessage::PrepareTravel);
+                    Core::FString Role{};
+                    if (auto* Instance{World.GetGameInstance()}) {
+                        Instance->TryGetSessionValue("Macaw.MatchRole." + std::to_string(Client.mPlayerId), Role);
+                    }
+                    Client.mConnection->Queue(Game::ENetMessage::PrepareTravel, Role);
                     Client.mConnection->Flush();
                 }
                 // 로비 스크립트가 방장이 고른 맵을 "Macaw.MatchScene" 세션 값으로 남기면 그 맵으로 시작합니다.
@@ -589,6 +600,9 @@ namespace Game {
 
         Peer.mNextGameSnapshot = Now + GameSnapshotInterval;
         const auto Snapshot{World.CallLuaNetworkGame("Snapshot", *Pawn, Peer.mPlayerId, {}, FVector{})};
+        if (!Snapshot || Snapshot->empty()) {
+            MACAW_LOG(LogServerSession, Warning, "Player {} game snapshot is empty (Lua Snapshot returned nothing).", Peer.mPlayerId);
+        }
         return (Snapshot && !Snapshot->empty() && Peer.mConnection->Queue(Game::ENetMessage::GameSnapshot, *Snapshot)) || Reject(Peer, "Cannot send the game state.");
     }
 
@@ -726,6 +740,7 @@ namespace Game {
     }
 
     bool FServerSession::Reject(FPeer& Peer, std::string_view Reason) {
+        MACAW_LOG(LogServerSession, Warning, "Rejecting player {}: {}", Peer.mPlayerId, Reason);
         Peer.mState = EState::Closing;
         Peer.mDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
         return Peer.mConnection->Queue(Game::ENetMessage::Rejected, Reason);

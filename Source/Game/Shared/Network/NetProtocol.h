@@ -15,7 +15,7 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/14"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/15"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
     inline constexpr std::size_t MaxNetworkRooms{8};
     inline constexpr std::size_t MaxRoomNameBytes{96};

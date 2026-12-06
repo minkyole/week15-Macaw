@@ -1224,6 +1224,88 @@ local function DrawScoreboard()
     end
 end
 
+local Controls = {}
+local function ControlHint(Label) return Label end
+
+-- BEGIN ROLE GUIDE MODEL
+-- HUD only: authoritative role/timers remain in GameMode/server snapshots.
+local RoleGuide = {Duration = 14}
+function RoleGuide.Update(G, Round, Role, Eligible, Step, Toggle)
+    if Round.State ~= "Playing" then G.Key, G.Left, G.Manual = nil, 0, false return false end
+    if not Eligible or (Round.IntroLeft or 0) > 0 or (Role ~= "Hider" and Role ~= "Hunter") then return false end
+    local Id = tostring(Round.Number or 1) .. ":" .. Role
+    if G.Key ~= Id then G.Key, G.Left, G.Manual = Id, RoleGuide.Duration, false
+    else G.Left = math.max(0, (G.Left or 0) - Step) end
+    if Toggle then
+        if G.Manual or G.Left > 0 then G.Left, G.Manual = 0, false else G.Manual = true end
+    end
+    return G.Manual or G.Left > 0
+end
+-- END ROLE GUIDE MODEL
+
+local function DrawRoleGuide(Entry, Round, Step)
+    State.mRoleGuide = State.mRoleGuide or {}
+    local Guide = State.mRoleGuide
+    local Toggle = Input.WasPressed(Key.F1 or 0x70) or (Controls.Pad and Input.WasGamepadButtonPressed(GamepadButton.DpadUp, Controls.Slot))
+    local Eligible = not Config.IsLobby and not Game.IsDown(Entry) and not Entry.PendingRole and not (Story and Story.IsPlaying())
+    local Open = RoleGuide.Update(Guide, Round, Entry.Role, Eligible, Step, Toggle)
+    if not Eligible or Round.State ~= "Playing" or (Round.IntroLeft or 0) > 0 then return end
+    local Hint = Controls.Pad and "방향키 위" or "F1"
+    if not Open then
+        Txt("RoleGuideHelp", Hint .. " 조작법", {AnchorX = 1, AnchorY = 0, AlignX = 1, AlignY = 0,
+            X = -28, Y = 115, Width = 220, Align = "Right", Size = 17, Color = Cream, Shadow = true, Z = 35})
+        return
+    end
+    local HudScale = Scale
+    local ScreenWidth = UI.GetScreenSize()
+    Scale = math.min(Scale, ScreenWidth / 800)
+    local Hider = Entry.Role == "Hider"
+    local X, Y = -24, 148
+    Img("RoleGuidePanel", nil, {AnchorX = 1, AnchorY = 0, AlignX = 1, AlignY = 0,
+        X = X, Y = Y, Width = 744, Height = 804, Color = {0.035, 0.055, 0.065, 0.97}, Z = 40})
+    local function Label(Id, Text, Dx, Dy, Size, Color, Width)
+        Txt("RoleGuide" .. Id, Text, {AnchorX = 1, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
+            X = X - 720 + Dx, Y = Y + Dy, Width = Width or 696, Height = Size * 1.45, Size = Size, Color = Color or Cream, Z = 43})
+    end
+    Label("Title", Hider and "교육생 조작법" or "코치 조작법", 0, 20, 29, Gold)
+    Label("Goal", Hider and "군중 속에 숨어 제한 시간까지 생존하세요" or "군중 속 교육생을 찾아 모두 잡으세요", 0, 66, 19)
+    local Rows = Hider and {
+        {"우클릭", Key.MouseRight, "타깃 설정", "등에 표시 후 10초 뒤 근처 NPC 공격"},
+        {"좌클릭", Key.MouseLeft, "발차기", "가까운 상대를 넘어뜨리세요"},
+        {"Q", Key.Q, "변장", "외형을 바꿔 군중에 섞이세요"},
+        {"E", Key.E, "시설 이용", "시설 근처에서 NPC처럼 행동"},
+        {"R", Key.R, "감정 표현", "유지 후 동작 선택 후 놓으면 실행"},
+        {"T", Key.T, "도발", "코치의 시선을 끄는 행동"},
+    } or {
+        {"우클릭 유지", Key.MouseRight, "조준", "누르고 있는 동안 총을 꺼내요"},
+        {"좌클릭", Key.MouseLeft, "사격", "조준 중 발사 후 교육생 포획"},
+        {"T", Key.T, "거리 힌트", "2초 지속 / 쿨타임 20초"},
+        {"팀 포획", nil, "전원 탄약 +2", "누군가 잡으면 코치 모두 2발 회복"},
+        {"오사격 주의", nil, "NPC 확인", "일반 NPC를 쏘면 탄약만 소모해요"},
+        {"탄약 관리", nil, "0발 주의", "코치 전원 탄약 0 후 교육생 승리"},
+    }
+    for I, Row in ipairs(Rows) do
+        local Col, R = (I - 1) % 2, math.floor((I - 1) / 2)
+        local Dx, Top = Col * 356, 106 + R * 198
+        Img("RoleGuideAction" .. I, Hider and "RoleInstructionsHider" or "RoleInstructionsHunter", {
+            AnchorX = 1, AnchorY = 0, AlignX = 0, AlignY = 0,
+            X = X - 720 + Dx, Y = Y + Top, Width = 340, Height = 188, Z = 41,
+            UV = {Col / 2, R / 3, (Col + 1) / 2, (R + 1) / 3}})
+        -- Input labels stay live, including Xbox/PS/Nintendo changes after hot-plug.
+        Img("RoleGuideCaption" .. I, nil, {AnchorX = 1, AnchorY = 0, AlignX = 0, AlignY = 0,
+            X = X - 720 + Dx, Y = Y + Top + 132, Width = 340, Height = 56, Z = 42,
+            Color = {0.035, 0.055, 0.065, 0.97}})
+        local KeyText = Row[2] and ControlHint(Row[1], Row[2]) or Row[1]
+        if not Hider and I == 1 and Controls.Pad then KeyText = KeyText .. " 유지" end
+        Label("Input" .. I, "[" .. KeyText .. "] " .. Row[3], Dx + 8, Top + 133, 19, Gold, 324)
+        Label("Detail" .. I, Row[4], Dx + 8, Top + 162, 15, Cream, 324)
+    end
+    Label("Move", (Controls.Pad and "왼쪽 스틱 이동 / 오른쪽 스틱 시점" or "WASD 이동 / 마우스 시점") .. " / " .. ControlHint("Shift", Key.Shift) .. " 달리기", 0, 712, 17)
+    Label("Common", ControlHint("Space", Key.Space) .. " 점프 / " .. ControlHint("Tab", Key.Tab) .. " 점수판", 0, 741, 17)
+    Label("Close", Hint .. " 접기 / 다시 보기" .. (Guide.Manual and "" or " / " .. math.ceil(Guide.Left) .. "초 후 자동 접기"), 0, 776, 15, Gold)
+    Scale = HudScale
+end
+
 local function UpdateHUD(Step)
     local Entry = State.mEntry
     local Round = Shared.Round
@@ -1261,6 +1343,7 @@ local function UpdateHUD(Step)
     DrawEmoteMenu()
     DrawScoreboard()
     DrawResult(Round)
+    DrawRoleGuide(Entry, Round, Step)
     EndHUD()
 end
 

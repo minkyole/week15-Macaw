@@ -30,30 +30,38 @@ Scenes.Intro = {
         {Who="교육생 D", Text="이번 주 과제 내용이 GTA6에 다 들어 있대.", Speaker="D", Voice="Intro_08_D", Shot="Desk", Time=3.4},
         {Who="교육생 A", Text="그러면 우리 잠깐 레퍼런스 체크하고 돌아올까?", Speaker="A", Voice="Intro_09_A", Shot="Wide", Time=3.6},
         {Who="교육생 B", Text="그래. 궁금해해야 된다니까.", Speaker="B", Voice="Intro_10_B", Shot="Close", Time=2.6},
-        {Text="레퍼런스 체크하고 오겠습니다.", Shot="Screen", Card="Note", Action="Portal", Time=2.2},
-        {Text="미국 서부 마을 / 레퍼런스 체크 중", Stage="West", Shot="Arrival", Action="Escape", Time=3.2},
-        {Who="코치님 A", Text="레퍼런스 테스트를 하러 갔다고?", Stage="Lab", Speaker="CoachA", Voice="Intro_11_CoachA", Shot="Empty", Action="Inspect", Time=3},
+        {Who="교육생 D", Text="어? 이거 왜 전체화면이 안 꺼져?", Speaker="D", Voice="Intro_Fullscreen_D", Shot="Desk", Action="Glitch", Time=3},
+        {Who="교육생 C", Text="잠깐, 우리 손이 왜 이래?", Speaker="C", Voice="Intro_Hands_C", Shot="Hands", Action="Hands", Time=3},
+        {Text="", Shot="EnterScreen", Action="Portal", Beat="Absorb", Time=2.4},
+        {Text="레퍼런스 체크하고 오겠습니다.", Shot="Screen", Card="Note", Beat="Gone", Time=2.2},
+        {Text="게임 속 서부 마을", Stage="West", Shot="Arrival", Action="Arrival", Beat="Arrival", Time=2.8},
+        {Who="교육생 B", Text="여기는... 게임 안이잖아?", Speaker="B", Voice="Intro_InGame_B", Shot="Street", Action="InGame", Time=3},
+        {Who="교육생 A", Text="이렇게 된 이상 본격적으로 놀자고.", Speaker="A", Voice="Intro_Play_A", Shot="Street", Action="Escape", Beat="Escape", Time=3},
+        {Who="코치님 A", Text="레퍼런스 체크하고 오겠다고?", Stage="Lab", Speaker="CoachA", Voice="Intro_Reference_CoachA", Shot="Empty", Action="Inspect", Beat="Inspect", Time=3},
         {Text="위치 추적 완료", Shot="Screen", Card="Identity", Time=4.5},
         {Who="코치님 A", Text="취업하실 생각이 없으신 건가요?", Speaker="CoachA", Voice="Intro_12_CoachA", Shot="Coach", Time=3},
-        {Who="코치님 B", Text="걸리면 남은 기간은 주말 없이 코딩할 준비 하시길 바랍니다.", Speaker="CoachB", Voice="Intro_13_CoachB", Shot="Coach", Time=4.2},
-        {Text="코치님 접속", Stage="West", Shot="Boots", Action="CoachArrival", Time=2.4},
-        {Who="교육생", Text="코치님 접속하셨다. NPC인 척해!", Speaker="A", Voice="Intro_14_A", Shot="Street", Action="Blend", Time=2.6},
+        {Who="코치님 B", Text="직접 데리러 가겠습니다. 걸리면 남은 기간은 주말 없이 코딩할 준비 하시길 바랍니다.", Speaker="CoachB", Voice="Intro_Enter_CoachB", Shot="Coach", Time=7},
+        {Text="", Shot="EnterScreen", Action="Connect", Beat="Connect", Time=1.5},
+        {Text="코치님 접속", Stage="West", Shot="Boots", Action="CoachArrival", Beat="CoachArrival", Time=2.4},
+        {Who="교육생", Text="코치님 들어오셨다! 다들 NPC인 척해!", Speaker="A", Voice="Intro_Blend_A", Shot="Street", Action="Blend", Time=3.5},
         {Text="", Shot="Crane", Action="Blend", Time=2.6},
     },
     Goals = {"하이더: 군중에 섞여 코치님을 피하세요!", "헌터: 도망친 교육생을 찾아 테크랩으로 복귀시키세요!"}, GoalTime = 3,
 }
 -- 헌터(코치님) 승리: 주말에 교육실로 끌려와 코딩합니다.
 Scenes.HunterWin = {
-    Title = "코치님, 잠깐만요!", Chapter = "강제 테크랩 복귀", TitleTime = 2.5, LineTime = 3.0, Stage = "Lab",
+    Title = "코치님, 잠깐만요!", Chapter = "강제 로그아웃", TitleTime = 2.5, LineTime = 3.0, Stage = "West",
     Lines = {
-        {Text="토요일 오후 / 테크랩 교육실", Shot="Wide", Card="Weekend", Time=2.5},
-        {Who="교육생", Text="게임하고 싶다... GTA 하고 싶어... 증바람 하고 싶어...", Speaker="A", Voice="HunterWin_01_A", Shot="Desk", Action="Exhausted", Time=4.5},
-        {Text="", Speaker="CoachA", Shot="CoachReveal", Action="Guard", Time=2},
+        {Text="강제 로그아웃", Stage="West", Shot="Capture", Action="Logout", Beat="Logout", Time=3.5},
+        {Text="토요일 오후 / 테크랩 교육실", Stage="Lab", Shot="Wide", Action="Respawn", Beat="Respawn", Time=2.8},
+        {Who="교육생 A", Text="게임 속으로 도망쳐도 잡혀오다니.", Speaker="A", Voice="HunterWin_CaughtAgain_A", Shot="Desk", Time=3.2},
+        {Who="교육생 A", Text="게임하고 싶다... GTA 하고 싶어... 증바람 하고 싶어...", Speaker="A", Voice="HunterWin_01_A", Shot="Desk", Action="Exhausted", Time=4.5},
+        {Text="", Speaker="CoachA", Shot="CoachReveal", Action="Guard", Beat="Guard", Time=2},
         {Who="코치님 A", Text="AI에 잡아먹히면 안 됩니다. 열심히 공부하세요.", Speaker="CoachA", Voice="HunterWin_02_CoachA", Shot="Coach", Time=4},
         {Who="코치님 B", Text="게임은 취업하고 하시길 바랍니다.", Speaker="CoachB", Voice="HunterWin_03_CoachB", Shot="Coach", Time=2.4},
         {Text="타닥타닥...", Shot="Wide", Action="Typing", Time=2},
     },
-    Banner = "강제 테크랩 복귀",
+    Banner = "강제 로그아웃",
 }
 -- 하이더(교육생) 승리: GTA 회사에 취업하는 꿈을 꾸다 교육실에서 깹니다.
 Scenes.HiderWin = {
@@ -67,15 +75,29 @@ Scenes.HiderWin = {
         {Text="", Speaker="A", Shot="DreamBlur", Action="Dream", Time=2},
         {Who="코치님 A", Text="지금 주무시는 건가요?", Stage="Lab", Speaker="CoachA", Voice="HiderWin_04_CoachA", Shot="Wake", Action="Wake", Time=2.8},
         {Who="코치님 B", Text="잠은 외출 사용하고 주무시길 바랍니다.", Speaker="CoachB", Voice="HiderWin_05_CoachB", Shot="Coach", Time=3.4},
-        {Who="교육생 A", Text="꿈이었다니... 이럴 수가.", Speaker="A", Voice="HiderWin_06_A", Shot="Close", Action="Disbelief", Time=2.2},
+        {Who="교육생 A", Text="게임에 들어간 것까지 꿈이었어?\n이럴 수가.", Speaker="A", Voice="HiderWin_Dream_A", Shot="Close", Action="Disbelief", Time=3.4},
         {Who="교육생 B", Text="이럴 수가.", Speaker="B", Voice="HiderWin_07_B", Shot="Close", Time=1.1},
         {Who="교육생 C", Text="이럴 수가.", Speaker="C", Voice="HiderWin_08_C", Shot="Close", Time=1.1},
         {Who="교육생 D", Text="이럴 수가.", Speaker="D", Voice="HiderWin_09_D", Shot="Close", Time=2.2},
     },
     Banner = "꿈에서도 레퍼런스 체크 중",
 }
+for _, Scene in pairs(Scenes) do
+    Scene.Beats = {}
+    for I, L in ipairs(Scene.Lines) do
+        if L.Beat then Scene.Beats[L.Beat] = I end
+        if L.Action == "Wake" or L.Action == "Disbelief" then Scene.Beats[L.Action] = I end
+    end
+end
+
 local Script = Scenes.Intro -- BeginPlay에서 Macaw.Ending에 따라 고릅니다.
 local Ending = false
+local function Reached(Name, Index)
+    local At = Script.Beats[Name]
+    return At ~= nil and Index >= At
+end
+local function AtBeat(Name, Index) return Script.Beats[Name] == Index end
+
 
 ------------------------------------------------------------------ 무대 배치(m, 도)
 -- 교육생은 회의실 작업대 의자에 앉습니다. Face는 바라보는 방향(0 = +X)입니다.
@@ -170,16 +192,42 @@ local Cast, Camera, CameraComponent = {}, nil, nil
 local LastCut, Committed, FallbackOpened = nil, false, false
 local Network = false
 local Gun, Confetti = nil, {}
+local CreditPlayer, CreditStart = nil, nil -- 엔딩 크레딧(엔딩에서만)과 그 시작 시각
 
 -- 마지막 장(인트로는 목표 안내, 엔딩은 제목·제작진)의 길이입니다.
 -- 대사 음성(Content/Audio/Voice/VO_<이름>.wav)의 길이(초)입니다. 음성이 자막 시간보다 길면 그 줄을 늘립니다.
 local VoiceLength = {
-    Intro_01_A = 1.99, Intro_02_B = 2.85, Intro_03_A = 2.29, Intro_04_B = 1.89, Intro_05_B = 1.83, Intro_06_A = 0.97,
-    Intro_07_C = 0.9, Intro_08_D = 2.83, Intro_09_A = 2.98, Intro_10_B = 1.78, Intro_11_CoachA = 2.38, Intro_12_CoachA = 2.61,
-    Intro_13_CoachB = 3.44, Intro_14_A = 3.14,
-    HunterWin_01_A = 5.12, HunterWin_02_CoachA = 4.08, HunterWin_03_CoachB = 1.92,
-    HiderWin_01_A = 3.96, HiderWin_02_B = 3.65, HiderWin_03_C = 4.09, HiderWin_04_CoachA = 1.89, HiderWin_05_CoachB = 2.44,
-    HiderWin_06_A = 1.98, HiderWin_07_B = 1.05, HiderWin_08_C = 0.79, HiderWin_09_D = 0.72,
+    Intro_01_A = 2.35,
+    Intro_02_B = 3.2,
+    Intro_03_A = 2.65,
+    Intro_04_B = 2.3,
+    Intro_05_B = 2.05,
+    Intro_06_A = 1.3,
+    Intro_07_C = 1.25,
+    Intro_08_D = 3.15,
+    Intro_09_A = 3.4,
+    Intro_10_B = 2.15,
+    Intro_Fullscreen_D = 2.25,
+    Intro_Hands_C = 2.15,
+    Intro_InGame_B = 1.8,
+    Intro_Play_A = 3.2,
+    Intro_Reference_CoachA = 2.8,
+    Intro_12_CoachA = 3.0,
+    Intro_Enter_CoachB = 5.1,
+    Intro_Blend_A = 3.45,
+    HunterWin_CaughtAgain_A = 2.85,
+    HunterWin_01_A = 5.95,
+    HunterWin_02_CoachA = 4.45,
+    HunterWin_03_CoachB = 2.0,
+    HiderWin_01_A = 4.35,
+    HiderWin_02_B = 4.0,
+    HiderWin_03_C = 4.45,
+    HiderWin_04_CoachA = 2.3,
+    HiderWin_05_CoachB = 2.55,
+    HiderWin_Dream_A = 3.75,
+    HiderWin_07_B = 1.55,
+    HiderWin_08_C = 1.45,
+    HiderWin_09_D = 1.0,
 }
 local VoiceTail = 0.4 -- 음성이 끝나고 다음 줄까지 쉬는 시간
 
@@ -232,6 +280,9 @@ end
 local function Play(Person, Animation)
     if Person and Person.Mesh and Person.Animation ~= Animation then
         local Path = Animation:find("/", 1, true) and Animation or ("Animations/Mixamo/" .. Animation .. ".masset")
+        if Animation == "Walking" then Path = "Animations/ActionAdventure/walking.masset" end
+        if Animation == "Running" then Path = "Animations/ActionAdventure/running.masset" end
+        if Person.Mesh.BeginAnimationBlend then Person.Mesh:BeginAnimationBlend(0.18) end
         Person.Mesh:PlayAnimation(Path, true, 1)
         Person.Animation = Animation
     end
@@ -259,7 +310,11 @@ local function Ground(X, Y, Z)
 end
 
 local function Build()
-    if World.PreloadAnimation then World.PreloadAnimation(GuardAim) end
+    if World.PreloadAnimation then
+        World.PreloadAnimation(GuardAim)
+        World.PreloadAnimation("Animations/ActionAdventure/walking.masset")
+        World.PreloadAnimation("Animations/ActionAdventure/running.masset")
+    end
     for _, Name in ipairs({"Typing", "Sitting Talking", "Gaming", "Cheering While Sitting", "Standing Idle", "Running",
         "Walking", "Talking", "Clapping", "Looking Around", "Pointing Gesture", "Inspecting", "Texting While Standing",
         "Sitting Dazed", "Standing Aim Idle 01", "Cheering", "Sitting Disbelief"}) do
@@ -320,25 +375,62 @@ local function StopConfetti()
 end
 
 -- 엔딩 컷이 바뀔 때 애니메이션을 고릅니다.
+local TransferFx = {}
+local function ClearTransfers()
+    for _, Fx in pairs(TransferFx) do
+        if Fx:IsValid() then World.DestroyActor(Fx) end
+    end
+    TransferFx = {}
+end
+
+local function BeginTransfer(Line, Where, Index)
+    ClearTransfers()
+    local Action = Line and Line.Action
+    if Action ~= "Hands" and Action ~= "Portal" and Action ~= "Logout" and Action ~= "Respawn" then return end
+    if not World.SpawnParticleSystem then return end
+    for _, ID in ipairs({"A", "B", "C", "D"}) do
+        if Action ~= "Hands" or ID == "C" then
+            local At = Where == "West" and Ground(West.Lanes[ID].x + West.RunDir.x * 4.5, West.Lanes[ID].y + West.RunDir.y * 4.5)
+                or V(Lab[ID].At, Floor)
+            local Fx = World.SpawnParticleSystem("Cine_Transfer_" .. Index .. "_" .. ID,
+                "Particles/CinematicTransfer.masset", Pose(At + UnitZ, 0), true)
+            if Fx then TransferFx[ID] = Fx end
+        end
+    end
+end
+
+local function UpdateTransfers(Line)
+    for ID, Fx in pairs(TransferFx) do
+        local Person = Cast[ID]
+        if Person and Fx:IsValid() then
+            local Hand = Line and Line.Action == "Hands" and Bone(Person, "RightHand")
+            local At = Hand and Hand.Location or Person.Actor:GetActorLocation() + UnitZ
+            if At.z > -100 then Fx:SetActorTransform(Pose(At, 0)) end
+        end
+    end
+end
+
 local function EnterEnding(Line, Index, Where)
     local Action = Line and Line.Action
     local Hunter = Script == Scenes.HunterWin
     for ID, P in pairs(Cast) do
         local Talking = Line and Line.Speaker == ID
         if P.Coach then
-            Play(P, ID == "CoachA" and Hunter and Index >= 3 and GuardAim or Talking and "Pointing Gesture" or "Standing Idle")
+            Play(P, ID == "CoachA" and Hunter and Reached("Guard", Index) and GuardAim or Talking and "Pointing Gesture" or "Standing Idle")
+        elseif Where == "West" then
+            Play(P, "Standing Idle")
         elseif Where == "Studio" then
             Play(P, (Action == "Celebrate" or Index == 0) and "Cheering" or Talking and "Talking" or Action == "Dream" and "Standing Idle"
                 or ({A = "Standing Idle", B = "Clapping", C = "Standing Idle", D = "Clapping"})[ID])
         elseif Hunter then
             Play(P, Action == "Exhausted" and ID == "A" and "Sitting Dazed" or "Typing")
         else
-            Play(P, Index >= 9 and "Sitting Disbelief" or "Sitting Dazed")
+            Play(P, Reached("Disbelief", Index) and "Sitting Disbelief" or "Sitting Dazed")
         end
     end
     if Action == "Celebrate" then Celebrate() end
     if Where ~= "Studio" then StopConfetti() end
-    if Action == "Guard" or Action == "Wake" then Cue("UI_Quest_Update", 3) end
+    if Action == "Guard" or Action == "Wake" or Action == "Logout" then Cue("UI_Quest_Update", 3) end
 end
 
 -- 컷이 바뀔 때만 애니메이션을 고릅니다.
@@ -348,11 +440,12 @@ local VoiceHandle = nil
 local function StopVoice()
     if VoiceHandle and Audio and Audio.StopSound then pcall(Audio.StopSound, VoiceHandle) end
     VoiceHandle = nil
+    if Audio and Audio.SetMusicVolume then pcall(Audio.SetMusicVolume, MusicVolume) end
 end
 
 local function SpeakLine(Line)
     StopVoice()
-    if not (Line and Line.Voice and Audio and Audio.PlaySound) then return end
+    if not (Line and Line.Voice and not Line.VoicePending and Audio and Audio.PlaySound) then return end
     local Ok, Handle = pcall(Audio.PlaySound, "Audio/Voice/VO_" .. Line.Voice .. ".wav", {Volume = 1.0})
     VoiceHandle = Ok and Handle or nil
     if VoiceHandle and Audio.SetMusicVolume then pcall(Audio.SetMusicVolume, DuckedVolume) end
@@ -370,23 +463,24 @@ end
 local function Enter(Line, Index, Where)
     if LastCut == Index then return end
     LastCut = Index
+    BeginTransfer(Line, Where, Index)
     SpeakLine(Line)
     if Ending then EnterEnding(Line, Index, Where); return end
     local Action = Line and Line.Action
     for ID, P in pairs(Cast) do
         if P.Coach then
-            Play(P, Where == "West" and "Walking" or (Line and Line.Speaker == ID) and "Pointing Gesture" or Action == "Inspect" and "Looking Around" or "Standing Idle")
+            Play(P, Where == "West" and (Action == "CoachArrival" and "Walking" or "Standing Idle") or (Line and Line.Speaker == ID) and "Pointing Gesture" or Action == "Inspect" and "Looking Around" or "Standing Idle")
         elseif Where == "West" then
             Play(P, Action == "Escape" and "Running" or Action == "CoachArrival" and "Looking Around"
                 or ({A = "Texting While Standing", B = "Talking", C = "Clapping", D = "Standing Idle"})[ID])
         else
             local Talking = Line and Line.Speaker == ID
-            local Playing = Index >= 6 and Index <= 12
-            Play(P, Talking and "Sitting Talking" or Action == "Alert" and "Cheering While Sitting" or Playing and "Gaming" or "Typing")
+            local Playing = Index >= 6 and not Reached("Absorb", Index)
+            Play(P, Action == "Hands" and ID == "C" and "Inspecting" or Action == "Portal" and "Standing Idle" or Talking and "Sitting Talking" or Action == "Alert" and "Cheering While Sitting" or Playing and "Gaming" or "Typing")
         end
     end
     if Action == "Alert" or Action == "CoachArrival" then Cue("UI_Quest_Update", 3) end
-    if Action == "Portal" then Cue("UI_Quest_Accept", 3) end
+    if Action == "Portal" or Action == "Connect" then Cue("UI_Quest_Accept", 3) end
 end
 
 local function ActEnding(Line, Index, T, Where)
@@ -394,17 +488,23 @@ local function ActEnding(Line, Index, T, Where)
     for ID, P in pairs(Cast) do
         if P.Coach then
             P.Seated = false
-            if ID == "CoachA" and Where == "Lab" and (not Hunter or Index >= 3) then
+            if ID == "CoachA" and Where == "Lab" and (not Hunter or Reached("Guard", Index)) then
                 -- 헌터 엔딩: 교육생 뒤로 다가와 섭니다.
-                local Walk = Hunter and Index == 3 and (1 - Smooth(T * 1.4)) * 1.2 or 0
+                local Walk = Hunter and AtBeat("Guard", Index) and (1 - Smooth(T * 1.4)) * 1.2 or 0
                 Place(P, V(EndCoach.At, Floor) + Vector.new(0, Walk, 0), EndCoach.Face)
-            elseif ID == "CoachB" and Where == "Lab" and (Hunter and Index >= 4 or not Hunter and Index >= 7) then
+            elseif ID == "CoachB" and Where == "Lab" and (Hunter and Reached("Guard", Index) or not Hunter and Reached("Wake", Index)) then
                 -- 코치님 B는 자기 대사 직전에 들어와 옆에 섭니다.
-                local Walk = (Hunter and Index == 4 or not Hunter and Index == 7) and (1 - Smooth(T * 1.4)) * 1.2 or 0
+                local Walk = (Hunter and AtBeat("Guard", Index) or not Hunter and AtBeat("Wake", Index)) and (1 - Smooth(T * 1.4)) * 1.2 or 0
                 Place(P, V(EndCoachB.At, Floor) + Vector.new(Walk, 0, 0), EndCoachB.Face)
             else
                 Hide(P)
             end
+        elseif Where == "West" then
+            P.Seated = false
+            local At = West.Lanes[ID] + West.RunDir * 4.5
+            Place(P, Ground(At.x, At.y), West.Run + 180)
+            local Order = ({A=1,B=2,C=3,D=4})[ID]
+            if Line and Line.Action == "Logout" and T > 0.30 + Order * 0.12 then Hide(P) end
         elseif Where == "Studio" then
             P.Seated = false
             local Turn = ({A = 15, B = 5, C = -5, D = -15})[ID]
@@ -412,29 +512,37 @@ local function ActEnding(Line, Index, T, Where)
         else
             P.Seated = true
             Sit(P, Lab[ID])
+            if Line and Line.Action == "Respawn" and T < (({A=1,B=2,C=3,D=4})[ID] * 0.1) then Hide(P) end
         end
     end
-    UpdateGun(Hunter and Index >= 3)
+    UpdateGun(Hunter and Reached("Guard", Index))
 end
 
 local function Act(Line, Index, T, Where)
     Enter(Line, Index, Where)
     if Ending then ActEnding(Line, Index, T, Where); return end
-    local Escaped = Index >= 14
+    local Escaped = Reached("Absorb", Index)
     for ID, P in pairs(Cast) do
         local Spot = Lab[ID]
         if Where == "Lab" then
             P.Seated = not P.Coach
             if P.Coach then
-                if Index >= 15 then
+                if Reached("Inspect", Index) then
                     -- 코치님은 문 쪽에서 빈자리로 들어섭니다.
-                    local Walk = Index == 15 and (1 - Smooth(T * 1.6)) * 1.5 or 0
+                    local Walk = AtBeat("Inspect", Index) and (1 - Smooth(T * 1.6)) * 1.5 or 0
                     Place(P, V(Spot.At, Floor) + Vector.new(Walk, 0, 0), Spot.Face)
                 else
                     Hide(P)
                 end
+            elseif AtBeat("Absorb", Index) then
+                P.Seated = false
+                Place(P, V(Spot.At, Floor) + UnitZ * (Smooth(T) * 1.2), Spot.Face)
+                if T > 0.24 + (({A=1,B=2,C=3,D=4})[ID] or 1) * 0.08 then Hide(P) end
             elseif Escaped then
                 Hide(P)
+            elseif Line and Line.Action == "Hands" and ID == "C" then
+                P.Seated = false
+                Place(P, V(Spot.At, Floor), Spot.Face)
             else
                 Sit(P, Spot)
             end
@@ -442,18 +550,20 @@ local function Act(Line, Index, T, Where)
             P.Seated = false
             local Run, Face = West.RunDir, West.Run
             if P.Coach then
-                if ID == "CoachA" and Index >= 19 then
-                    local Approach = (Index == 19 and T or 1) * 1.6
-                    local At = V(West.Street, 0) + Run * (11 - Approach)
+                if Reached("CoachArrival", Index) then
+                    local Approach = (AtBeat("CoachArrival", Index) and T or 1) * 1.6
+                    local At = V(West.Street, 0) + Run * (11 - Approach) + West.Side * (ID == "CoachB" and 1.2 or 0)
                     Place(P, Ground(At.x, At.y), Face + 180)
+                    -- Arrival is a short approach; do not walk in place during the next dialogue.
+                    Play(P, AtBeat("CoachArrival", Index) and T < 0.95 and "Walking" or "Standing Idle")
                 else
                     Hide(P)
                 end
             else
                 local Lane = West.Lanes[ID]
-                local Ahead = Index == 14 and (T * 7 - 4) or 4.5
+                local Ahead = AtBeat("Escape", Index) and (T * 4.5) or Reached("Escape", Index) and 4.5 or 0
                 local At = Lane + Run * Ahead
-                Place(P, Ground(At.x, At.y), Index == 14 and Face or Face + 180 + (ID == "B" and 30 or ID == "C" and -25 or 0))
+                Place(P, Ground(At.x, At.y), Line and Line.Action == "Escape" and Face or Face + 180 + (ID == "B" and 30 or ID == "C" and -25 or 0))
             end
         end
     end
@@ -490,15 +600,21 @@ local function Shot(Line, Index, T, Where)
         if Name == "Title" or Name == "Wide" or Name == "Empty" then
             From = From + Vector.new(0.5, -0.35, -0.1) * S
             if Name == "Empty" then To = V(Lab.B.At, 0.9) end
-        elseif Name == "Screen" then
+        elseif Name == "Screen" or Name == "EnterScreen" then
             From, To = V(Screen.From) + Vector.new(0, -0.35 * S, -0.05 * S), V(Screen.To)
             FStop = 4
+            if Name == "EnterScreen" then From = From + (To - From) * (0.88 * S); FStop = 8 end
         elseif Person then
             To = nil
             local H = Head(Person)
             local F = Dir(Person.Face or 0)
             local R = Vector.new(-F.y, F.x, 0) * ((Lab[Person.ID] or {}).Side or 1)
-            if Name == "Desk" then
+            if Name == "Hands" then
+                local Hand = Bone(Person, "RightHand")
+                To = Hand and Hand.Location or H - UnitZ * 0.45
+                From = To + F * 0.85 + R * 0.65 + UnitZ * 0.2
+                FStop = 5
+            elseif Name == "Desk" then
                 -- 어깨 너머로 모니터와 옆얼굴을 같이 잡습니다(앞쪽은 기둥·모니터에 막힙니다).
                 From = H - F * (0.95 + 0.15 * S) + R * 1.05 + UnitZ * 0.45
                 To = H + F * 0.6 - UnitZ * 0.15
@@ -515,8 +631,11 @@ local function Shot(Line, Index, T, Where)
     else
         local Run, Side = West.RunDir, West.Side
         local Center = V(West.Street, 0)
-        local Group = Ground(Center.x, Center.y) + Run * (Index == 14 and (T * 7 - 3.5) or 4.5) + UnitZ * 1.1
-        if Name == "Arrival" then
+        local Group = Ground(Center.x, Center.y) + Run * (AtBeat("Escape", Index) and T * 4.5 or Reached("Escape", Index) and 4.5 or 0) + UnitZ * 1.1
+        if Name == "Capture" then
+            Group = Ground(Center.x, Center.y) + Run * 4.5 + UnitZ * 1.1
+            From, To = Group - Run * 5 + Side * 3.5 + UnitZ * 0.8, Group
+        elseif Name == "Arrival" then
             From = V(West.Camera) + Run * (S * 3.5) + Side * 1.2 + UnitZ * (1.2 - S * 0.6)
             To = Group
         elseif Name == "Boots" then
@@ -571,16 +690,26 @@ local function DrawCard(Line, T)
             local Name = T > (I * 0.13) and Names[ID] or "교육생 " .. ID
             Txt("CineMember" .. I, Name .. "  - 접속 중", {Y = -65 + (I - 1) * 62, Width = 1000, Size = 32, Color = Cream, Z = 64})
         end
-        Txt("CineTracked", "위치 추적 완료 / 미국 서부 마을", {Y = 235, Width = 1100, Size = 25, Color = JungleGreen, Z = 64})
+        Txt("CineTracked", "위치 추적 완료 / 게임 속 서부 마을", {Y = 235, Width = 1100, Size = 25, Color = JungleGreen, Z = 64})
         return
     end
     Img("CineTerminalSymbol", "Cinematics/JungleSymbol", {X = -510, Y = -170, Width = 40, Height = 40 * 865 / 884, Z = 64})
     Txt("CineTerminalLabel", Line.Card == "Note" and "TECH LAB / REFERENCE CHECK" or "JUNGLE / GAME TECH LAB",
         {X = -150, Y = -170, Width = 650, Size = 19, Color = JungleGreen, Z = 64})
     local Card = Line.Card == "Countdown" and ("GTA6\n출시까지 00:0" .. math.max(1, 3 - math.floor(T * 3)))
-        or Line.Card == "Launch" and "GTA6\n지금 플레이 가능" or Line.Card == "Weekend" and "토요일 14:00\n강제 테크랩 복귀"
+        or Line.Card == "Launch" and "GTA6\n지금 플레이 가능" or Line.Card == "Weekend" and "토요일 14:00\n강제 로그아웃"
         or Line.Card == "Studio" and "GTA 개발 회사\n입사를 축하합니다!" or "레퍼런스 체크하고 오겠습니다.\n- 교육생 일동 -"
     Txt("CineCard", Card, {Y = -30, Width = 1150, Height = 280, Size = 46, Color = Gold, Z = 64})
+end
+
+local function DrawWait()
+    local Progress = tonumber(Session("Macaw.Preload.Progress") or "0") or 0
+    Img("CineWaitDim", nil, {Stretch = true, Z = 76, Color = {0.01, 0.025, 0.025, 0.55}})
+    Txt("CineWait", Ending and "로비를 불러오는 중이에요."
+        or Network and "게임 맵을 불러오는 중이에요. 다른 플레이어를 기다려요." or "게임 맵을 불러오는 중이에요.",
+        {Y = 120, Width = 1400, Size = 30, Color = Cream, Z = 77})
+    Img("CineWaitBack", nil, {Y = 175, Width = 600, Height = 8, Z = 77, Color = {1, 1, 1, 0.15}})
+    Img("CineWaitBar", nil, {Y = 175, X = -300 + 300 * Progress, Width = 600 * Progress, Height = 8, Z = 78, Color = JungleGreen})
 end
 
 local function Draw(Line, Index, T, Where, Waiting)
@@ -588,7 +717,7 @@ local function Draw(Line, Index, T, Where, Waiting)
     Img("CineBottom", nil, {AnchorY = 1, Y = 0, AlignY = 1, Width = 4000, Height = 150, Z = 60, Color = {0, 0, 0, 1}})
     Img("CineBrandCorner", "Cinematics/JungleSymbol", {AnchorX = 0, AlignX = 0, X = 38, AnchorY = 0, Y = 48, Width = 54, Height = 54 * 865 / 884, Z = 62})
     Img("CineBrandRule", nil, {AnchorY = 0, Y = 99, Width = 4000, Height = 3, Z = 61, Color = JungleGreen})
-    Txt("CineLocation", Where == "West" and "미국 서부 마을 / 레퍼런스 체크 중" or Where == "Studio" and "GTA 개발 회사 / 첫 출근"
+    Txt("CineLocation", Where == "West" and "게임 속 서부 마을 / 접속 중" or Where == "Studio" and "GTA 개발 회사 / 첫 출근"
         or "크래프톤 정글 테크랩 4기 / 교육실",
         {AnchorY = 0, Y = 48, Width = 1500, Size = 24, Color = Gold, Z = 62})
     if Clock < Script.TitleTime then
@@ -609,13 +738,13 @@ local function Draw(Line, Index, T, Where, Waiting)
         end
         Txt("CineLine", Text, {AnchorY = 1, Y = -63, Width = 1500, Height = 90, Size = 30, Color = Line.Who and Cream or Dim, Z = 62})
         if Line.Card then DrawCard(Line, T) end
-        if Line.Action == "Portal" then
-            Img("CineFlash", nil, {Stretch = true, Z = 65, Color = {0.025, 0.79, 0.49, T * T * 0.85}})
+        if Line.Action == "Portal" or Line.Action == "Connect" or Line.Action == "Logout" then
+            Img("CineFlash", nil, {Stretch = true, Z = 65, Color = {0.95, 1, 1, Smooth(T) * 1.0}})
             Img("CinePortalSymbol", "Cinematics/JungleSymbol", {Width = 160 + T * 100, Height = (160 + T * 100) * 865 / 884, Y = -20, Z = 66, Color = {1, 1, 1, T * T}})
         elseif Line.Shot == "DreamBlur" then
             Img("CineFlash", nil, {Stretch = true, Z = 65, Color = {0.75, 0.85, 1, T * T * 0.55}})
-        elseif (Index == 14 and not Ending) and T < 0.3 then
-            Img("CineFlash", nil, {Stretch = true, Z = 65, Color = {0.025, 0.79, 0.49, (1 - T / 0.3) * 0.85}})
+        elseif (AtBeat("Arrival", Index) or AtBeat("CoachArrival", Index) or (Line and Line.Action == "Respawn")) and T < 0.3 then
+            Img("CineFlash", nil, {Stretch = true, Z = 65, Color = {0.95, 1, 1, (1 - T / 0.3)}})
         end
     elseif Script.Goals then
         for I, Goal in ipairs(Script.Goals) do
@@ -627,21 +756,276 @@ local function Draw(Line, Index, T, Where, Waiting)
         Brand("CineEnding", -230, 62, true)
         Img("CineEndingRule", nil, {Y = -155, Width = 760, Height = 3, Z = 62, Color = JungleGreen})
         Txt("CineBanner", Script.Banner, {Y = -80, Width = 1400, Size = 48, Color = Cream, Z = 62})
-        for I, Credit in ipairs(Credits) do
-            Txt("CineCredit" .. I, Credit, {Y = 30 + (I - 1) * 52, Width = 1450, Size = I == 1 and 32 or 28, Color = I == 2 and JungleGreen or Cream, Z = 62})
+        -- 제작진과 감사 인사는 이어지는 엔딩 크레딧에서 크게 보여 줍니다.
+        if not CreditStart then
+            for I, Credit in ipairs(Credits) do
+                Txt("CineCredit" .. I, Credit, {Y = 30 + (I - 1) * 52, Width = 1450, Size = I == 1 and 32 or 28, Color = I == 2 and JungleGreen or Cream, Z = 62})
+            end
+            Txt("CineThanks", "플레이해 주셔서 감사합니다!", {Y = 245, Width = 1400, Size = 23, Color = JungleGreen, Z = 62})
         end
-        Txt("CineThanks", "플레이해 주셔서 감사합니다!", {Y = 245, Width = 1400, Size = 23, Color = JungleGreen, Z = 62})
     end
-    if Waiting then
-        local Progress = tonumber(Session("Macaw.Preload.Progress") or "0") or 0
-        Img("CineWaitDim", nil, {Stretch = true, Z = 66, Color = {0.01, 0.025, 0.025, 0.55}})
-        Txt("CineWait", Ending and "로비를 불러오는 중이에요."
-            or Network and "게임 맵을 불러오는 중이에요. 다른 플레이어를 기다려요." or "게임 맵을 불러오는 중이에요.",
-            {Y = 120, Width = 1400, Size = 30, Color = Cream, Z = 67})
-        Img("CineWaitBack", nil, {Y = 175, Width = 600, Height = 8, Z = 67, Color = {1, 1, 1, 0.15}})
-        Img("CineWaitBar", nil, {Y = 175, X = -300 + 300 * Progress, Width = 600 * Progress, Height = 8, Z = 68, Color = JungleGreen})
-    end
+    if Waiting then DrawWait() end
     Txt("CineSkip", "Enter / Space / Esc 건너뛰기", {AnchorX = 1, AnchorY = 0, X = -220, Y = 48, Width = 420, Size = 18, Color = Dim, Z = 62})
+end
+
+------------------------------------------------------------------ 엔딩 크레딧
+-- 엔딩(헌터·하이더 공통)의 제목·배너 뒤에 약 27초 이어집니다.
+--   암전 → 빨라지는 몽타주 → 팀원 4명 소개(이름이 총소리와 함께 박힘) → 러시 → 금속 로고 "JUNGLE TECHLAB" → 감사 인사
+-- 새 이미지 없이 실시간 카메라 컷과 글자·색 상자로 그립니다. 건너뛰기: 엔딩 중이면 크레딧으로, 크레딧 중이면 끝으로.
+local EndCredits = (function()
+    local Credits = {}
+
+    -- 순서는 임의로 정했습니다. Shot은 아래 BuildCreditShots가 만드는 카메라 이름입니다.
+    Credits.Members = {
+        {Name = "이민규", Role = "게임 로직", English = "GAME LOGIC", Shot = "Gameplay"},
+        {Name = "권동현", Role = "AI 로직", English = "AI LOGIC", Shot = "Coach"},
+        {Name = "김승범", Role = "서버 구현", English = "SERVER", Shot = "Monitor"},
+        {Name = "정상윤", Role = "최적화", English = "OPTIMIZATION", Shot = "Overview"},
+    }
+    Credits.Team = "크래프톤 정글 테크랩 4기  |  1조"
+    Credits.Game = "코치님, 잠깐만요!"
+    Credits.Music = {Path = "Audio/Music/MUS_Game_Final_01.mp3", Volume = 0.32}
+    Credits.Sounds = {
+        Impact = "Audio/Combat/SFX_Combat_Impact_Metal_01.wav",
+        Cut = "Audio/UI/UI_Focus_Move_01.wav",
+        Slam = "Audio/Combat/SFX_Combat_Revolver_Shot_Player_01.wav",
+        Hammer = "Audio/Combat/SFX_Combat_Revolver_Hammer_01.wav",
+    }
+
+    -- 구간(초)
+    local Black, MontageEnd, MemberEnd, RushEnd, TitleEnd, Length = 1.2, 7.0, 15.0, 17.6, 24.5, 27.0
+    local MemberTime, RushCut = (MemberEnd - MontageEnd) / 4, 0.16
+    Credits.Length = Length
+
+    -- 몽타주 컷 길이: 0.55초에서 0.12초까지 점점 짧아집니다.
+    local MontageCuts = {}
+    do
+        local T, I = Black, 0
+        while T < MontageEnd - 0.05 do
+            local D = 0.55 - (0.43 * math.min(1, (T - Black) / (MontageEnd - Black - 1.2)))
+            D = math.min(D, MontageEnd - T)
+            I = I + 1
+            MontageCuts[I] = {Start = T, Time = D}
+            T = T + D
+        end
+    end
+    local Fragments = {"JUNGLE", "TECH LAB", "4기", "1조", "HUNT", "HIDE", "CROWD", "COACH", "NPC", "GTA?", "SERVER", "AI", "LOGIC", "60 FPS"}
+
+    local Silver = {0.86, 0.89, 0.92, 1}
+    local Steel = {0.42, 0.46, 0.5, 1}
+    local Cream = {0.97, 0.92, 0.82, 1}
+    local Green = {0.025, 0.79, 0.49, 1}
+    local Black4 = {0, 0, 0, 1}
+
+    local function Clamp(X, A, B) return math.max(A, math.min(B, X)) end
+    local function Smooth(T) T = Clamp(T, 0, 1); return T * T * (3 - 2 * T) end
+    local function OutBack(T) T = Clamp(T, 0, 1); local C = 1.70158; T = T - 1; return 1 + (C + 1) * T * T * T + C * T * T end
+    local function Alpha(C, A) return {C[1], C[2], C[3], (C[4] or 1) * A} end
+
+    -- 지금 시각의 상태: 구간 이름, 쓸 카메라 이름, 구간 안 진행(초·0~1), 번호, 번쩍임 세기
+    function Credits.Sample(Shots, At)
+        if At < Black then return {Phase = "Black", T = At / Black} end
+        if At < MontageEnd then
+            for I, C in ipairs(MontageCuts) do
+                if At < C.Start + C.Time or I == #MontageCuts then
+                    local Local = At - C.Start
+                    return {Phase = "Montage", Index = I, Shot = Shots[(I - 1) % #Shots + 1], T = Clamp(Local / C.Time, 0, 1),
+                        Flash = math.max(0, 1 - Local / 0.07) * 0.65, Fragment = Fragments[(I * 5) % #Fragments + 1]}
+                end
+            end
+        end
+        if At < MemberEnd then
+            local I = math.min(4, math.floor((At - MontageEnd) / MemberTime) + 1)
+            local Local = At - MontageEnd - (I - 1) * MemberTime
+            return {Phase = "Member", Index = I, Member = Credits.Members[I], Shot = Credits.Members[I].Shot,
+                Local = Local, T = Local / MemberTime, Flash = math.max(0, 1 - Local / 0.12)}
+        end
+        if At < RushEnd then
+            local I = math.floor((At - MemberEnd) / RushCut)
+            local Local = At - MemberEnd - I * RushCut
+            local M = Credits.Members[I % 4 + 1]
+            local Burst = Clamp((At - (RushEnd - 0.5)) / 0.5, 0, 1)
+            return {Phase = "Rush", Index = I + 1, Member = M, Shot = M.Shot, T = (At - MemberEnd) / (RushEnd - MemberEnd),
+                Flash = math.max(math.max(0, 1 - Local / 0.05) * 0.5, Burst)}
+        end
+        if At < TitleEnd then
+            local Local = At - RushEnd
+            return {Phase = "Title", Local = Local, T = Local / (TitleEnd - RushEnd), Flash = math.max(0, 1 - Local / 0.35)}
+        end
+        return {Phase = "Thanks", Local = At - TitleEnd, T = Clamp((At - TitleEnd) / (Length - TitleEnd), 0, 1)}
+    end
+
+    -- H(옮길 때 CinematicDirector가 넘겨 줌)
+    --   H.Img(Id, Texture, Options), H.Txt(Id, Text, Options): CinematicDirector의 Img/Txt 그대로
+    --   H.Aim(ShotName, T, ShakeX, ShakeZ): 해당 카메라 구도로 카메라를 옮김(T는 컷 안 진행 0~1)
+    --   H.Sound(Path, Volume), H.Music(Path, Volume)
+    --   H.Shots: 이 엔딩 무대에서 쓸 수 있는 카메라 이름 목록(몽타주 순서)
+    function Credits.Create(H)
+        local Self = {Fired = {}}
+
+        local function Once(Key, Path, Volume)
+            if Self.Fired[Key] then return end
+            Self.Fired[Key] = true
+            if H.Sound then H.Sound(Path, Volume or 0.7) end
+        end
+
+        function Self.Update(At, DeltaTime)
+            At = Clamp(At, 0, Length)
+            local S = Credits.Sample(H.Shots, At)
+            Self.Last = S
+
+            -- 소리
+            if not Self.Fired.Music then
+                Self.Fired.Music = true
+                if H.Music then H.Music(Credits.Music.Path, Credits.Music.Volume) end
+            end
+            Once("Impact", Credits.Sounds.Impact, 0.8)
+            if S.Phase == "Montage" and S.Index % 2 == 1 then Once("Cut" .. S.Index, Credits.Sounds.Cut, 0.35) end
+            if S.Phase == "Member" then Once("Slam" .. S.Index, Credits.Sounds.Slam, 0.75) end
+            if S.Phase == "Rush" and S.Index % 4 == 1 then Once("Rush" .. S.Index, Credits.Sounds.Cut, 0.4) end
+            if S.Phase == "Title" then Once("Hammer", Credits.Sounds.Hammer, 0.7) end
+            if S.Phase == "Title" and S.Local > 0.05 then Once("TitleSlam", Credits.Sounds.Slam, 0.9) end
+
+            -- 카메라(흔들림은 이름이 박힐 때 짧게)
+            if S.Shot then
+                local Shake = 0
+                if S.Phase == "Member" then Shake = math.max(0, 1 - S.Local / 0.35) * 0.06 end
+                if S.Phase == "Rush" then Shake = 0.025 end
+                H.Aim(S.Shot, S.T, (math.random() * 2 - 1) * Shake, (math.random() * 2 - 1) * Shake)
+            end
+
+            Self.Draw(S)
+            return At >= Length
+        end
+
+        function Self.Draw(S)
+            local Img, Txt = H.Img, H.Txt
+            -- 화면비 2.39:1처럼 위아래를 더 가립니다.
+            Img("CredTop", nil, {AnchorY = 0, AlignY = 0, Y = 0, Width = 4000, Height = 135, Z = 70, Color = Black4})
+            Img("CredBottom", nil, {AnchorY = 1, AlignY = 1, Y = 0, Width = 4000, Height = 135, Z = 70, Color = Black4})
+
+            if S.Phase == "Black" then
+                Img("CredBlack", nil, {Stretch = true, Z = 69, Color = Black4})
+                Img("CredBlackRule", nil, {Width = 900 * Smooth(S.T), Height = 2, Z = 71, Color = Alpha(Green, 0.8)})
+                return
+            end
+
+            if S.Phase == "Montage" or S.Phase == "Rush" then
+                Img("CredTint", nil, {Stretch = true, Z = 69, Color = {0.0, 0.18, 0.12, 0.22}})
+            end
+
+            if S.Phase == "Montage" then
+                -- 장면 위에 큰 조각 글자가 스쳐 지나갑니다.
+                local Drift = (S.Index % 2 == 0 and 1 or -1) * (S.T * 120)
+                Txt("CredFragment", S.Fragment, {X = Drift + ((S.Index * 137) % 500 - 250), Y = (S.Index * 89) % 300 - 150,
+                    Width = 1400, Size = 120, Color = Alpha(Silver, 0.22), Z = 71})
+            elseif S.Phase == "Member" then
+                local M, Pop = S.Member, OutBack(S.Local / 0.22)
+                local Size = 112 * (1.6 - 0.6 * Pop)
+                local Rule = Smooth((S.Local - 0.15) / 0.4)
+                local Fade = 1 - Smooth((S.Local - (MemberTime - 0.2)) / 0.2)
+                Img("CredShade", nil, {Y = 170, Width = 4000, Height = 300, Z = 69, Color = {0, 0, 0, 0.45 * Fade}})
+                Txt("CredIndex", string.format("%02d / 04", S.Index), {Y = 70, Width = 600, Size = 22, Color = Alpha(Green, Fade), Z = 72})
+                Txt("CredRole", M.English .. "  /  " .. M.Role, {Y = 100, Width = 1400, Size = 36, Color = Alpha(Green, Fade * Smooth(S.Local / 0.3)), Z = 72})
+                Txt("CredNameShadow", M.Name, {X = 6, Y = 196, Width = 1600, Size = Size, Color = {0, 0, 0, 0.7 * Fade}, Z = 72})
+                Txt("CredName", M.Name, {Y = 190, Width = 1600, Size = Size, Color = Alpha(Silver, Fade), Z = 73})
+                Img("CredNameRule", nil, {Y = 268, Width = 620 * Rule, Height = 4, Z = 73, Color = Alpha(Green, Fade)})
+            elseif S.Phase == "Rush" then
+                Txt("CredRushName", S.Member.Name, {Y = 0, Width = 1600, Size = 150, Color = Alpha(Silver, 0.85), Z = 72})
+                Txt("CredRushRole", S.Member.English, {Y = 105, Width = 1600, Size = 34, Color = Green, Z = 72})
+            elseif S.Phase == "Title" or S.Phase == "Thanks" then
+                Img("CredBlack", nil, {Stretch = true, Z = 69, Color = {0.012, 0.016, 0.02, 1}})
+                local Local = S.Local
+                local Title = S.Phase == "Title"
+                local In = Title and Smooth(Local / 1.1) or 1
+                local Fade = Title and 1 or 1 - Smooth((Local - 1.6) / 0.6)
+                local Size = 200 * (1.18 - 0.18 * In)
+                local Y = -60
+                -- 금속 로고: 녹색 빛 번짐 → 그림자 → 어두운 강철 → 은색(위로 2px) 순서로 겹칩니다.
+                Txt("CredLogoGlow", "JUNGLE TECHLAB", {Y = Y, Width = 1800, Size = Size * 1.03, Color = Alpha(Green, 0.18 * In * Fade), Z = 70})
+                Txt("CredLogoShadow", "JUNGLE TECHLAB", {X = 7, Y = Y + 9, Width = 1800, Size = Size, Color = {0, 0, 0, 0.9 * In * Fade}, Z = 71})
+                Txt("CredLogoSteel", "JUNGLE TECHLAB", {Y = Y + 3, Width = 1800, Size = Size, Color = Alpha(Steel, In * Fade), Z = 72})
+                Txt("CredLogo", "JUNGLE TECHLAB", {Y = Y - 1, Width = 1800, Size = Size, Color = Alpha(Silver, In * Fade), Z = 73})
+                -- 광택: 1.2초 뒤부터 4초마다 로고가 잠깐 하얗게 빛납니다.
+            local Gleam = Title and Local > 1.2 and math.max(0, math.sin(math.min(1, ((Local - 1.2) % 4) / 0.6) * math.pi)) or 0
+            if Gleam > 0 then
+                Txt("CredLogoGleam", "JUNGLE TECHLAB", {Y = Y - 1, Width = 1800, Size = Size, Color = {1, 1, 1, 0.75 * Gleam * Fade}, Z = 74})
+            end
+            local Under = (Title and Smooth((Local - 1.0) / 0.8) or 1) * Fade
+                Img("CredLogoRule", nil, {Y = Y + 130, Width = 980 * Under, Height = 3, Z = 72, Color = Alpha(Green, Under)})
+                Txt("CredTeam", Credits.Team, {Y = Y + 190, Width = 1400, Size = 46, Color = Alpha(Cream, Under), Z = 72})
+                local Sub = (Title and Smooth((Local - 2.0) / 0.8) or 1) * Fade
+                Txt("CredGame", Credits.Game, {Y = Y + 260, Width = 1400, Size = 36, Color = Alpha(Green, Sub), Z = 72})
+                local Names = {}
+                for _, M in ipairs(Credits.Members) do Names[#Names + 1] = M.Name .. "  " .. M.Role end
+                Txt("CredNames", table.concat(Names, "     "), {Y = Y + 325, Width = 1800, Size = 28, Color = Alpha(Cream, 0.8 * Sub), Z = 72})
+                if not Title then
+                    local Thanks = Smooth(S.Local / 0.6) * (1 - Smooth((S.Local - 2.0) / 0.5))
+                    Txt("CredThanks", "플레이해 주셔서 감사합니다", {Y = Y + 400, Width = 1400, Size = 34, Color = Alpha(Silver, Thanks), Z = 72})
+                end
+            end
+
+            if S.Flash and S.Flash > 0 then
+                Img("CredFlash", nil, {Stretch = true, Z = 75, Color = {1, 1, 1, Clamp(S.Flash, 0, 1)}})
+            end
+        end
+
+        return Self
+    end
+        return Credits
+end)()
+
+-- 크레딧 카메라 구도. 엔딩마다 미리 읽어 둔 무대만 씁니다(헌터: 서부 마을 + 교육실, 하이더: 게임 회사 + 교육실).
+local function BuildCreditShots()
+    local function Street() return Ground(West.Street[1], West.Street[2]) + UnitZ * 1.1 end
+    local Shots = {
+        Monitor = function(T) return V(Screen.From) + Vector.new(0, -0.5 * T, 0.05 * T), V(Screen.To), 4 end,
+        Coach = function(T)
+            local C = Cast.CoachA
+            local H = C and Head(C) or V(EndCoach.At, 1.7)
+            local F = Dir((C and C.Face) or EndCoach.Face)
+            return H + F * (1.7 - 0.45 * T) + Vector.new(-F.y, F.x, 0) * 0.45 - UnitZ * 0.12, H, 2.8
+        end,
+        LabWide = function(T) return V(LabWide.From) + Vector.new(0.8 * T, -0.4 * T, -0.1 * T), V(LabWide.To), 8 end,
+        Studio = function(T) return V(Studio.Camera) + Vector.new(-1.4 * T, 0.3 * T, 0.25 * T), V(Studio.Look), 8 end,
+        Street = function(T)
+            local G = Street()
+            return G - West.RunDir * (5 - 2 * T) + West.Side * 2.5 + UnitZ * 0.6, G, 8
+        end,
+        Crane = function(T)
+            local G = Street()
+            return G - West.RunDir * (6 + 5 * T) + West.Side * 3 + UnitZ * (2 + 5 * T), G + West.RunDir * 8, 8
+        end,
+    }
+    local InWest = Script == Scenes.HunterWin
+    Shots.Gameplay = InWest and Shots.Street or Shots.Studio
+    Shots.Overview = InWest and Shots.Crane or Shots.LabWide
+    local Order = InWest and {"Street", "Monitor", "Crane", "Coach", "LabWide", "Street", "Monitor", "Crane"}
+        or {"Studio", "Monitor", "LabWide", "Coach", "Studio", "Monitor", "LabWide", "Coach"}
+    return Shots, Order
+end
+
+local function CreateCredits()
+    local Shots, Order = BuildCreditShots()
+    return EndCredits.Create({Img = Img, Txt = Txt, Shots = Order,
+        Aim = function(Name, T, ShakeX, ShakeZ)
+            local From, To, FStop = Shots[Name](T)
+            From = From + Vector.new(ShakeX, 0, ShakeZ)
+            Camera:SetActorTransform(Pose(From, 0))
+            local P = Camera:GetActorTransform()
+            P.Rotation = LookRotation(From, To)
+            Camera:SetActorTransform(P)
+            if CameraComponent and CameraComponent.GetDepthOfFieldSettings then
+                local D = CameraComponent:GetDepthOfFieldSettings()
+                if D then
+                    D.Enabled = true; D.NearBlur = true; D.FarBlur = true; D.MaxBlurRadius = 14
+                    D.FStop = FStop; D.FocalDistance = (To - From):Length()
+                    CameraComponent:SetDepthOfFieldSettings(D)
+                end
+            end
+        end,
+        Sound = function(Path, Volume) if Audio and Audio.PlaySound then pcall(Audio.PlaySound, Path, {Volume = Volume}) end end,
+        Music = function(Path, Volume) if Audio and Audio.PlayMusic then pcall(Audio.PlayMusic, Path, Volume, false, 0) end end})
 end
 
 ------------------------------------------------------------------ 텍스처 미리 읽기
@@ -665,7 +1049,7 @@ end
 
 -- 무대가 나오는 순서입니다. 사용되는 무대 전체를 준비한 뒤 첫 컷을 보여 줍니다.
 local function StageOrder()
-    return Script == Scenes.HiderWin and {"Studio", "Lab"} or Ending and {"Lab"} or {"Lab", "West"}
+    return Script == Scenes.HunterWin and {"West", "Lab"} or Script == Scenes.HiderWin and {"Studio", "Lab"} or Ending and {"Lab"} or {"Lab", "West"}
 end
 
 -- 나올 순서대로 읽기를 요청하고, 시작에 필요한 것(배우 + 첫 무대) 중 남은 수를 돌려줍니다.
@@ -738,6 +1122,10 @@ function BeginPlay()
         Script, Ending = Winner == "Hider" and Scenes.HiderWin or Scenes.HunterWin, true
     end
     Length = Total()
+    if Ending then
+        CreditPlayer, CreditStart = CreateCredits(), Length
+        Length = Length + EndCredits.Length
+    end
     Camera = World.FindActor("Follow Camera")
     if Camera then
         World.SetActiveCamera(Camera)
@@ -759,13 +1147,26 @@ function Tick(DeltaTime)
     -- 다음 무대 에셋은 보는 동안 뒤에서 계속 요청해 둡니다(메시가 읽혀야 그 텍스처를 요청할 수 있음).
     BackgroundTick = BackgroundTick + 1
     if BackgroundTick % 15 == 0 then Prefetch() end
-    if Clock < Length and Clock > 0.3 and Skipped() then Clock = Length end
+    if Clock < Length and Clock > 0.3 and Skipped() then
+        -- 엔딩 대사 중이면 크레딧으로, 크레딧 중이면 끝으로 건너뜁니다.
+        Clock = (CreditStart and Clock < CreditStart) and CreditStart or Length
+    end
+    if CreditStart and Clock >= CreditStart then
+        Clock = math.min(Length, Clock + DeltaTime)
+        CreditPlayer.Update(Clock - CreditStart, DeltaTime)
+        local Done = Clock >= Length
+        if Done then Finish() end
+        if Done and (Network or Session("Macaw.Preload.Progress") ~= nil) and Session("Macaw.Preload.Ready") ~= "1" and not Session("Macaw.Preload.Error") then DrawWait() end
+        EndHUD()
+        return
+    end
     local Next = math.min(Length, Clock + DeltaTime)
     local _, _, _, NextWhere = Sample(Next)
     local Holding = Next < Length and not StageReady(NextWhere, DeltaTime)
     if not Holding then Clock = Next end
     local Line, Index, T, Where = Sample(Clock)
     Act(Line, Index, T, Where)
+    UpdateTransfers(Line)
     UpdateVoice()
     Shot(Line, Index, T, Where)
     local Done = Clock >= Length

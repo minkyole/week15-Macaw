@@ -147,22 +147,22 @@ H.Role,H.Ammo='Hunter',0
 T.Role,T.Ammo='Hunter',4
 N.Role,N.Ammo,N.PendingRole='Hider',0,nil
 n.location=h.location+Vector.new(35,0,0)
-assert(C.Rounds==1 and C.HintCooldown==30 and C.HintShowTime==10)
+assert(C.Rounds==1 and C.HintCooldown==20 and C.HintShowTime==2)
 assert(#C.MatchOptions[4].Values==1 and C.MatchOptions[4].Values[1].Value=='1')
 assert(G.RequestDistanceHint(H).Text=='Cold')
-assert(H.Cooldowns.Mark==30 and not T.Hint,'only requesting coach gets radar')
+assert(H.Cooldowns.Mark==20 and not T.Hint,'only requesting coach gets radar')
 assert(not G.RequestDistanceHint(H),'radar cannot refresh during cooldown')
 n.location=h.location+Vector.new(5,0,0)
 env.Tick(1)
-assert(H.Hint.Text=='Warm' and H.Hint.Left==9,'active radar tracks distance')
-env.Tick(9)
-assert(not H.Hint and H.Cooldowns.Mark==20,'radar expires at 10 seconds')
+assert(H.Hint.Text=='Warm' and H.Hint.Left==1,'active radar tracks distance')
+env.Tick(1)
+assert(not H.Hint and H.Cooldowns.Mark==18,'radar expires at 2 seconds')
 env.Shared.Round.TimeLeft=C.TimeLimit/2+0.1
 env.Tick(0.2)
 assert(not H.Hint and not T.Hint,'no automatic halfway radar')
 env.Tick(20)
 assert(H.Ammo==0,'waiting longer than 20 seconds must not regenerate ammunition')
-assert(G.RequestDistanceHint(H),'radar can be reused after 30 seconds')
+assert(G.RequestDistanceHint(H),'radar can be reused after 20 seconds')
 H.Ammo=1
 env.World.Raycast=function()return {IsHit=true,Actor=n,Distance=5}end
 assert(G.RequestShoot(H,h.location,Vector.new(1,0,0))==N)
@@ -193,6 +193,23 @@ for i,p in ipairs(players)do assert(p.Role==(i==2 and 'Hunter' or 'Hider'))end
 choice=4;server.Shared.Game.StartRound()
 for i,p in ipairs(players)do assert(p.Role==(i==4 and 'Hunter' or 'Hider'))end
 assert(server.Shared.Config.Rounds==1,'stale session round count must not override one round')
+-- Loading roles are reserved once in the lobby and cannot be rerolled on round start.
+local previousGet,previousSet=server.World.GetSessionValue,server.World.SetSessionValue
+local reserved={}
+server.World.SetSessionValue=function(k,v)reserved[k]=v end
+server.World.GetSessionValue=function(k)return reserved[k]end
+for i,p in ipairs(players)do p.PlayerId=i end
+choice=3
+assert(server.Shared.Game.Network.PrepareRoles()=="")
+assert(reserved["Macaw.MatchRole.Count"]=="4")
+for i=1,4 do assert(reserved["Macaw.MatchRole."..i]==(i==3 and "Hunter" or "Hider"))end
+choice=1
+server.Shared.Game.StartRound()
+for i,p in ipairs(players)do assert(p.Role==reserved["Macaw.MatchRole."..i],"preview role must survive the scene change and round start")end
+print('PASS loading role reservation is private per PlayerId and preserved at authoritative round start')
+server.World.GetSessionValue,server.World.SetSessionValue=previousGet,previousSet
+choice=4;server.Shared.Game.StartRound()
+
 print('PASS one-round match, random server roles, 30s cooldown/10s live radar, no automatic radar/ammo and teamwide +2 catch reward')
 
 -- Capture resets score before recovery and before final standings are frozen.

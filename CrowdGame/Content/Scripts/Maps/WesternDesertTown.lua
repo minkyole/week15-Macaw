@@ -7,6 +7,9 @@ local Idle = "Animations/ActionAdventure/idle.masset"
 local Inspect = "Animations/Mixamo/Inspecting.masset"
 local Pick = "Animations/Mixamo/Picking Up Object.masset"
 local Ready = false
+local NetMode = World.GetNetMode()
+local NetworkClient = NetMode == "Client"
+local NetworkServer = NetMode == "DedicatedServer" or NetMode == "ListenServer"
 local PlayerAttempted = false
 local PlacementRetry = 0
 local TerraceSeats = {}
@@ -1553,12 +1556,21 @@ local function ReportStartupFailure(Failure)
 end
 
 function BeginPlay()
-    assert(World.GetNetMode() == "Standalone", "Western town setup currently requires standalone PIE")
     Shared.Western = Town
     assert(World.SpawnScriptActor("Western Shooting Behaviors", "Scripts/WesternShooting.lua"))
     assert(World.SpawnScriptActor("Western Social Behaviors", "Scripts/WesternSocial.lua"))
-    if World.EnsureHUD then assert(World.EnsureHUD(), "Cannot create the western HUD") end
+    if NetMode ~= "DedicatedServer" and World.EnsureHUD then assert(World.EnsureHUD(), "Cannot create the western HUD") end
     assert(World.SpawnScriptActor("Western Game Mode", "Scripts/GameMode.lua"))
+    if NetworkClient then
+        assert(World.SpawnScriptActor("Network Player Controller", "Scripts/PlayerController.lua"))
+        return
+    end
+    if NetworkServer then
+        local Start = assert(World.FindActor("WesternSpawn_Player")):GetActorTransform()
+        Start.Location = Start.Location + PlayerCapsuleOffset
+        World.AddPlayerStart(Start)
+        return
+    end
     Shared.Config.PlayerRole, Shared.Config.BotHiders = "Hider", 0
     Shared.Config.WesternPractice = true
     Shared.Config.WesternIntroCinematic = true
@@ -1566,6 +1578,7 @@ function BeginPlay()
 end
 
 local function UpdateTown(DeltaTime)
+    if NetworkClient then return end
     if not Ready then
         PlacementRetry = PlacementRetry - DeltaTime
         if PlacementRetry > 0 then return end
@@ -1592,7 +1605,7 @@ local function UpdateTown(DeltaTime)
     end
     -- NPC initialization depends on facilities and navigation, independently of
     -- player/camera initialization. A player error must not strand all residents.
-    if not PlayerAttempted then
+    if not NetworkServer and not PlayerAttempted then
         PlayerAttempted = true
         local Started, Failure = pcall(SetupPlayer)
         if not Started then ReportStartupFailure(Failure) end
@@ -1610,6 +1623,7 @@ local function UpdateTown(DeltaTime)
     Town.Clock = Town.Clock + DeltaTime
     if Town.Shooting then Town.Shooting.Update() end
     ExpireReservations()
+    if NetworkServer then return end
     local Player = World.FindActor("Player")
     local Entry = Player and Shared.Game.Find(Player)
     local Target = Entry and Town.Nearest(Entry)
