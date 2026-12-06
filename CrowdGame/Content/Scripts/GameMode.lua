@@ -1461,7 +1461,9 @@ function Network.Join(Pawn, PlayerId)
     local Entry = Game.Find(Pawn) or Game.Register(Pawn, "Player")
     Entry.PlayerId = PlayerId
     Entry.SpawnTransform = Pawn:GetActorTransform()
-    Entry.Model = Config.Models[#Config.Models]
+    -- 서부 마을은 맵 NPC 모델 중에서 플레이어마다 무작위로 고릅니다.
+    local WesternModels = Shared.Western and Shared.Western.PlayerModels
+    Entry.Model = WesternModels and WesternModels[math.random(#WesternModels)] or Config.Models[#Config.Models]
     Entry.OnDown = function(DownEntry, _, Reason)
         DownEntry.Animation = Config.Anim.Down
         DownEntry.AnimationLoop = false
