@@ -262,7 +262,7 @@ end
 
 local function PlayAction(Path, Looping)
     if Shared.Western and Shared.Western.AnimationFor then
-        Path = Shared.Western.AnimationFor(State.mEntry or {Kind = "Player", Model = Settings.StartModel}, Path)
+        Path = Shared.Western.AnimationFor(State.mEntry or {Kind = "Player", Model = Shared.Western.PlayerModel or Settings.StartModel}, Path)
     end
     if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.18) end
     assert(State.mMesh:PlayAnimation(Path, Looping, 1),
@@ -1519,6 +1519,12 @@ function BeginPlay()
         })
     end
     State.mMesh = assert(Actor:GetComponentByClass("USkeletalMeshComponent"), "The player needs a skeletal mesh.")
+    -- 맵에 저장된 Player는 StartModel 메시로 놓여 있으므로 마을이 고른 모델로 바꿉니다.
+    local Model = Shared.Western.PlayerModel
+    if Model and Model ~= Settings.StartModel then
+        assert(State.mMesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset",
+            "Characters/" .. Model .. "/" .. Model .. "_Skeleton.masset"), "Cannot load player model " .. Model)
+    end
     State.mCamera = assert(World.FindActor("Follow Camera"), "The follow camera is missing.")
     assert(World.SetActiveCamera(State.mCamera), "The follow camera needs a camera component.")
     State.mSpawn = assert(PlaceOnGround(Shared.Western.PlayerPose), "Western player spawn needs a walkable floor")
@@ -1532,7 +1538,7 @@ function BeginPlay()
 
     State.mEntry = Game.Register(Actor, "Player")
     if NetMode == "ListenServer" then State.mEntry.PlayerId = 1 end
-    State.mEntry.Model = Settings.StartModel
+    State.mEntry.Model = Shared.Western.PlayerModel or Settings.StartModel
     State.mEntry.OnRoleChanged = OnRoleChanged
     State.mEntry.OnDown = OnDown
     State.mEntry.OnGetUp = OnGetUp
