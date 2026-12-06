@@ -14,6 +14,7 @@
 #include "Engine/FSceneViewFamily.h"
 
 #include <limits>
+#include <span>
 
 namespace Renderer {
 
@@ -30,10 +31,14 @@ namespace Renderer {
     bool Renderer::FOpaqueMeshPass::BeginCommands(const Engine::FSceneViewFamily& Family) {
         mPreparedMaterials.clear();
         mDefaultMaterial = mRenderer->GetDefaultMaterial();
+        mPreparedDefaultMaterial = GetMaterialState(mDefaultMaterial);
 
-        Renderer::FMaterialPipeline* Pipeline{mDefaultMaterial != nullptr ? mRenderer->GetMaterialPipeline(*mDefaultMaterial, Family.mViewMode, Engine::EVertexFactoryType::Static, Family.mShowFlags.mShadows) : nullptr};
+        if (mPreparedDefaultMaterial == nullptr) {
+            return false;
+        }
 
-        return Pipeline != nullptr && PrepareMaterial(*mDefaultMaterial, 0.0f) != nullptr;
+        Renderer::FMaterialPipeline* Pipeline{mRenderer->GetMaterialPipeline(*mPreparedDefaultMaterial->mMaterial, Family.mViewMode, Engine::EVertexFactoryType::Static, Family.mShowFlags.mShadows)};
+        return Pipeline != nullptr && PrepareMaterial(*mPreparedDefaultMaterial, 0.0f);
     }
 
     /**
@@ -55,12 +60,8 @@ namespace Renderer {
         // 파티클 메시는 인스턴스마다 거리가 달라 원본으로 그립니다.
         const Index_t Lod{ParticleBatch != nullptr ? 0 : SelectLod(Primitive, Mesh, Family)};
 
-        if (FactoryType == Engine::EVertexFactoryType::Static && !LandscapeHoles) {
-            const std::span<const Asset::FStaticMeshLodSection> Sections{Mesh.GetLodSections(Lod)};
-            if (!Sections.empty()) {
-                AddStaticCommands(Primitive, Mesh, Family, Commands, Sections, ReceiveShadows, TexturePixels);
-                return;
-            }
+        if (FactoryType == Engine::EVertexFactoryType::Static && !LandscapeHoles && AddStaticCommands(Primitive, Mesh, Family, Commands, Lod, ReceiveShadows, TexturePixels)) {
+            return;
         }
 
         const auto& SubMeshes{Mesh.GetMeshData().GetSubMeshes()};
@@ -72,7 +73,7 @@ namespace Renderer {
                 continue;
             }
 
-            if (PrepareMaterial(*Material, TexturePixels) == nullptr) {
+            if (FPreparedMaterial* Prepared{GetMaterialState(Material)}; Prepared == nullptr || !PrepareMaterial(*Prepared, TexturePixels)) {
                 Material = mDefaultMaterial;
             }
 
@@ -94,24 +95,42 @@ namespace Renderer {
         }
     }
 
-    void Renderer::FOpaqueMeshPass::AddStaticCommands(const Renderer::FScenePrimitive& Primitive, Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family, Core::TArray<Renderer::FMeshDrawCommand>& Commands, std::span<const Asset::FStaticMeshLodSection> Sections, bool ReceiveShadows, float TexturePixels) {
-        Asset::UMaterial* DefaultMaterial{mDefaultMaterial.Get()};
-        Asset::UMaterial* OverrideMaterial{Primitive.mProxy->mMaterial.Get()};
-        const auto& Slots{Primitive.mProxy->mMaterials};
-
-        for (const Asset::FStaticMeshLodSection& Section : Sections) {
-            Asset::UMaterial* Material{OverrideMaterial};
-            if (Material == nullptr) {
-                Material = Section.mMaterialIndex < Slots.size() ? Slots[Section.mMaterialIndex].Get() : nullptr;
-                Material = Material != nullptr ? Material : DefaultMaterial;
+    bool Renderer::FOpaqueMeshPass::AddStaticCommands(const Renderer::FScenePrimitive& Primitive, Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Index_t Lod, bool ReceiveShadows, float TexturePixels) {
+        auto& Cache{Primitive.mStaticDrawCache};
+        const Core::FRevision LayoutRevision{Mesh.GetLodLayoutRevision()};
+        if (Cache.mLayoutRevision != LayoutRevision || Cache.mLod != Lod) {
+            const std::span<const Asset::FStaticMeshLodSection> Sections{Mesh.GetLodSections(Lod)};
+            if (Sections.empty()) {
+                return false;
             }
 
-            if (Material->GetBlendMode() != Asset::EBlendMode::Opaque) {
+            const auto& Slots{Primitive.mProxy->mMaterials};
+            Cache.mSections.clear();
+            Cache.mSections.reserve(Sections.size());
+
+            for (const Asset::FStaticMeshLodSection& Section : Sections) {
+                const CoreUObject::TObjectRef<Asset::UMaterial> Material{Section.mMaterialIndex < Slots.size() ? Slots[Section.mMaterialIndex] : CoreUObject::TObjectRef<Asset::UMaterial>{}};
+                Cache.mSections.push_back({Material, Section.mFirstIndex, Section.mIndexCount});
+            }
+
+            Cache.mLayoutRevision = LayoutRevision;
+            Cache.mLod = Lod;
+        }
+
+        FPreparedMaterial* Override{GetMaterialState(Primitive.mProxy->mMaterial)};
+        for (const Renderer::FScenePrimitive::FStaticDrawSection& Section : Cache.mSections) {
+            FPreparedMaterial* Prepared{Override != nullptr ? Override : GetMaterialState(Section.mMaterial)};
+            if (Prepared == nullptr) {
+                Prepared = mPreparedDefaultMaterial;
+            }
+
+            if (!Prepared->mOpaque) {
                 continue;
             }
 
+            Asset::UMaterial* Material{Prepared->mMaterial};
             Renderer::FMaterialPipeline* Pipeline{};
-            if (FPreparedMaterial* Prepared{PrepareMaterial(*Material, TexturePixels)}; Prepared != nullptr) {
+            if (PrepareMaterial(*Prepared, TexturePixels)) {
                 Renderer::FMaterialPipeline*& CachedPipeline{Prepared->mStaticPipelines[static_cast<Index_t>(ReceiveShadows)]};
                 if (CachedPipeline == nullptr) {
                     CachedPipeline = mRenderer->GetMaterialPipeline(*Material, Family.mViewMode, Engine::EVertexFactoryType::Static, ReceiveShadows);
@@ -120,7 +139,7 @@ namespace Renderer {
             }
 
             if (Pipeline == nullptr) {
-                Material = DefaultMaterial;
+                Material = mPreparedDefaultMaterial->mMaterial;
                 Pipeline = mRenderer->GetMaterialPipeline(*Material, Family.mViewMode, Engine::EVertexFactoryType::Static, ReceiveShadows);
             }
 
@@ -128,24 +147,40 @@ namespace Renderer {
                 Commands.emplace_back(Pipeline, Material, &Mesh, &Primitive, Section.mFirstIndex, Section.mIndexCount);
             }
         }
+
+        return true;
     }
 
-    Renderer::FOpaqueMeshPass::FPreparedMaterial* Renderer::FOpaqueMeshPass::PrepareMaterial(Asset::UMaterial& Material, float TexturePixels) {
-        const float Demand{TexturePixels > 0.0f ? TexturePixels : std::numeric_limits<float>::infinity()};
-        const auto [Position, Inserted]{mPreparedMaterials.try_emplace(&Material)};
-        FPreparedMaterial& Prepared{Position->second};
-
-        if (!Inserted && Prepared.mPixels >= Demand) {
-            return &Prepared;
-        }
-
-        if (!Material.CreateResources(mDevice, mContext, TexturePixels)) {
-            mPreparedMaterials.erase(Position);
+    Renderer::FOpaqueMeshPass::FPreparedMaterial* Renderer::FOpaqueMeshPass::GetMaterialState(const CoreUObject::TObjectRef<Asset::UMaterial>& Material) {
+        const CoreUObject::FObjectHandle Handle{Material.GetHandle()};
+        if (!Handle.IsValid()) {
             return nullptr;
         }
 
-        Prepared = FPreparedMaterial{Demand};
-        return &Prepared;
+        const auto [Position, Inserted]{mPreparedMaterials.try_emplace(Handle)};
+        FPreparedMaterial& Prepared{Position->second};
+        if (Inserted) {
+            Prepared.mMaterial = Material.Get();
+            Prepared.mOpaque = Prepared.mMaterial != nullptr && Prepared.mMaterial->GetBlendMode() == Asset::EBlendMode::Opaque;
+        }
+
+        return Prepared.mMaterial != nullptr ? &Prepared : nullptr;
+    }
+
+    bool Renderer::FOpaqueMeshPass::PrepareMaterial(FPreparedMaterial& Prepared, float TexturePixels) {
+        const float Demand{TexturePixels > 0.0f ? TexturePixels : std::numeric_limits<float>::infinity()};
+        if (Prepared.mPixels >= Demand) {
+            return true;
+        }
+
+        Prepared.mStaticPipelines = {};
+        if (!Prepared.mMaterial->CreateResources(mDevice, mContext, TexturePixels)) {
+            Prepared.mPixels = {};
+            return false;
+        }
+
+        Prepared.mPixels = Demand;
+        return true;
     }
 
 }
