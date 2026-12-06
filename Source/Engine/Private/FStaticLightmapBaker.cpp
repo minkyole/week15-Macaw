@@ -588,7 +588,8 @@ std::shared_ptr<const FStaticLightmap> Engine::BakeStaticLightmap(UWorld& World,
                 }
                 if (Primitive->GetReceiveShadow() && (Landscape != nullptr || Validation->second)) {
                     const FBox Bounds{Landscape != nullptr ? Landscape->GetWorldBounds() : Entry.mMesh->GetBounds().Transformed(Entry.mWorld)};
-                    Entry.mSize = SelectChartSize(Bounds, Landscape != nullptr);
+                    const Uint32 Resolution{Static != nullptr ? Static->GetLightmapResolution() : 0u};
+                    Entry.mSize = Resolution != 0 ? Resolution : SelectChartSize(Bounds, Landscape != nullptr);
                 }
                 if (Entry.mCasts || Entry.mSize != 0) {
                     Primitives.push_back(std::move(Entry));

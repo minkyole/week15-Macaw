@@ -14,6 +14,9 @@
 #include "Asset/UStaticMesh.h"
 #include "Engine/UWorld.h"
 
+#include <algorithm>
+#include <bit>
+
 namespace Engine {
 
     /**
@@ -105,6 +108,14 @@ namespace Engine {
         }
 
         return true;
+    }
+
+    Uint32 Engine::UStaticMeshComponent::GetLightmapResolution() const {
+        return mLightmapResolution;
+    }
+
+    void Engine::UStaticMeshComponent::SetLightmapResolution(Uint32 Resolution) {
+        mLightmapResolution = Resolution == 0 ? 0 : std::bit_ceil(std::clamp(Resolution, 8u, 128u));
     }
 
     /**

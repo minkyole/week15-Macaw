@@ -65,6 +65,9 @@ namespace Engine {
          */
         bool SetMeshPath(const Core::FString& Path);
 
+        Uint32 GetLightmapResolution() const;
+        void SetLightmapResolution(Uint32 Resolution);
+
         /**
          * @brief 프리미티브가 사용하는 정적 메시의 비소유 주소를 반환합니다.
          * @return 대상의 비소유 주소이며, 없거나 유효하지 않으면 nullptr입니다.
@@ -136,6 +139,9 @@ namespace Engine {
 
         UPROPERTY(Edit, Serialize, Name = "CollisionEnabled", Getter = IsCollisionEnabled, Setter = SetCollisionEnabled)
         bool mCollisionEnabled{true};
+
+        UPROPERTY(Edit, Serialize, Category = "Lighting", Getter = GetLightmapResolution, Setter = SetLightmapResolution)
+        Uint32 mLightmapResolution{};
 
         /** @brief 도로처럼 단순 충돌 상자로 근사하기 어려운 표면의 실제 삼각형을 사용합니다. */
         UPROPERTY(Edit, Serialize, Category = "Navigation")
