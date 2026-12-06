@@ -827,7 +827,10 @@ local function CanReachSeat(Actor, Location, FacilityRef, Occupant)
     if Length < 0.001 then return true end
     -- The seated pose can overlap its chair, so only other geometry blocks access.
     local Hit = World.Raycast(Location, Delta:Normalized(), Actor, Length)
-    return not Hit.IsHit or (Hit.Actor and (Hit.Actor == FacilityRef.SeatActor or Hit.Actor == Occupant))
+    if not Hit.IsHit then return true end
+    local HitId = Hit.Actor and Hit.Actor.UUID
+    return HitId ~= nil and ((FacilityRef.SeatActor and HitId == FacilityRef.SeatActor.UUID)
+        or (Occupant and HitId == Occupant.UUID))
 end
 
 -- 시설 마커 높이가 실제 바닥과 다를 수 있어(현관 높이에 놓인 마커 등), 캡슐을 마커 위에서 아래로 스윕해 실제 바닥에 세웁니다.
@@ -875,8 +878,8 @@ local IndoorFacilities = {
 }
 
 local function Allowed(Entry, FacilityRef)
-    if Town.FixedTerraceSeats[FacilityRef.Id] then
-        return Entry.Kind == "NPC" and Entry.WesternHome == FacilityRef.Id
+    if Entry.Kind == "NPC" and Town.FixedTerraceSeats[FacilityRef.Id] then
+        return Entry.WesternHome == FacilityRef.Id
     end
     if Entry.Kind == "NPC" and IndoorFacilities[FacilityRef.Id] then return false end
     if Entry.Kind == "NPC" and FacilityRef.Kind == "BarnStock" then
@@ -889,7 +892,7 @@ local function Allowed(Entry, FacilityRef)
         and (Entry.Role ~= "Hunter" or FacilityRef.Public == true)
 end
 
-local PlayerUseRange = 2.5
+local PlayerUseRange = 1.8
 
 local function PlayerFacilityDistance(Location, Target)
     local Offset = Location - Target.Position
@@ -898,11 +901,11 @@ local function PlayerFacilityDistance(Location, Target)
 end
 
 function Town.Nearest(Entry, ReadyOnly)
-    local Best, Range = nil, PlayerUseRange
+    local Best, Range
     local Location = Entry.Actor:GetActorLocation()
     for _, Value in pairs(Town.Facilities) do
         local D = PlayerFacilityDistance(Location, Value)
-        if not Value.Hidden and D < Range and Allowed(Entry, Value)
+        if not Value.Hidden and D <= PlayerUseRange and (not Range or D < Range) and Allowed(Entry, Value)
             and (not ReadyOnly or Town.CanStartPlayerInteraction(Entry, Value, Location)) then
             Best, Range = Value, D
         end
@@ -952,14 +955,14 @@ end
 function Town.CanStartPlayerInteraction(Entry, Target, Location)
     if Town.Social then Target = Town.Social.Select(Entry, Target, true, true) end
     if not Target or not Allowed(Entry, Target) or not Town.CanPlayerTakeFacility(Entry, Target)
-        or PlayerFacilityDistance(Location, Target) >= PlayerUseRange then return false end
+        or PlayerFacilityDistance(Location, Target) > PlayerUseRange then return false end
     local Actor = Entry.Actor
     local Occupant = Target.User or (Target.Yield and Target.Yield.Owner)
-    local Ignored = Occupant and Occupant ~= Entry and Occupant.Actor or nil
+    local Ignored = Occupant and Occupant.Kind == "NPC" and Occupant.Actor:IsValid() and Occupant.Actor or nil
     if Target.SeatTop then return CanReachSeat(Actor, Location, Target, Ignored) end
     if not Actor.SweepLocation then return true end
     local Destination = FloorUnder(Actor, Target.Position + PlayerCapsuleOffset, Ignored)
-    return not Actor:SweepLocation(Location, Destination, Ignored).BlockingHit
+    return Shared.Game.IsWesternFacilityApproachClear(Actor, Location, Destination, Ignored)
 end
 
 function Town.PlayerTarget(Entry)
@@ -1173,7 +1176,7 @@ function Town.Start(Entry)
     if not Job or not Allowed(Entry, Job.Facility) then return nil end
     local Location = Entry.Actor:GetActorLocation()
     if Entry.Kind == "Player" then
-        if PlayerFacilityDistance(Location, Job.Facility) >= PlayerUseRange
+        if PlayerFacilityDistance(Location, Job.Facility) > PlayerUseRange
             or (Job.Yield and Job.Yield.Waiting and Job.Yield.Owner.Actor:IsValid()) then return nil end
     elseif Distance(Location, Job.Facility.Position) > 1.8 then
         return nil
@@ -1658,7 +1661,7 @@ function Town.BuildRoadRoute(FromPos, ToPos)
     return Waypoints, TotalDist
 end
 
-local RandomPickDistance = 15 -- m, 무작위 시설 추첨에서 가중치가 1/e로 줄어드는 거리
+local RandomPickDistance = 8 -- m, 무작위 시설 추첨에서 가중치가 1/e로 줄어드는 거리
 
 function Town.ChooseRandom(Entry, ExcludeIds)
     local Candidates, Fallback = {}, {}
@@ -1675,7 +1678,6 @@ function Town.ChooseRandom(Entry, ExcludeIds)
     end
     local Pool = #Candidates > 0 and Candidates or Fallback
     if #Pool == 0 then return nil end
-    -- 1) 목적지 분산: 다른 NPC가 예약한 목적지(걸어가는 중 포함)가 12 m 안에 가장 적은 후보만 남깁니다.
     local Destinations = {}
     for _, Job in pairs(Town.Jobs) do
         if Job.Owner ~= Entry and Job.Owner.Kind == "NPC" then
@@ -1683,32 +1685,24 @@ function Town.ChooseRandom(Entry, ExcludeIds)
         end
     end
     local SpreadRadius = 12
-    local Best, FewestNearby = {}, math.huge
-    for _, Target in ipairs(Pool) do
+    local Location = Entry.Actor:GetActorLocation()
+    local Weights, Total = {}, 0
+    for Index, Target in ipairs(Pool) do
         local Nearby = 0
         for _, Position in ipairs(Destinations) do
             if Distance(Target.Position, Position) < SpreadRadius then Nearby = Nearby + 1 end
         end
-        if Nearby < FewestNearby then
-            Best, FewestNearby = {}, Nearby
-        end
-        if Nearby == FewestNearby then Best[#Best + 1] = Target end
-    end
-    -- 2) 그중 가까운 시설일수록 잘 뽑히도록 거리 가중치 exp(-거리/RandomPickDistance)로 추첨합니다.
-    -- 균등 추첨은 평균 62 m(약 40초)를 걸어 시설이 대부분 '예약된 채 빈' 상태였고, 15 m면 평균 25 m로 줄면서 60 m 넘는 곳도 5%는 뽑혀 마을 전체를 돕니다.
-    local Location = Entry.Actor:GetActorLocation()
-    local Weights, Total = {}, 0
-    for Index, Fac in ipairs(Best) do
-        Weights[Index] = math.exp(-Distance(Location, Fac.Position) / RandomPickDistance)
+        -- Prefer nearby jobs while still giving quieter destinations a bonus.
+        Weights[Index] = math.exp(-Distance(Location, Target.Position) / RandomPickDistance) / (1 + Nearby)
         Total = Total + Weights[Index]
     end
-    if Total <= 0 then return Best[math.random(#Best)] end
+    if Total <= 0 then return Pool[math.random(#Pool)] end
     local Pick = math.random() * Total
     for Index, Weight in ipairs(Weights) do
         Pick = Pick - Weight
-        if Pick <= 0 then return Best[Index] end
+        if Pick <= 0 then return Pool[Index] end
     end
-    return Best[#Best]
+    return Pool[#Pool]
 end
 
 function Town.ReserveRandom(Entry, ExcludeIds, MaxAttempts)
@@ -1761,7 +1755,7 @@ function Town.PlayerTick(Entry, DeltaTime, _, BlockInput)
     if Job then
         if not Job.Started and Job.Yield then
             if BlockInput or Input.WasPressed(Key.E)
-                or PlayerFacilityDistance(Entry.Actor:GetActorLocation(), Job.Facility) >= PlayerUseRange then
+                or PlayerFacilityDistance(Entry.Actor:GetActorLocation(), Job.Facility) > PlayerUseRange then
                 Town.Release(Entry)
                 return nil
             end

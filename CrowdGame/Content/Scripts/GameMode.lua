@@ -678,6 +678,22 @@ local function FindFacilitySlot(Entry, Location, Range)
     return Best, BestFacility
 end
 
+function Game.IsWesternFacilityApproachClear(Actor, Location, Destination, Occupant)
+    if not Actor.SweepLocation or not Actor:SweepLocation(Location, Destination, Occupant).BlockingHit then
+        return true
+    end
+    if not Occupant or not World.Raycast then return false end
+
+    -- A capsule sweep can still hit the occupant in an editor using the older binding.
+    -- Only accept the blocked approach if the occupant is the first thing in sight.
+    local Offset = Occupant:GetActorLocation() - Location
+    local Distance = Offset:Length()
+    if Distance < 0.001 then return true end
+    local Hit = World.Raycast(Location, Offset * (1 / Distance), Actor, Distance)
+    local HitId = Hit.IsHit and Hit.Actor and Hit.Actor.UUID
+    return HitId and HitId == Occupant.UUID
+end
+
 function Game.BeginWesternFacilityYield(Npc, Facility, Player, Exit)
     local Actor = Npc.Actor
     local Movement = Actor:GetComponentByClass("UCharacterMovementComponent")

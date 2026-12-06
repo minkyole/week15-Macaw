@@ -511,7 +511,7 @@ local function Allowed(Entry, FacilityRef)
         and (Entry.Role ~= "Hunter" or FacilityRef.Public == true)
 end
 
-local PlayerUseRange = 2.5
+local PlayerUseRange = 1.8
 
 local function PlayerFacilityDistance(Location, Target)
     local Offset = Location - Target.Position
@@ -520,11 +520,11 @@ local function PlayerFacilityDistance(Location, Target)
 end
 
 function Town.Nearest(Entry, ReadyOnly)
-    local Best, Range = nil, PlayerUseRange
+    local Best, Range
     local Location = Entry.Actor:GetActorLocation()
     for _, Value in pairs(Town.Facilities) do
         local D = PlayerFacilityDistance(Location, Value)
-        if not Value.Hidden and D < Range and Allowed(Entry, Value)
+        if not Value.Hidden and D <= PlayerUseRange and (not Range or D < Range) and Allowed(Entry, Value)
             and (not ReadyOnly or Town.CanStartPlayerInteraction(Entry, Value, Location)) then
             Best, Range = Value, D
         end
@@ -574,12 +574,13 @@ end
 function Town.CanStartPlayerInteraction(Entry, Target, Location)
     if Town.Social then Target = Town.Social.Select(Entry, Target, true, true) end
     if not Target or not Allowed(Entry, Target) or not Town.CanPlayerTakeFacility(Entry, Target)
-        or PlayerFacilityDistance(Location, Target) >= PlayerUseRange then return false end
+        or PlayerFacilityDistance(Location, Target) > PlayerUseRange then return false end
     local Actor = Entry.Actor
+    if not Actor.SweepLocation then return true end
     local Occupant = Target.User or (Target.Yield and Target.Yield.Owner)
-    local Ignored = Occupant and Occupant ~= Entry and Occupant.Actor or nil
+    local Ignored = Occupant and Occupant.Kind == "NPC" and Occupant.Actor:IsValid() and Occupant.Actor or nil
     local Destination = Target.Position + Vector.new(0, 0, 0.9)
-    return not Actor.SweepLocation or not Actor:SweepLocation(Location, Destination, Ignored).BlockingHit
+    return Shared.Game.IsWesternFacilityApproachClear(Actor, Location, Destination, Ignored)
 end
 
 function Town.PlayerTarget(Entry)
@@ -724,7 +725,7 @@ function Town.Start(Entry)
     if not Job or not Allowed(Entry, Job.Facility) then return nil end
     local Location = Entry.Actor:GetActorLocation()
     if Entry.Kind == "Player" then
-        if PlayerFacilityDistance(Location, Job.Facility) >= PlayerUseRange
+        if PlayerFacilityDistance(Location, Job.Facility) > PlayerUseRange
             or (Job.Yield and Job.Yield.Waiting and Job.Yield.Owner.Actor:IsValid()) then return nil end
         if Job.Yield and not Job.Started and Entry.Actor.SweepLocation
             and Entry.Actor:SweepLocation(Location, Job.Facility.Position + Vector.new(0, 0, 0.9)).BlockingHit then
@@ -1026,7 +1027,7 @@ function Town.PlayerTick(Entry, DeltaTime, _, BlockInput)
     if Job then
         if not Job.Started and Job.Yield then
             if BlockInput or Input.WasPressed(Key.E)
-                or PlayerFacilityDistance(Entry.Actor:GetActorLocation(), Job.Facility) >= PlayerUseRange then
+                or PlayerFacilityDistance(Entry.Actor:GetActorLocation(), Job.Facility) > PlayerUseRange then
                 Town.Release(Entry)
                 return nil
             end

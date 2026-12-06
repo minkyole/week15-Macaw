@@ -44,7 +44,8 @@ local function Initialize()
         GunfightFacilityId = Home
     elseif Town.FixedTerraceSeats[Home] then
         FixedSeatId = Home
-    else
+    end
+    if not SpeechFacilityId and not GunfightFacilityId then
         Tree = Tree or assert(Actor:StartPatrolStateTree(
             Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0)))
         assert(Tree:StartResidentRoutine(), "Cannot start resident StateTree")
@@ -54,6 +55,7 @@ local function Initialize()
     end
     Entry.WesternTree = Tree
     Entry.OnWesternFacilityYieldAnimation = function(Animation, Loop)
+        FixedSeatId = nil
         ActionStarted = false
         Play(Animation, Loop, "YieldFacility")
     end

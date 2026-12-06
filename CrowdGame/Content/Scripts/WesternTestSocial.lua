@@ -711,7 +711,7 @@ local function UpdateSocial()
     -- route is repeatedly interrupted by water/notice events.
     Social.NextShowcase = Social.NextShowcase or 3
     if Town.Clock < Social.NextShowcase then return end
-    Social.NextShowcase = Town.Clock + 8
+    Social.NextShowcase = Town.Clock + 5
     local Order = {"Hat", "Handkerchief", "WaterHelp", "Order", "Toast", "Cards", "Serve",
         "ClearCups", "Menu", "Piano", "Scale", "Parcel", "Apple", "PostNotice", "Map", "Clock",
         "CratePass", "AlleyCrate", "HoldDoor", "CartAlign", "WaterWipe", "Sweep", "Groom", "Hay",
