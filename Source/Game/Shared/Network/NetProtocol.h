@@ -15,7 +15,7 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/12"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/13"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
     inline constexpr std::size_t MaxNetworkRooms{8};
     inline constexpr std::size_t MaxRoomNameBytes{96};
@@ -81,6 +81,7 @@ namespace Game {
     };
 
     Core::FString DescribeNetMap(const Engine::FProject& Project, const Core::FString& Scene, Core::FString& Error);
+    bool IsValidNickname(std::string_view Name);
     bool IsValidRoomName(std::string_view Name);
     Core::FString EncodeRoomList(std::span<const Game::FRoomInfo> Rooms);
     bool DecodeRoomList(std::string_view Payload, Core::TArray<Game::FRoomInfo>& Rooms);

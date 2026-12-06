@@ -5,7 +5,7 @@
 -- 로비 액터는 Game Mode 다음, Player 앞에서 실행되어 입력 소비와 UI 표시를 담당합니다.
 
 local Options = {
-    {Key = "Map", Label = "맵", Default = 2, Values = {
+    {Key = "Map", Label = "맵", Default = 5, Values = {
         {Value = "Maps/Main.masset", Text = "연습장"},
         {Value = "Maps/Village120.masset", Text = "마을 (작게)"},
         {Value = "Maps/Village160.masset", Text = "마을 (보통)"},
@@ -14,10 +14,9 @@ local Options = {
     }},
     {Key = "NpcCount", Label = "NPC 수", Default = 5, Values = {}},
     {Key = "TimeLimit", Label = "시간 제한", Default = 8, Values = {}},
-    {Key = "Rounds", Label = "라운드 수", Default = 3, Values = {}},
+    {Key = "Rounds", Label = "라운드 수", Default = 1, Values = {{Value = "1", Text = "1라운드"}}},
     {Key = "PlayerRole", Label = "내 역할", Default = 1, Values = {
-        {Value = "Hunter", Text = "헌터"},
-        {Value = "Hider", Text = "하이더"},
+        {Value = "Random", Text = "랜덤 배정"},
     }},
     {Key = "BotHiders", Label = "봇 하이더", Default = 3, Values = {}},
 }
@@ -29,9 +28,6 @@ for Seconds = 60, 600, 30 do
     local Minutes = math.floor(Seconds / 60)
     local Text = Seconds % 60 == 0 and (Minutes .. "분") or (Minutes .. "분 30초")
     table.insert(Options[3].Values, {Value = tostring(Seconds), Text = Text})
-end
-for Rounds = 1, 10 do
-    table.insert(Options[4].Values, {Value = tostring(Rounds), Text = Rounds .. "라운드"})
 end
 for Bots = 0, 6 do
     table.insert(Options[6].Values, {Value = tostring(Bots), Text = Bots .. "명"})

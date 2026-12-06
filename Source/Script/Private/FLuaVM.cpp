@@ -6,6 +6,7 @@
 
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <string>
 
 #pragma comment(lib, "lua51.lib")
@@ -35,6 +36,7 @@ bool FLuaExecution::FinishCall(const char* Stage, const sol::protected_function_
 
 FLuaVM::FLuaVM() {
     mState.open_libraries(sol::lib::base, sol::lib::coroutine, sol::lib::table, sol::lib::string, sol::lib::math, sol::lib::jit);
+    mState["math"]["randomseed"](static_cast<double>(std::random_device{}()));
 
     const std::string_view Source{reinterpret_cast<const char*>(Script::LuaBootstrapSource), sizeof(Script::LuaBootstrapSource)};
     const auto Bootstrap{mState.script(Source, "@Source/Script/Private/Lua/Bootstrap.lua")};

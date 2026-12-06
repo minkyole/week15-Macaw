@@ -44,6 +44,7 @@ namespace Game {
         bool SetRooms(std::string_view Payload);
         void SetStatus(Core::FString Status, bool Busy = false);
         const Core::FString& GetRoomName() const;
+        Core::FString GetNickname() const;
         void HandleCharacter(wchar_t Character);
 
         Game::FRoomBrowser::FCommand Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input);
@@ -54,6 +55,7 @@ namespace Game {
         enum class EPage {
             None,
             Title,
+            Nickname,
             Server,
             Rooms,
             Create,
@@ -64,6 +66,7 @@ namespace Game {
         void SetLayout(const FVector2& Size);
         void DrawBackground(Engine::FWidgetDrawList& DrawList) const;
         void DrawTitle(Engine::FWidgetDrawList& DrawList);
+        void DrawNickname(Engine::FWidgetDrawList& DrawList);
         void DrawServer(Engine::FWidgetDrawList& DrawList);
         void DrawRooms(Engine::FWidgetDrawList& DrawList);
         void DrawCreate(Engine::FWidgetDrawList& DrawList);
@@ -82,6 +85,8 @@ namespace Game {
         Core::TArray<Core::FString> mCredits{};
         std::wstring mEndpoint{};
         std::wstring mRoomInput{};
+        std::wstring mNickname{L"플레이어"};
+        bool mNicknameSinglePlayer{};
         Core::FString mRoomName{};
         Core::FString mStatus{};
         Game::FRoomBrowser::FCommand mCommand{};

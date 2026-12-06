@@ -99,11 +99,15 @@ namespace Game {
         return mRoomName;
     }
 
+    Core::FString FRoomBrowser::GetNickname() const {
+        return ToUtf8(mNickname);
+    }
+
     void FRoomBrowser::HandleCharacter(wchar_t Character) {
-        if (mBusy || (mPage != EPage::Server && mPage != EPage::Create)) {
+        if (mBusy || (mPage != EPage::Server && mPage != EPage::Create && mPage != EPage::Nickname)) {
             return;
         }
-        auto& Value{mPage == EPage::Create ? mRoomInput : mEndpoint};
+        auto& Value{mPage == EPage::Nickname ? mNickname : (mPage == EPage::Create ? mRoomInput : mEndpoint)};
         if (Character == 1) {
             mReplaceInput = true;
             return;
@@ -164,6 +168,9 @@ namespace Game {
         switch (mPage) {
         case EPage::Title:
             DrawTitle(DrawList);
+            break;
+        case EPage::Nickname:
+            DrawNickname(DrawList);
             break;
         case EPage::Server:
             DrawServer(DrawList);
@@ -233,10 +240,14 @@ namespace Game {
         DrawLabel(DrawList, {107.0f, 139.0f, 477.0f, 84.0f}, "CROWD", 72.0f, Cream);
         DrawLabel(DrawList, {107.0f, 222.0f, 477.0f, 87.0f}, "HIDE & SEEK", 64.0f, Gold);
         if (Button(DrawList, {107.0f, 352.0f, 325.0f, 56.0f}, "멀티플레이", true) || mPressedEnter) {
-            ShowServer();
+            mNicknameSinglePlayer = false;
+            mPage = EPage::Nickname;
+            mReplaceInput = true;
         }
         if (Button(DrawList, {107.0f, 420.0f, 325.0f, 56.0f}, "혼자 플레이", false)) {
-            mCommand.mAction = EAction::SinglePlayer;
+            mNicknameSinglePlayer = true;
+            mPage = EPage::Nickname;
+            mReplaceInput = true;
         }
         if (Button(DrawList, {107.0f, 488.0f, 325.0f, 48.0f}, "크레딧", false)) {
             mPage = EPage::Credits;
@@ -246,6 +257,25 @@ namespace Game {
             mCommand.mAction = EAction::Quit;
         }
         DrawLabel(DrawList, {107.0f, 600.0f, 477.0f, 34.0f}, mStatus, 16.0f, Gold);
+    }
+
+    void FRoomBrowser::DrawNickname(Engine::FWidgetDrawList& DrawList) {
+        DrawPanel(DrawList, {328.0f, 204.0f, 624.0f, 302.0f});
+        DrawLabel(DrawList, {365.0f, 220.0f, 550.0f, 58.0f}, "닉네임 등록", 40.0f, Cream);
+        DrawLabel(DrawList, {365.0f, 285.0f, 550.0f, 31.0f}, "점수판과 결과창에 표시할 이름 (1~12자)", 18.0f, Muted);
+        DrawField(DrawList, {365.0f, 322.0f, 550.0f, 51.0f}, mNickname, "닉네임을 입력하세요");
+        DrawLabel(DrawList, {365.0f, 378.0f, 550.0f, 34.0f}, mStatus, 16.0f, Gold);
+        if (Button(DrawList, {365.0f, 430.0f, 150.0f, 47.0f}, "뒤로", false)) {
+            ShowTitle();
+        } else if (Button(DrawList, {704.0f, 430.0f, 211.0f, 47.0f}, "확인", true) || mPressedEnter) {
+            if (!Game::IsValidNickname(GetNickname())) {
+                SetStatus("앞뒤 공백 없이 1~12자로 입력해 주세요.");
+            } else if (mNicknameSinglePlayer) {
+                mCommand.mAction = EAction::SinglePlayer;
+            } else {
+                ShowServer();
+            }
+        }
     }
 
     void FRoomBrowser::DrawServer(Engine::FWidgetDrawList& DrawList) {
@@ -379,6 +409,7 @@ namespace Game {
         case EPage::Title:
             mCommand.mAction = EAction::Quit;
             break;
+        case EPage::Nickname:
         case EPage::Credits:
             ShowTitle();
             break;
