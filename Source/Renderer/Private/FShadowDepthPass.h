@@ -8,9 +8,11 @@
 
 #include "FMeshPass.h"
 #include "Engine/EShadowBiasPreset.h"
+#include "Core/Guid.h"
 #include "Core/Types.h"
 
 #include <wrl/client.h>
+#include <span>
 
 namespace Renderer {
 
@@ -23,6 +25,13 @@ namespace Renderer {
     class FShadowDepthPass final : public Renderer::FMeshPass {
     public:
         using Renderer::FMeshPass::FMeshPass;
+
+        struct FCasterLod {
+            Index_t mPrimitive{};
+            Core::FGuid mId{};
+            const Asset::UStaticMesh* mMesh{};
+            Index_t mLod{};
+        };
 
     public:
 
@@ -45,6 +54,9 @@ namespace Renderer {
          * @return EMeshPass::ShadowDepth입니다.
          */
         Renderer::EMeshPass GetType() const override;
+
+        void SetCasterLods(const Renderer::FScenePrimitive* Primitives, std::span<const FCasterLod> Lods);
+        void SetMergeDepthSections(bool Enabled);
 
     protected:
 
@@ -73,11 +85,17 @@ namespace Renderer {
         void AddCommands(const Renderer::FScenePrimitive& Primitive, Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family, Core::TArray<Renderer::FMeshDrawCommand>& Commands, const Engine::FParticleMeshBatch* ParticleBatch) override;
 
     private:
+        Index_t GetCasterLod(const Renderer::FScenePrimitive& Primitive) const;
+
+    private:
 
         /**
          * @brief 이번 패스의 모든 드로가 공유하는 깊이 전용 파이프라인입니다.
          */
         Renderer::FMaterialPipeline* mPipeline{};
+        const Renderer::FScenePrimitive* mPrimitives{};
+        std::span<const FCasterLod> mCasterLods{};
+        bool mMergeDepthSections{};
 
         /**
          * @brief 깊이·경사 바이어스 프리셋 조합별 래스터라이저 상태 캐시입니다.

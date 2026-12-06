@@ -90,6 +90,7 @@ namespace Asset {
          * @return 에셋 수명 동안 주소가 유지되는 형상입니다.
          */
         Asset::UStaticMesh* GetGeometry();
+        const Asset::UStaticMesh* GetGeometry() const;
 
         /**
          * @brief 장치에 바인드 형상과 불변 가중치 버퍼를 준비합니다.

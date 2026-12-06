@@ -35,6 +35,12 @@ namespace Editor {
      */
     class FPlayInEditorSession {
     public:
+        enum class EViewportResolution : Uint32 {
+            PanelSize,
+            Fixed,
+            ScreenPercentage
+        };
+
         /**
          * @brief PIE 실행 위치·일시 정지·입력 캡처와 별도 창 크기 설정입니다.
          */
@@ -58,6 +64,11 @@ namespace Editor {
              * @brief 별도 PIE 창의 클라이언트 높이이며 단위는 픽셀입니다.
              */
             Uint32 mWindowHeight{720};
+
+            EViewportResolution mViewportResolution{EViewportResolution::PanelSize};
+            Uint32 mViewportWidth{1920};
+            Uint32 mViewportHeight{1080};
+            Uint32 mScreenPercentage{100};
 
             /**
              * @brief PIE 시작 시 게임 입력을 캡처할지 지정합니다.
@@ -86,6 +97,9 @@ namespace Editor {
             Play, ///< 게임 입력과 플레이 뷰포트가 있는 모드입니다.
             Simulate ///< 편집기 뷰를 유지하면서 월드 시뮬레이션만 실행합니다.
         };
+
+    private:
+        struct FPlayMenuState;
 
     public:
         /**
@@ -135,6 +149,7 @@ namespace Editor {
          * @brief 별도 PIE 창의 메시지·입력과 렌더링을 처리합니다.
          */
         void DrawPlayWindow();
+        void DrawPlayMenuOverlay();
 
         /**
          * @brief 편집 월드와 뷰포트 상태가 PIE 시작 조건을 만족하는지 검사합니다.
@@ -248,6 +263,12 @@ namespace Editor {
         CoreUObject::TObjectRef<CoreUObject::UObject> FindEditorObject(CoreUObject::TObjectRef<CoreUObject::UObject> Duplicate) const;
 
     private:
+        void AttachPlayViewport();
+        void InitializePlayMenu();
+        void ApplyPlayMenuSettings();
+        void SavePlayMenuSettings();
+        bool HandlePlayMenuInput(float DeltaTime, bool AllowInput);
+        void ClosePlayMenu(bool ResumeCapture);
         bool StartMultiplayer();
         bool StartRemoteMultiplayer();
         Core::FString GetSavedMultiplayerScene(Core::FString& Error) const;
@@ -298,6 +319,7 @@ namespace Editor {
          * @brief PIE 월드의 활성 카메라와 입력을 처리하는 클라이언트입니다.
          */
         Engine::FGameViewportClient mGameClient;
+        std::unique_ptr<FPlayMenuState> mPlayMenu{};
 
         /**
          * @brief 게임 뷰포트로 전달할 프레임 입력의 비소유 주소입니다.

@@ -22,6 +22,7 @@
 #include "Core/Base/ErrorHandler.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Renderer {
 
@@ -31,6 +32,15 @@ namespace Renderer {
 		  mParticles{Proxy.mParticles != nullptr},
 		  mCastShadow{mMesh && Proxy.mCastShadow},
 		  mReceiveShadow{mMesh && Proxy.mReceiveShadow} {
+        if (Proxy.mMesh != nullptr && Proxy.GetVertexFactoryType() == Engine::EVertexFactoryType::Static) {
+            const auto& Density{Proxy.mMesh->GetFoliageDensity()};
+            if (Density.mCullDistance > 0.0f) {
+                constexpr std::size_t Range{1u << 24};
+                const float Rank{static_cast<float>(Core::FGuidHash{}(Proxy.mId) & (Range - 1)) / static_cast<float>(Range)};
+                const float DrawDistance{Rank < 0.5f ? std::lerp(Density.mCullDistance, Density.mHalfDistance, Rank * 2.0f) : std::lerp(Density.mHalfDistance, Density.mFullDistance, Rank * 2.0f - 1.0f)};
+                mDrawDistanceSquared = DrawDistance * DrawDistance;
+            }
+        }
     }
 
     const FBox& FScene::FPrimitiveVisibilityData::GetBounds() const {
@@ -55,6 +65,10 @@ namespace Renderer {
 
     bool FScene::FPrimitiveVisibilityData::ReceivesShadow() const {
         return mReceiveShadow;
+    }
+
+    bool FScene::FPrimitiveVisibilityData::IsWithinDrawDistance(const FVector& ViewLocation) const {
+        return mDrawDistanceSquared == 0.0f || ((mBounds.mMinimum + mBounds.mMaximum) * 0.5f).DistanceSquared(ViewLocation) < mDrawDistanceSquared;
     }
 
     /**
@@ -713,9 +727,11 @@ namespace Renderer {
      * @brief 그림자 깊이 결과에 영향을 주는 캐스터 상태의 리비전을 반환합니다.
      */
     Core::FRevision Renderer::FScene::GetCasterRevision() const {
-        // 리비전은 전역에서 커지기만 하므로 둘 중 큰 값이 바뀌면 어느 쪽이든 바뀐 것입니다.
+        // 리비전은 전역에서 커지기만 하므로 가장 큰 값이 바뀌면 어느 상태가 바뀐 것입니다.
         const Core::FRevision Blend{Asset::UMaterial::GetLatestBlendModeRevision()};
-        return Blend.GetValue() > mCasterRevision.GetValue() ? Blend : mCasterRevision;
+        const Core::FRevision MeshLod{Asset::UStaticMesh::GetLatestLodGroupRevision()};
+
+        return std::ranges::max({Blend, MeshLod, mCasterRevision}, {}, &Core::FRevision::GetValue);
     }
 
     /**
@@ -737,7 +753,7 @@ namespace Renderer {
     }
 
     /**
-     * @brief 정적 캐스터와 그 머티리얼 블렌드 모드 변경을 반영한 리비전을 반환합니다.
+     * @brief 정적 캐스터, 머티리얼 블렌드 모드, 메시 LOD 그룹의 변경 리비전을 반환합니다.
      */
     Core::FRevision Renderer::FScene::GetStaticCasterRevision(Uint32* StaticCasterCount) const {
         if (StaticCasterCount != nullptr) {
@@ -746,7 +762,9 @@ namespace Renderer {
         }
 
         const Core::FRevision Blend{Asset::UMaterial::GetLatestBlendModeRevision()};
-        return Blend.GetValue() > mStaticCasterRevision.GetValue() ? Blend : mStaticCasterRevision;
+        const Core::FRevision MeshLod{Asset::UStaticMesh::GetLatestLodGroupRevision()};
+
+        return std::ranges::max({Blend, MeshLod, mStaticCasterRevision}, {}, &Core::FRevision::GetValue);
     }
 
     /**
@@ -767,6 +785,10 @@ namespace Renderer {
 
     Uint64 Renderer::FScene::GetShadowStateRevision(const Renderer::FScenePrimitive& Primitive) {
         Uint64 Revision{Primitive.mShadowRevision.GetValue()};
+        if (Primitive.mProxy->mMesh != nullptr) {
+            Revision = std::max(Revision, Primitive.mProxy->mMesh->GetLodGroupRevision().GetValue());
+        }
+
         const auto IncludeMaterial{[&Revision](const Asset::UMaterial* Material) {
             if (Material != nullptr) {
                 Revision = std::max(Revision, Material->GetBlendModeRevision().GetValue());

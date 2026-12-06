@@ -7,6 +7,7 @@
 #pragma once
 
 #include "FClientSession.h"
+#include "FGameMenu.h"
 #include "RoomBrowser.h"
 #include "Core/FEditorPlayChannel.h"
 #include "Core/FrameTimer.h"
@@ -18,6 +19,7 @@
 #include "Platform/Window.h"
 #include "Renderer/Renderer.h"
 
+#include <chrono>
 #include <filesystem>
 #include <string>
 
@@ -41,6 +43,21 @@ namespace Game {
     };
 
     class FGameApplication {
+    private:
+        struct FDisplayPreview {
+            WINDOWPLACEMENT mPlacement{};
+            LONG_PTR mStyle{};
+            std::chrono::steady_clock::time_point mDeadline{};
+        };
+
+        struct FCaptureView {
+            std::string mName{};
+            bool mGameCamera{};
+            FVector mLocation{};
+            float mPitch{};
+            float mYaw{};
+        };
+
     public:
         /**
          * @brief Game 모듈의 리플렉션 타입을 등록합니다.
@@ -73,14 +90,6 @@ namespace Game {
         int BakeStaticLighting(const std::filesystem::path& ProjectFile, const std::filesystem::path& ScenePath);
 
     private:
-        struct FCaptureView {
-            std::string mName{};
-            bool mGameCamera{};
-            FVector mLocation{};
-            float mPitch{};
-            float mYaw{};
-        };
-
         bool LoadCaptureViews(Core::FString& Error);
 
         /**
@@ -91,16 +100,10 @@ namespace Game {
 
         /**
          * @brief 창이 포커스를 가진 동안 커서를 숨기고 창 중앙에 고정해 상대 이동만 게임에 전달합니다.
-         * @details Esc로 커서를 풀고, 창 안을 왼쪽 클릭하면 다시 고정합니다.
+         * @details 게임 메뉴를 열거나 게임 컨트롤러가 커서를 표시하는 동안에는 고정을 풉니다.
          */
         void UpdateMouseCapture(bool LoadingScene);
 
-        Game::FCaptureOptions mCapture{};
-        bool mWantsMouseCapture{true};
-        Core::TArray<FCaptureView> mCaptureViews{};
-        Uint64 mCaptureFrame{};
-
-    private:
         /**
          * @brief 프로젝트를 열고 창, 렌더러, 엔진을 초기화한 뒤 시작 장면으로 게임 월드를 시작합니다.
          * @param[in] Options 프로젝트 경로와 서버 접속 옵션입니다.
@@ -115,11 +118,23 @@ namespace Game {
         void ClearGameWorld();
         void LeaveRoom(Core::FString Reason);
 
-        bool RunRoomBrowserFrame(Core::FTime DeltaTime, Core::FString& Error);
+        bool RunRoomBrowserFrame(Core::FTime DeltaTime, bool BlockInput, Core::FString& Error);
         void HandleRoomCommand(const Game::FRoomBrowser::FCommand& Command);
         void PollRoomBrowser();
         void ResetRoomConnection();
         void ShowLoadingFrame(const Core::FString& Message);
+
+        bool UpdateMenuInput(bool Minimized);
+        void OpenGameMenu(bool InGame);
+        void CloseGameMenu();
+        Game::FGameMenu::EAction DrawGameMenu(Core::FTime DeltaTime);
+        void RunGameMenuAction(Game::FGameMenu::EAction Action);
+
+        bool SetDisplayMode(const Game::FGameDisplayMode& Mode);
+        void RevertDisplayMode();
+        void ApplyGameSettings(const Game::FGameSettings* Previous);
+        void SaveGameSettings();
+        void LimitFrameRate(std::chrono::steady_clock::time_point FrameStart) const;
 
         /**
          * @brief 오류를 기록하고 오류 대화상자를 표시합니다.
@@ -134,6 +149,10 @@ namespace Game {
         void Shutdown();
 
     private:
+        Game::FCaptureOptions mCapture{};
+        Core::TArray<FCaptureView> mCaptureViews{};
+        Uint64 mCaptureFrame{};
+
         /**
          * @brief 게임 창과 Windows 메시지 처리 객체입니다.
          */
@@ -172,6 +191,13 @@ namespace Game {
         Game::FNetDriver mNetDriver{};
         std::unique_ptr<Game::FNetConnection> mServerConnection{};
         Game::FRoomBrowser mRoomBrowser{};
+        Game::FGameMenu mGameMenu{};
+        Game::FGameSettings mGameSettings{};
+        std::filesystem::path mSettingsPath{};
+        std::chrono::steady_clock::time_point mSettingsSaveTime{};
+        Engine::FWorldHandle mPausedWorld{};
+        FDisplayPreview mDisplayPreview{};
+        float mSmoothedFrameSeconds{};
         Engine::FWidgetDrawList mMenuDrawList{};
         std::chrono::steady_clock::time_point mRoomDeadline{};
         Game::ENetMessage mRoomRequest{};

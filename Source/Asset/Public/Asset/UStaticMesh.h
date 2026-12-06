@@ -7,8 +7,10 @@
 #pragma once
 
 #include "Core/Types.h"
+#include "Core/FRevision.h"
 #include "CoreUObject/UObject.h"
 #include "Asset/FMeshData.h"
+#include "Asset/FMeshFoliageDensity.h"
 #include "Asset/FMeshSimplifier.h"
 #include "RenderCore/TIndexBuffer.h"
 #include "RenderCore/TShaderVertexBuffer.h"
@@ -20,7 +22,9 @@
 #include <filesystem>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string_view>
 #include "UStaticMesh.generated.h"
 
 namespace PhysicsRuntime {
@@ -29,6 +33,38 @@ namespace PhysicsRuntime {
 
 namespace Asset {
 
+    enum class EMeshLodGroup {
+        Auto,
+        Architecture,
+        SmallProp,
+        LargeProp,
+        Decoration,
+        Foliage,
+        Vista,
+        Character,
+        NoReduction
+    };
+
+    struct FMeshLodPreset {
+        Asset::EMeshLodGroup mGroup{};
+        const char* mName{};
+        const char* mLabel{};
+        Uint32 mMaxLevels{};
+        Uint32 mTargetTriangles{};
+        float mTriangleRatio{};
+        float mPixelError{};
+    };
+
+    struct FStaticMeshLodSection {
+        Index_t mMaterialIndex{};
+        Uint32 mFirstIndex{};
+        Uint32 mIndexCount{};
+    };
+
+    std::span<const Asset::FMeshLodPreset> GetMeshLodPresets();
+    const Asset::FMeshLodPreset& GetMeshLodPreset(Asset::EMeshLodGroup Group);
+    std::optional<Asset::EMeshLodGroup> FindMeshLodGroup(std::string_view Name);
+
     /**
      * @brief CPU 메시 데이터와 Direct3D 정점·인덱스 버퍼 관리를 담당합니다.
      * @details 물리 바디의 충돌 형상(바디 셋업)도 함께 보관합니다. 임포트할 때 만든 볼록 외곽이 있으면 그것을, 없으면 메시 경계를 감싸는 상자를 사용합니다.
@@ -36,6 +72,21 @@ namespace Asset {
     UCLASS()
     class UStaticMesh final : public CoreUObject::UObject {
         GENERATED_BODY()
+
+    private:
+        /**
+         * @brief 원소 타입 T를 담는 불변 정점 버퍼입니다.
+         */
+        template <typename T>
+        using TMeshVertexBuffer = RenderCore::TVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
+
+        /**
+         * @brief 컴퓨트 셰이더도 읽을 수 있는 불변 정점 버퍼입니다.
+         */
+        template <typename T>
+        using TMeshShaderVertexBuffer = RenderCore::TShaderVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
+
+        friend class FAssetManager;
 
     public:
         /**
@@ -78,6 +129,7 @@ namespace Asset {
          *       이미 만든 물리 바디는 컴포넌트가 물리 상태를 다시 만들 때 반영됩니다.
          */
         bool SetMeshData(Asset::FMeshData MeshData);
+        static Uint64 GetGeometryRevision();
 
         /**
          * @brief 이 메시로 물리 바디를 만들 때 사용할 충돌 형상을 반환합니다.
@@ -173,6 +225,17 @@ namespace Asset {
          */
         Uint32 GetLodCount() const;
 
+        Uint32 GetLodTriangleCount(Index_t Lod) const;
+        Asset::EMeshLodGroup GetLodGroup() const;
+        Core::FRevision GetLodGroupRevision() const;
+        static Core::FRevision GetLatestLodGroupRevision();
+        std::optional<Asset::EMeshLodGroup> GetLodGroupOverride() const;
+        void ConfigureLodGroup(Asset::EMeshLodGroup DefaultGroup, std::optional<Asset::EMeshLodGroup> Override);
+        void SetLodGroupOverride(std::optional<Asset::EMeshLodGroup> Override);
+
+        const Asset::FMeshFoliageDensity& GetFoliageDensity() const;
+        void SetFoliageDensity(const Asset::FMeshFoliageDensity& Density);
+
         /**
          * @brief LOD가 원래 표면에서 가장 멀리 벗어난 거리를 반환합니다.
          * @details 렌더러는 이 거리가 화면에서 몇 픽셀인지로 LOD를 고릅니다(언리얼 StaticMesh.cpp:3064의 MaxDeviation과 같은 역할).
@@ -188,6 +251,7 @@ namespace Asset {
          * @return 시작 인덱스와 인덱스 수입니다.
          */
         Core::TStaticArray<Uint32, 2> GetLodSubMeshRange(Index_t Lod, Index_t SubMeshIndex) const;
+        std::span<const Asset::FStaticMeshLodSection> GetLodSections(Index_t Lod) const;
 
         /**
          * @brief 단순화로 LOD를 만들지 정합니다. 지형처럼 자체 LOD가 있는 메시는 끕니다.
@@ -269,19 +333,8 @@ namespace Asset {
         void BindAttributes(ID3D11DeviceContext* Context) const;
 
     private:
-        /**
-         * @brief 원소 타입 T를 담는 불변 정점 버퍼입니다.
-         */
-        template <typename T>
-        using TMeshVertexBuffer = RenderCore::TVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
+        void ApplyMeshData(Asset::FMeshData&& MeshData);
 
-        /**
-         * @brief 컴퓨트 셰이더도 읽을 수 있는 불변 정점 버퍼입니다.
-         */
-        template <typename T>
-        using TMeshShaderVertexBuffer = RenderCore::TShaderVertexBuffer<T, RenderCore::EBufferUpdate::Immutable>;
-
-    private:
         /**
          * @brief 볼록 충돌 형상이 있으면 그것으로, 없으면 메시 경계 상자로 바디 셋업을 다시 만듭니다.
          */
@@ -340,7 +393,7 @@ namespace Asset {
         struct FMeshLod {
             float mError{}; ///< 원래 표면에서 벗어난 최대 거리이며 메시 로컬 단위입니다.
 
-            Core::TArray<Core::TStaticArray<Uint32, 2>> mSubMeshRanges{}; ///< 서브메시 순서의 시작 인덱스와 인덱스 수입니다.
+            Core::TArray<Asset::FStaticMeshLodSection> mSections{}; ///< 서브메시 순서의 시작 인덱스와 인덱스 수입니다.
         };
 
         /**
@@ -371,6 +424,10 @@ namespace Asset {
          * @brief 단순화로 LOD를 만들지 여부입니다.
          */
         bool mGeneratedLodsEnabled{true};
+        Asset::EMeshLodGroup mDefaultLodGroup{Asset::EMeshLodGroup::Auto};
+        std::optional<Asset::EMeshLodGroup> mLodGroupOverride{};
+        Asset::FMeshFoliageDensity mFoliageDensity{};
+        Core::FRevision mLodGroupRevision{};
 
         /**
          * @brief 정점을 합칠 때 함께 비교할 정점별 추가 속성 바이트입니다.

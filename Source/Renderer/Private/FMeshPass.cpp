@@ -73,17 +73,19 @@ namespace Renderer {
     }
 
     /**
-     * @brief 단순화 오차가 카메라 화면에서 1픽셀 이하인 가장 거친 LOD를 고릅니다.
+     * @brief 그룹의 화면 오차 범위에 들어오는 가장 거친 LOD를 고릅니다.
      */
     Index_t Renderer::FMeshPass::SelectLod(const Renderer::FScenePrimitive& Primitive, const Asset::UStaticMesh& Mesh, const Engine::FSceneViewFamily& Family) const {
-        // 언리얼 기본값(MeshReductionSettings.cpp:13의 PixelError 8, 1080p 기준)보다 엄격하게 실제 해상도에서 1픽셀만 허용해 화면 차이를 거의 없앱니다.
-        constexpr float AllowedPixelError{1.0f};
-
         const Uint32 LodCount{Mesh.GetLodCount()};
+        if (Family.mForcedMeshLod != InvalidIndex) {
+            return std::min<Index_t>(Family.mForcedMeshLod, LodCount - 1);
+        }
+
         if (LodCount <= 1 || mRenderer == nullptr || !mRenderer->IsMeshLodEnabled()) {
             return 0;
         }
 
+        const float AllowedPixelError{Asset::GetMeshLodPreset(Mesh.GetLodGroup()).mPixelError};
         const Engine::FSceneView& View{Family.mView};
         const FBox& Bounds{Primitive.mProxy->mBounds};
         const FVector Center{(Bounds.mMinimum + Bounds.mMaximum) * 0.5f};
@@ -134,7 +136,7 @@ namespace Renderer {
     /**
      * @brief 패스 정책으로 프리미티브를 선별하고 파이프라인·머티리얼·메시 순으로 정렬된 드로 목록을 만듭니다.
      */
-    bool Renderer::FMeshPass::BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives, Renderer::EShadowCasterMobility CasterMobility, const Core::TArray<Index_t>* Candidates) {
+    bool Renderer::FMeshPass::BuildCommands(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const FMatrix& ViewProjection, const FLandscapeViewLods* LandscapeLods, const FDirectionalShadowCull* DirectionalShadowCull, Core::TArray<Renderer::FMeshDrawCommand>& Commands, Uint32& Primitives, Renderer::EShadowCasterMobility CasterMobility, const Core::TArray<Index_t>* Candidates, bool CandidatesCulled) {
         Commands.clear();
 
         Primitives = 0;
@@ -143,7 +145,7 @@ namespace Renderer {
             return false;
         }
 
-        Commands.reserve(Scene.GetPrimitives().size());
+        Commands.reserve(Candidates != nullptr ? Candidates->size() : Scene.GetPrimitives().size());
 
         // 카메라 뷰를 그리는 패스는 뷰마다 한 번 판정한 결과(절두체·HZB)를 쓰고, 그림자처럼 다른 시점은 여기서 절두체만 판정합니다.
         const Renderer::FViewVisibility* Visibility{GetType() != Renderer::EMeshPass::ShadowDepth && DirectionalShadowCull == nullptr && mRenderer != nullptr ? mRenderer->GetActiveVisibility() : nullptr};
@@ -164,7 +166,7 @@ namespace Renderer {
             }
 
             const FBox& Bounds{Primitive.mProxy->mBounds};
-            const bool Visible{Visibility != nullptr || (DirectionalShadowCull != nullptr ? DirectionalShadowCull->Intersects(Bounds, Primitive.mProxy->mCastFarShadow) : Frustum.Intersects(Bounds))};
+            const bool Visible{Visibility != nullptr || CandidatesCulled || (DirectionalShadowCull != nullptr ? DirectionalShadowCull->Intersects(Bounds, Primitive.mProxy->mCastFarShadow) : Frustum.Intersects(Bounds))};
             if (!Visible) {
                 return;
             }

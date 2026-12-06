@@ -8,6 +8,7 @@
 #include "Editor/FViewportStatistics.h"
 #include "Core/Math/FVector2.h"
 #include "Core/Stats.h"
+#include "Engine/UI/FWidgetDrawList.h"
 
 #include <imgui.h>
 #include <algorithm>
@@ -466,26 +467,12 @@ namespace Editor {
             return;
         }
 
-        Core::TArray<Core::FString> Lines{};
-
-        for (const Core::FStatSnapshot& Stat : Core::FStats::Get().GetSnapshots()) {
-            if (IsEnabled(Stat.GetGroup())) {
-                const Core::FString Value{FormatValue(Stat.GetValue(), Stat.GetUnit())};
-
-                Lines.push_back(Stat.GetUnit() == Core::EStatUnit::Milliseconds ? std::format("[{}] {}: {} (avg {} / max {})", Stat.GetGroup(), Stat.GetName(), Value, FormatValue(Stat.GetAverage(), Stat.GetUnit()), FormatValue(Stat.GetMaximum(), Stat.GetUnit())) : std::format("[{}] {}: {}", Stat.GetGroup(), Stat.GetName(), Value));
-            }
-        }
+        const float LineHeight{ImGui::GetTextLineHeightWithSpacing()};
+        const std::size_t MaximumLines{static_cast<std::size_t>(std::max(1.0f, (Size.y - 32.0f) / LineHeight))};
+        const Core::TArray<Core::FString> Lines{CollectOverlayLines(MaximumLines)};
 
         if (Lines.empty()) {
             return;
-        }
-
-        const float LineHeight{ImGui::GetTextLineHeightWithSpacing()};
-        const std::size_t MaximumLines{static_cast<std::size_t>(std::max(1.0f, (Size.y - 32.0f) / LineHeight))};
-
-        if (Lines.size() > MaximumLines) {
-            Lines.resize(MaximumLines);
-            Lines.back() = "More stats: View > Statistics";
         }
 
         float Width{};
@@ -513,6 +500,60 @@ namespace Editor {
         }
 
         DrawList->PopClipRect();
+    }
+
+    void Editor::FViewportStatistics::BuildOverlay(Engine::FWidgetDrawList& DrawList, const FVector2& Size) const {
+        constexpr float Margin{8.0f};
+        constexpr float FontSize{16.0f};
+        constexpr float LineHeight{20.0f};
+
+        if (!IsVisible() || Size.x <= 4.0f * Margin || Size.y < 4.0f * Margin + LineHeight) {
+            return;
+        }
+
+        const std::size_t MaximumLines{static_cast<std::size_t>((Size.y - 4.0f * Margin) / LineHeight)};
+        const Core::TArray<Core::FString> Lines{CollectOverlayLines(MaximumLines)};
+
+        if (Lines.empty()) {
+            return;
+        }
+
+        std::size_t LongestLine{};
+
+        for (const Core::FString& Line : Lines) {
+            LongestLine = std::max(LongestLine, Line.size());
+        }
+
+        const float Width{std::min(Size.x - 2.0f * Margin, static_cast<float>(LongestLine) * FontSize * 0.6f + 2.0f * Margin)};
+        const float Height{2.0f * Margin + static_cast<float>(Lines.size()) * LineHeight};
+        const float Left{Size.x - Width - Margin};
+        DrawList.AddSolidRect({Left, Margin, Width, Height}, {0.06f, 0.07f, 0.09f, 0.76f}, 0);
+
+        float Top{2.0f * Margin};
+
+        for (const Core::FString& Line : Lines) {
+            DrawList.AddText({Left + Margin, Top, Width - 2.0f * Margin, LineHeight}, Line, FontSize, {0.92f, 0.94f, 0.96f, 1.0f}, Engine::EWidgetHorizontalAlignment::Left, Engine::EWidgetVerticalAlignment::Center, 1);
+            Top += LineHeight;
+        }
+    }
+
+    Core::TArray<Core::FString> Editor::FViewportStatistics::CollectOverlayLines(std::size_t MaximumLines) const {
+        Core::TArray<Core::FString> Lines{};
+
+        for (const Core::FStatSnapshot& Stat : Core::FStats::Get().GetSnapshots()) {
+            if (IsEnabled(Stat.GetGroup())) {
+                if (Lines.size() == MaximumLines) {
+                    Lines.back() = "More stats: View > Statistics";
+
+                    break;
+                }
+
+                const Core::FString Value{FormatValue(Stat.GetValue(), Stat.GetUnit())};
+                Lines.push_back(Stat.GetUnit() == Core::EStatUnit::Milliseconds ? std::format("[{}] {}: {} (avg {} / max {})", Stat.GetGroup(), Stat.GetName(), Value, FormatValue(Stat.GetAverage(), Stat.GetUnit()), FormatValue(Stat.GetMaximum(), Stat.GetUnit())) : std::format("[{}] {}: {}", Stat.GetGroup(), Stat.GetName(), Value));
+            }
+        }
+
+        return Lines;
     }
 
 }

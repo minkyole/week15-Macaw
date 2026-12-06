@@ -44,6 +44,9 @@ local function Initialize()
         Tree = Tree or assert(Actor:StartPatrolStateTree(
             Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0)))
         assert(Tree:StartResidentRoutine(), "Cannot start resident StateTree")
+        -- 순찰이 붙인 이동 컴포넌트의 턱 높이·경사를 플레이어와 맞춥니다.
+        local Movement = Actor:AddCharacterMovement()
+        if Movement then Movement:ConfigureCharacterMovement(Shared.Config.CharacterMovement) end
     end
     Entry.WesternTree = Tree
     Entry.OnDown = function()

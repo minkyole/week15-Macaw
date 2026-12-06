@@ -27,6 +27,18 @@
 #include "Engine/PhysicsBodyDrawing.h"
 #include "RenderCore/IRendererModule.h"
 
+namespace {
+
+    void ApplyOverrides(RenderCore::IRendererModule& Renderer, const Engine::FGameViewportClient::FRenderOverrides& Overrides) {
+        Renderer.SetShadowSettings(Overrides.mShadows);
+        Renderer.SetMeshLodEnabled(Overrides.mMeshLod);
+        Renderer.SetHzbOcclusionEnabled(Overrides.mOcclusionCulling);
+        Renderer.SetDepthPrepassEnabled(Overrides.mDepthPrepass);
+        Renderer.SetSkinCacheEnabled(Overrides.mSkinCache);
+    }
+
+}
+
 namespace Engine {
 
     /**
@@ -86,6 +98,18 @@ namespace Engine {
         mShowDepthOfField = Enabled;
     }
 
+    void Engine::FGameViewportClient::SetGraphicsSettings(float RenderScale, float DisplayGamma, bool FXAA, bool Fog, bool Shadows) {
+        mRenderScale = RenderScale;
+        mDisplayGamma = DisplayGamma;
+        mShowFXAA = FXAA;
+        mShowFog = Fog;
+        mShowShadows = Shadows;
+    }
+
+    void Engine::FGameViewportClient::SetRenderOverrides(std::optional<Engine::FGameViewportClient::FRenderOverrides> Overrides) {
+        mRenderOverrides = std::move(Overrides);
+    }
+
     void Engine::FGameViewportClient::SetMovementPathsShowFlag(bool Enabled, float LineThickness) {
         mMovementPathLineThickness = Enabled ? LineThickness : 0.0f;
     }
@@ -106,24 +130,28 @@ namespace Engine {
      * @brief 게임 뷰포트가 연결된 월드에 프레임 입력을 전달합니다.
      */
     void Engine::FGameViewportClient::ProcessInput(const Core::FInput& Input, float DeltaTime) {
+        ProcessInput(Input, DeltaTime, mLastViewportSize);
+    }
+
+    void Engine::FGameViewportClient::ProcessInput(const Core::FInput& Input, float DeltaTime, const FVector2& ViewportSize) {
 		Engine::FWorldContext* Context{mEngine != nullptr ? mEngine->GetWorldContext(mWorld) : nullptr};
         Engine::UWorld* World{Context != nullptr ? Context->GetWorld() : nullptr};
 
         if (World != nullptr) {
 			Engine::AHUD* Hud{World->GetHUD()};
 			Engine::APlayerController* Controller{World->GetFirstPlayerController()};
-			const bool RouteUI{Hud != nullptr && mLastViewportSize.x > 0.0f && mLastViewportSize.y > 0.0f && (Controller == nullptr || Controller->ShouldShowMouseCursor() || Controller->GetInputMode() != Engine::EPlayerInputMode::GameOnly)};
+			const bool RouteUI{Hud != nullptr && ViewportSize.x > 0.0f && ViewportSize.y > 0.0f && (Controller == nullptr || Controller->ShouldShowMouseCursor() || Controller->GetInputMode() != Engine::EPlayerInputMode::GameOnly)};
 
 			if (RouteUI) {
 				const FVector2 Pointer{Input.GetMousePosition(Core::EInputRoute::Application)};
-				Hud->HandlePointerMove(Pointer, mLastViewportSize);
+				Hud->HandlePointerMove(Pointer, ViewportSize);
 
 				if (Input.WasPressed(Core::EKey::MouseLeft, Core::EInputRoute::Application)) {
-					Hud->HandlePointerDown(Pointer, mLastViewportSize);
+					Hud->HandlePointerDown(Pointer, ViewportSize);
 				}
 
 				if (Input.WasReleased(Core::EKey::MouseLeft, Core::EInputRoute::Application)) {
-					Hud->HandlePointerUp(Pointer, mLastViewportSize);
+					Hud->HandlePointerUp(Pointer, ViewportSize);
 				}
 			}
 
@@ -158,6 +186,11 @@ namespace Engine {
 		if (CanRenderScene) {
 			Engine::FSceneViewFamily Family{World->GetScene(), Target, View, nullptr};
 			Engine::FPrimitiveDrawInterface DrawInterface{};
+			Family.mRenderScale = mRenderScale;
+			Family.mDisplayGamma = mDisplayGamma;
+			Family.mShowFlags.mFXAA = mShowFXAA;
+			Family.mShowFlags.mFog = mShowFog;
+			Family.mShowFlags.mShadows = mShowShadows;
 			Family.mShowFlags.mDepthOfField = mShowDepthOfField;
 			Family.mShowFlags.mMovementPaths = mMovementPathLineThickness > 0.0f;
 
@@ -222,7 +255,7 @@ namespace Engine {
 				Family.mShowFlags.mFogIcons = false;
 			}
 
-			Renderer->BeginRenderingViewFamily(Family);
+            RenderScene(*Renderer, Family);
 		} else {
 			Renderer->ClearViewportRenderTarget(Target);
 		}
@@ -247,6 +280,18 @@ namespace Engine {
 			mWidgetDrawList.SortByZOrder();
 			Renderer->RenderViewportUI(Target, mWidgetDrawList, ViewportSize);
 		}
+    }
+
+    void Engine::FGameViewportClient::RenderScene(RenderCore::IRendererModule& Renderer, const Engine::FSceneViewFamily& Family) const {
+        if (!mRenderOverrides) {
+            Renderer.BeginRenderingViewFamily(Family);
+            return;
+        }
+
+        const FRenderOverrides Previous{Renderer.GetShadowSettings(), Renderer.IsMeshLodEnabled(), Renderer.IsHzbOcclusionEnabled(), Renderer.IsDepthPrepassEnabled(), Renderer.IsSkinCacheEnabled()};
+        ApplyOverrides(Renderer, *mRenderOverrides);
+        Renderer.BeginRenderingViewFamily(Family);
+        ApplyOverrides(Renderer, Previous);
     }
 
 }

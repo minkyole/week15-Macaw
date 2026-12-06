@@ -392,6 +392,4 @@ imgui.ini
 !/Regacy/Core/Public/Core/Debug/**
 
 # Personal learning notes inside the game project
-/PhysicsProj/Notes/
-/CrowdGame/Content/Meshes/
 /CrowdGame/SourceAssets/

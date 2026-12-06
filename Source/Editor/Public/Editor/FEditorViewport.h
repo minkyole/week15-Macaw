@@ -139,7 +139,11 @@ namespace Editor {
          * @brief PIE에 사용할 클라이언트를 연결하거나 해제하고 입력 캡처를 초기화합니다.
          * @param[in] Client 입력과 그리기를 처리할 클라이언트의 비소유 주소입니다.
          */
-        void SetPlayClient(Engine::FViewportClient* Client);
+        void SetPlayClient(Engine::FViewportClient* Client, const FVector2& RenderResolution = {}, Uint32 ScreenPercentage = 100);
+
+        FVector2 GetPlayMousePosition() const;
+        FVector2 GetPlayRenderSize() const;
+        void SetPlayMenuOpen(bool Open);
 
         /**
          * @brief PIE 뷰포트가 마우스와 키보드 입력을 캡처했는지 반환합니다.
@@ -200,6 +204,9 @@ namespace Editor {
          * @brief PIE 중 입력과 뷰를 제공하는 클라이언트의 비소유 주소입니다.
          */
         Engine::FViewportClient* mPlayClient{};
+        FVector2 mPlayRenderResolution{};
+        Uint32 mPlayScreenPercentage{100};
+        FVector2 mPlayMousePosition{-1.0f, -1.0f};
 
         /**
          * @brief PIE 뷰포트가 입력 캡처를 소유하는지 나타냅니다.
@@ -210,6 +217,7 @@ namespace Editor {
          * @brief 게임 입력 캡처를 다음 처리 시도까지 예약했는지 나타냅니다.
          */
         bool mPlayInputPending{};
+        bool mPlayMenuOpen{};
 
         /**
          * @brief 뷰포트 영역의 플랫폼 입력 캡처를 요청하는 콜백입니다.

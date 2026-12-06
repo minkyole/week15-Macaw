@@ -870,6 +870,17 @@ local function InsideMovementBounds(Position)
         and Position.y >= Minimum.y and Position.y <= Maximum.y)
 end
 
+local PlayerCapsuleOffset = Vector.new(0, 0, 0.9)
+
+function Town.TracePlayerNavigation(Start, End, VerticalExtent)
+    return World.TraceNavigation(Start - PlayerCapsuleOffset, End - PlayerCapsuleOffset, VerticalExtent)
+end
+
+local function CanReachPlayerPose(Start, Destination)
+    return Town.TracePlayerNavigation(Start, Destination, 0.45) == 1
+        and Town.TracePlayerNavigation(Destination, Destination, 0.45) == 1
+end
+
 local function Allowed(Entry, FacilityRef)
     if not InsideMovementBounds(FacilityRef.Position) then return false end
     if Entry.Kind == "Player" and FacilityRef.Kind == "SpeechAudience" then
@@ -885,7 +896,8 @@ function Town.Nearest(Entry)
     for _, Value in pairs(Town.Facilities) do
         local D = Distance(Value.Position, Location)
         local HeightDifference = math.abs(Location.z - 0.9 - Value.Position.z)
-        if not Value.Hidden and D < Range and HeightDifference < 0.6 and Allowed(Entry, Value) then
+        if not Value.Hidden and D < Range and HeightDifference < 0.6 and Allowed(Entry, Value)
+            and (not Value.SeatTop or CanReachPlayerPose(Location, Value.Position + PlayerCapsuleOffset)) then
             Best, Range = Value, D
         end
     end
@@ -1040,16 +1052,22 @@ function Town.Start(Entry)
     if not Job or not Allowed(Entry, Job.Facility)
         or Distance(Entry.Actor:GetActorLocation(), Job.Facility.Position) > 1.8 then return nil end
     if Job.Started then return Town.JobAnimation(Entry) end
+
+    local PoseValue = Entry.Actor:GetActorTransform()
+    -- Align to the authored contact point when navigation permits the move.
+    local Destination = Job.Facility.Position + PlayerCapsuleOffset
+    if Entry.Kind ~= "Player" or CanReachPlayerPose(PoseValue.Location, Destination) then
+        PoseValue.Location = Destination
+    elseif Job.Facility.SeatTop then
+        Town.Release(Entry)
+        return nil
+    end
+
     Job.Started, Job.Elapsed = true, 0
     if Job.Facility.Id == "Queue1" and Entry.WesternEvent == "Water" then
         Entry.WesternQueueAtFront = true
     end
     Job.LeaseUntil = Town.Clock + Job.Facility.Duration + 8
-    local PoseValue = Entry.Actor:GetActorTransform()
-    -- Navigation arrival and E range are wider than the animation contact point.
-    -- Align feet to the authored station before playing a contact animation.
-    PoseValue.Location = Vector.new(Job.Facility.Position.x, Job.Facility.Position.y,
-        Job.Facility.Position.z + 0.9)
     PoseValue.Rotation = Town.SpeechFacing(Job.Facility, Entry) or PoseValue.Rotation
     if Job.Facility.Kind == "Woodcutting" then
         -- The swing moves along mesh-local +X and both character meshes are mounted at -90 degrees.
@@ -1641,13 +1659,6 @@ local function SetupTown()
     local Minimum, Maximum = Bounds:GetWorldBounds()
     assert(Minimum and Maximum, "Cannot read navigation bounds")
     Town.MovementMinimum, Town.MovementMaximum = Minimum, Maximum
-    local function SpawnPose(Name)
-        local Placement = assert(World.FindActor(Name)):GetActorTransform()
-        Placement.Location = Placement.Location + Vector.new(0, 0, 0.92)
-        Placement.Scale = Vector.new(1, 1, 1)
-        return Placement
-    end
-    Town.PlayerPose = SpawnPose("WesternSpawn_Player")
     local Residents = {}
     for Index in ipairs(Homes) do
         local Resident = World.FindActor("NPC_Western_" .. Index)
@@ -1675,6 +1686,11 @@ local function SetupTown()
     local Built, Failure = World.BuildNavigation(Minimum, Maximum, Residents)
     Town.NavigationReady = Built
     assert(Built, Failure or "WesternDesertTown navigation could not be built")
+    Town.StartupPhase = "플레이어 시작 위치 확인"
+    local Placement = assert(World.FindActor("WesternSpawn_Player")):GetActorTransform()
+    Placement.Location = Placement.Location + PlayerCapsuleOffset
+    Placement.Scale = Vector.new(1, 1, 1)
+    Town.PlayerPose = Placement
     Town.StartupPhase = "도로 경로 계산"
     Town.BuildRoadGraph()
     Town.StartupPhase = "주민 행동 준비"
@@ -1682,6 +1698,10 @@ local function SetupTown()
 end
 
 local function SetupPlayer()
+    Town.StartupPhase = "플레이어 시작 위치 확인"
+    local SpawnLocation = Town.PlayerPose.Location
+    assert(Town.TracePlayerNavigation(SpawnLocation, SpawnLocation, 0.45) == 1,
+        "Western player start is outside the navigation mesh")
     Town.StartupPhase = "플레이어 카메라 생성"
     if not World.FindActor("Follow Camera") then
         assert(World.SpawnCamera("Follow Camera"), "Cannot create follow camera")
@@ -1714,6 +1734,7 @@ function BeginPlay()
     assert(World.SpawnScriptActor("Western Game Mode", "Scripts/GameMode.lua"))
     Shared.Config.PlayerRole, Shared.Config.BotHiders = "Hider", 0
     Shared.Config.WesternPractice = true
+    Shared.Config.WesternIntroCinematic = true
     Shared.Config.IdleLimit = 10000
 end
 
@@ -1752,6 +1773,11 @@ local function UpdateTown(DeltaTime)
     if Town.Round ~= Shared.Round.Number then
         Reset()
         Town.Round = Shared.Round.Number
+    end
+    if (Shared.Round.IntroLeft or 0) > 0 then
+        UI.SetVisible("WesternStatus", false)
+        UI.SetVisible("WesternPrompt", false)
+        return
     end
     if Shared.Round.State ~= "Playing" then return end
     Town.Clock = Town.Clock + DeltaTime

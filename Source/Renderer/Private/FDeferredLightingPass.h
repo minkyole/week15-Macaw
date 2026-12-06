@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Core/Math/FMatrix.h"
+#include "Core/Math/FVector4.h"
 #include "RenderCore/TConstantBuffer.h"
 #include "Core/Types.h"
 
@@ -39,7 +40,7 @@ namespace Renderer {
             /**
              * @brief 깊이에서 월드 위치를 복원하는 뷰·투영 역행렬입니다.
              */
-            FMatrix mInverseViewProjection{};
+            FMatrix mInverseCameraRelativeViewProjection{};
 
             /**
              * @brief 출력 너비·높이의 역수입니다.
@@ -57,9 +58,10 @@ namespace Renderer {
             Uint32 mDirectionalShadowCount{};
             Core::TStaticArray<float, 3> mDirectionalShadowDirection{};
             Uint32 mDirectionalShadowStart{};
+            FVector4 mViewOrigin{};
         };
 
-        static_assert(sizeof(FConstants) == 96);
+        static_assert(sizeof(FConstants) == 112);
 
     public:
 

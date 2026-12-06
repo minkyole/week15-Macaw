@@ -15,6 +15,7 @@
 #include "Core/Stats.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -28,6 +29,10 @@ using namespace Core::Literals;
 
 namespace Asset {
 
+    namespace {
+        std::atomic<Uint64> GStaticMeshGeometryRevision{};
+    }
+
     /**
      * @brief 메시 충돌 형상을 만드는 고정 설정입니다.
      */
@@ -37,6 +42,36 @@ namespace Asset {
          * @note 두께가 0인 상자는 PhysX 형상으로 만들 수 없으므로 얇은 상자로 근사합니다.
          */
         constexpr float MinimumBoxHalfExtent{(0.01_m).GetBase()};
+
+        Core::FRevision LatestLodGroupRevision{};
+
+        constexpr Asset::FMeshLodPreset MeshLodPresets[]{
+            {Asset::EMeshLodGroup::Auto, "Auto", "Auto", 4, 0, 0.50f, 1.0f},
+            {Asset::EMeshLodGroup::Architecture, "Architecture", "Architecture", 4, 384, 0.55f, 1.25f},
+            {Asset::EMeshLodGroup::SmallProp, "SmallProp", "Small Prop", 3, 192, 0.50f, 1.5f},
+            {Asset::EMeshLodGroup::LargeProp, "LargeProp", "Large Prop", 4, 384, 0.50f, 1.5f},
+            {Asset::EMeshLodGroup::Decoration, "Decoration", "Decoration", 3, 128, 0.45f, 2.0f},
+            {Asset::EMeshLodGroup::Foliage, "Foliage", "Foliage", 4, 96, 0.50f, 2.5f},
+            {Asset::EMeshLodGroup::Vista, "Vista", "Vista", 6, 4500, 0.50f, 3.0f},
+            {Asset::EMeshLodGroup::Character, "Character", "Character", 4, 1500, 0.60f, 1.25f},
+            {Asset::EMeshLodGroup::NoReduction, "NoReduction", "LOD 0 Only", 1, 0, 1.0f, 1.0f}
+        };
+    }
+
+    std::span<const Asset::FMeshLodPreset> GetMeshLodPresets() {
+        return MeshLodPresets;
+    }
+
+    const Asset::FMeshLodPreset& GetMeshLodPreset(Asset::EMeshLodGroup Group) {
+        return MeshLodPresets[static_cast<Index_t>(Group)];
+    }
+
+    std::optional<Asset::EMeshLodGroup> FindMeshLodGroup(std::string_view Name) {
+        const auto Found{std::ranges::find_if(MeshLodPresets, [Name](const Asset::FMeshLodPreset& Preset) {
+            return Name == Preset.mName;
+        })};
+
+        return Found == std::end(MeshLodPresets) ? std::nullopt : std::optional<Asset::EMeshLodGroup>{Found->mGroup};
     }
 
     /**
@@ -98,6 +133,15 @@ namespace Asset {
             return false;
         }
 
+        ApplyMeshData(std::move(MeshData));
+        return true;
+    }
+
+    void Asset::UStaticMesh::ApplyMeshData(Asset::FMeshData&& MeshData) {
+        if (!std::as_const(mMeshData).GetIndices().empty()) {
+            GStaticMeshGeometryRevision.fetch_add(1, std::memory_order_relaxed);
+        }
+
         mMeshData = std::move(MeshData);
         mConvexElems.clear();
         mSimpleShapes = PhysicsRuntime::FKAggregateGeom{};
@@ -107,8 +151,10 @@ namespace Asset {
 
         ReleaseResources();
         RebuildBodySetup();
+    }
 
-        return true;
+    Uint64 Asset::UStaticMesh::GetGeometryRevision() {
+        return GStaticMeshGeometryRevision.load(std::memory_order_relaxed);
     }
 
     /**
@@ -290,6 +336,63 @@ namespace Asset {
         return static_cast<Uint32>(std::max<std::size_t>(1, mLods.size()));
     }
 
+    Uint32 Asset::UStaticMesh::GetLodTriangleCount(Index_t Lod) const {
+        if (Lod >= mLods.size()) {
+            return GetIndexCount() / 3;
+        }
+
+        Uint32 IndexCount{};
+        for (const Asset::FStaticMeshLodSection& Section : mLods[Lod].mSections) {
+            IndexCount += Section.mIndexCount;
+        }
+
+        return IndexCount / 3;
+    }
+
+    Asset::EMeshLodGroup Asset::UStaticMesh::GetLodGroup() const {
+        return mLodGroupOverride.value_or(mDefaultLodGroup);
+    }
+
+    Core::FRevision Asset::UStaticMesh::GetLodGroupRevision() const {
+        return mLodGroupRevision;
+    }
+
+    Core::FRevision Asset::UStaticMesh::GetLatestLodGroupRevision() {
+        return LatestLodGroupRevision;
+    }
+
+    std::optional<Asset::EMeshLodGroup> Asset::UStaticMesh::GetLodGroupOverride() const {
+        return mLodGroupOverride;
+    }
+
+    void Asset::UStaticMesh::ConfigureLodGroup(Asset::EMeshLodGroup DefaultGroup, std::optional<Asset::EMeshLodGroup> Override) {
+        const Asset::EMeshLodGroup Previous{GetLodGroup()};
+        mDefaultLodGroup = DefaultGroup;
+        mLodGroupOverride = Override;
+
+        if (GetLodGroup() != Previous) {
+            ReleaseResources();
+        }
+    }
+
+    void Asset::UStaticMesh::SetLodGroupOverride(std::optional<Asset::EMeshLodGroup> Override) {
+        const Asset::EMeshLodGroup Previous{GetLodGroup()};
+        ConfigureLodGroup(mDefaultLodGroup, Override);
+
+        if (GetLodGroup() != Previous) {
+            mLodGroupRevision = Core::FRevision::Next();
+            LatestLodGroupRevision = mLodGroupRevision;
+        }
+    }
+
+    const Asset::FMeshFoliageDensity& Asset::UStaticMesh::GetFoliageDensity() const {
+        return mFoliageDensity;
+    }
+
+    void Asset::UStaticMesh::SetFoliageDensity(const Asset::FMeshFoliageDensity& Density) {
+        mFoliageDensity = Density;
+    }
+
     /**
      * @brief LOD가 원래 표면에서 가장 멀리 벗어난 거리를 반환합니다.
      */
@@ -301,13 +404,19 @@ namespace Asset {
      * @brief LOD에서 서브메시가 그릴 인덱스 구간을 반환합니다.
      */
     Core::TStaticArray<Uint32, 2> Asset::UStaticMesh::GetLodSubMeshRange(Index_t Lod, Index_t SubMeshIndex) const {
-        if (Lod < mLods.size() && SubMeshIndex < mLods[Lod].mSubMeshRanges.size()) {
-            return mLods[Lod].mSubMeshRanges[SubMeshIndex];
+        const std::span<const Asset::FStaticMeshLodSection> Sections{GetLodSections(Lod)};
+        if (SubMeshIndex < Sections.size()) {
+            const Asset::FStaticMeshLodSection& Section{Sections[SubMeshIndex]};
+            return {Section.mFirstIndex, Section.mIndexCount};
         }
 
         const Asset::FSubMesh& SubMesh{mMeshData.GetSubMeshes()[SubMeshIndex]};
 
         return {static_cast<Uint32>(SubMesh.GetFirstIndex()), SubMesh.GetIndexCount()};
+    }
+
+    std::span<const Asset::FStaticMeshLodSection> Asset::UStaticMesh::GetLodSections(Index_t Lod) const {
+        return Lod < mLods.size() ? std::span<const Asset::FStaticMeshLodSection>{mLods[Lod].mSections} : std::span<const Asset::FStaticMeshLodSection>{};
     }
 
     /**
@@ -337,8 +446,7 @@ namespace Asset {
         constexpr std::size_t MinLodTriangles{2048};
         // 서브메시가 이보다 작으면 줄이지 않고 그대로 씁니다.
         constexpr std::size_t MinSubMeshTriangles{64};
-        // 언리얼 자동 LOD처럼 단계마다 삼각형을 절반으로 줄이며 LOD 3까지 만듭니다.
-        constexpr Index_t MaxGeneratedLods{3};
+        const Asset::FMeshLodPreset& Preset{Asset::GetMeshLodPreset(GetLodGroup())};
         // 메시 반지름의 이 비율보다 표면이 더 벗어나는 단순화는 하지 않습니다.
         constexpr float MaxErrorFraction{0.05f};
 
@@ -347,13 +455,16 @@ namespace Asset {
         const auto Start{std::chrono::steady_clock::now()};
 
         const auto& SubMeshes{mMeshData.GetSubMeshes()};
-        Core::TArray<FMeshLod> Lods(1);
+        Core::TArray<FMeshLod> Lods{};
+        Lods.emplace_back();
+        Lods.front().mSections.reserve(SubMeshes.size());
 
         for (const Asset::FSubMesh& SubMesh : SubMeshes) {
-            Lods[0].mSubMeshRanges.push_back({static_cast<Uint32>(SubMesh.GetFirstIndex()), SubMesh.GetIndexCount()});
+            Lods.front().mSections.push_back({SubMesh.GetMaterialIndex(), static_cast<Uint32>(SubMesh.GetFirstIndex()), SubMesh.GetIndexCount()});
         }
 
-        if (!mGeneratedLodsEnabled || mMeshData.GetIndices().size() / 3 < MinLodTriangles) {
+        const std::size_t OriginalTriangles{mMeshData.GetIndices().size() / 3};
+        if (!mGeneratedLodsEnabled || Preset.mMaxLevels <= 1 || (Preset.mGroup == Asset::EMeshLodGroup::Auto && OriginalTriangles < MinLodTriangles) || OriginalTriangles <= Preset.mTargetTriangles) {
             return Lods;
         }
 
@@ -371,32 +482,38 @@ namespace Asset {
         const FBox& Bounds{mMeshData.GetBounds()};
         const float MaxError{(Bounds.mMaximum - Bounds.mMinimum).Length() * 0.5f * MaxErrorFraction};
 
-        for (Index_t Level{1}; Level <= MaxGeneratedLods; ++Level) {
+        std::size_t LevelTriangles{OriginalTriangles};
+        for (Index_t Level{1}; Level < Preset.mMaxLevels && LevelTriangles > Preset.mTargetTriangles; ++Level) {
             const FMeshLod& Previous{Lods.back()};
             const std::size_t LevelStart{Indices.size()};
+            const std::size_t TargetTriangles{std::max<std::size_t>(Preset.mTargetTriangles, static_cast<std::size_t>(static_cast<double>(LevelTriangles) * Preset.mTriangleRatio))};
+            const double LevelRatio{static_cast<double>(TargetTriangles) / LevelTriangles};
             FMeshLod Lod{};
             float LevelError{};
             std::size_t PreviousIndices{};
+            Lod.mSections.reserve(Previous.mSections.size());
 
-            for (const Core::TStaticArray<Uint32, 2>& Range : Previous.mSubMeshRanges) {
-                const Core::TArray<Uint32> Source(Indices.begin() + Range[0], Indices.begin() + Range[0] + Range[1]);
+            for (const Asset::FStaticMeshLodSection& Section : Previous.mSections) {
+                const Core::TArray<Uint32> Source{Indices.begin() + Section.mFirstIndex, Indices.begin() + Section.mFirstIndex + Section.mIndexCount};
                 PreviousIndices += Source.size();
 
                 Asset::FMeshSimplifyResult Simplified{};
 
                 if (Source.size() / 3 >= MinSubMeshTriangles) {
-                    Simplified = Asset::SimplifyMesh(Positions, Source, Influences, Source.size() / 6 * 3, MaxError);
+                    const std::size_t TargetIndices{Preset.mGroup == Asset::EMeshLodGroup::Auto ? Source.size() / 6 * 3 : static_cast<std::size_t>(static_cast<double>(Source.size() / 3) * LevelRatio) * 3};
+                    Simplified = Asset::SimplifyMesh(Positions, Source, Influences, TargetIndices, MaxError);
                 } else {
                     Simplified.mIndices = Source;
                 }
 
-                Lod.mSubMeshRanges.push_back({static_cast<Uint32>(Indices.size()), static_cast<Uint32>(Simplified.mIndices.size())});
+                Lod.mSections.push_back({Section.mMaterialIndex, static_cast<Uint32>(Indices.size()), static_cast<Uint32>(Simplified.mIndices.size())});
                 Indices.insert(Indices.end(), Simplified.mIndices.begin(), Simplified.mIndices.end());
                 LevelError = std::max(LevelError, Simplified.mError);
             }
 
             // 줄어든 양이 작으면(고정 정점이 많은 메시) 이 단계와 이후 단계는 만들지 않습니다.
-            if (Indices.size() - LevelStart > PreviousIndices * 4 / 5) {
+            const std::size_t LevelIndices{Indices.size() - LevelStart};
+            if (LevelIndices > PreviousIndices * 4 / 5) {
                 Indices.resize(LevelStart);
 
                 break;
@@ -405,6 +522,7 @@ namespace Asset {
             // 단계마다 직전 LOD를 기준으로 줄이므로 원본 대비 오차는 단계 오차의 합으로 잡습니다.
             Lod.mError = Previous.mError + LevelError;
             Lods.push_back(std::move(Lod));
+            LevelTriangles = LevelIndices / 3;
         }
 
         TotalBuildMilliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count();
@@ -439,7 +557,8 @@ namespace Asset {
             return true;
         }
 
-        const std::size_t VertexCount{mMeshData.GetPositions().size()};
+        const auto& MeshData{std::as_const(mMeshData)};
+        const std::size_t VertexCount{MeshData.GetPositions().size()};
         const std::size_t ChannelCount{std::max<std::size_t>(2, GetUVChannelCount())};
         Core::TArray<Core::TStaticArray<float, 3>> Positions{};
         Core::TArray<Core::TStaticArray<float, 7>> Tangents{};
@@ -452,7 +571,7 @@ namespace Asset {
         Colors.reserve(VertexCount);
 
         for (Index_t Index{}; Index < VertexCount; ++Index) {
-            Positions.push_back(mMeshData.GetPositions()[Index].ToArray());
+            Positions.push_back(MeshData.GetPositions()[Index].ToArray());
 
             const FVector Normal{mMeshData.GetNormals().empty() ? FVector{0.0f, 0.0f, 1.0f} : mMeshData.GetNormals()[Index]};
             const FVector Axis{std::abs(Normal.z) < 0.99f ? FVector{0.0f, 0.0f, 1.0f} : FVector{0.0f, 1.0f, 0.0f}};
@@ -533,7 +652,7 @@ namespace Asset {
             Colors = std::move(WeldedColors);
         }
 
-        Core::TArray<Uint32> Indices{mMeshData.GetIndices()};
+        Core::TArray<Uint32> Indices{MeshData.GetIndices()};
 
         for (Uint32& Index : Indices) {
             Index = Index < VertexCount ? Remap[Index] : Index;
