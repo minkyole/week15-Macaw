@@ -68,7 +68,7 @@ namespace Engine {
 
         /**
          * @brief 애니메이션이 만든 로컬 포즈로 전역 행렬과 스키닝 행렬만 다시 계산합니다.
-         * @details 매 프레임 호출하므로 행렬 검증과 CPU 변형 형상·경계 갱신을 생략합니다. 피킹 형상과 경계는 마지막으로 계산한 값을 유지합니다.
+         * @details 매 프레임 호출하므로 행렬 검증과 CPU 변형 형상·경계 갱신을 생략합니다. CPU 형상은 GetMeshData(Mesh)를 부를 때 이 포즈로 다시 계산합니다.
          * @param[in] Mesh 스키닝 행렬 수를 정하는 메시입니다.
          * @param[in] Skeleton 부모 인덱스와 역바인드 행렬을 제공하는 스켈레톤입니다.
          * @param[in] LocalTransforms 본 인덱스 순서의 부모 본 기준 변환입니다.
@@ -105,10 +105,17 @@ namespace Engine {
         const Core::TArray<FMatrix>& GetSkinMatrices() const;
 
         /**
-         * @brief 현재 포즈로 변형된 CPU 형상을 반환합니다.
-         * @return 피킹과 경계 계산용 형상입니다.
+         * @brief 전체 재계산 경로에서 마지막으로 만든 CPU 형상을 반환합니다.
+         * @return 애니메이션 포즈를 반영하지 않았을 수 있는 형상입니다.
          */
         const Asset::FMeshData& GetMeshData() const;
+
+        /**
+         * @brief 현재 포즈로 변형된 CPU 형상을 반환하며, 포즈가 바뀐 뒤 처음 부를 때만 다시 계산합니다.
+         * @param[in] Mesh 바인드 위치와 스킨 가중치를 제공하는 메시이며 포즈를 만든 메시와 같아야 합니다.
+         * @return 피킹과 레이캐스트용 형상이며, 포즈가 없으면 빈 형상입니다.
+         */
+        const Asset::FMeshData& GetMeshData(const Asset::USkeletalMesh& Mesh) const;
 
         /**
          * @brief 포즈의 변경 식별자를 반환합니다.
@@ -133,14 +140,19 @@ namespace Engine {
         Core::TArray<FMatrix> mSkinMatrices{};
 
         /**
-         * @brief CPU 피킹을 위해 현재 위치를 반영한 형상입니다.
+         * @brief CPU 피킹을 위해 mMeshDataRevision 시점의 포즈를 반영한 형상입니다.
          */
-        Asset::FMeshData mMeshData{};
+        mutable Asset::FMeshData mMeshData{};
 
         /**
          * @brief 포즈 변경 개정입니다.
          */
         Core::FRevision mRevision{};
+
+        /**
+         * @brief mMeshData를 계산한 포즈의 개정이며, mRevision과 다르면 형상이 이전 포즈입니다.
+         */
+        mutable Core::FRevision mMeshDataRevision{};
 
     };
 

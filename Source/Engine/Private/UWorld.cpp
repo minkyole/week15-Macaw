@@ -23,6 +23,8 @@
 #include "Asset/UStaticMesh.h"
 #include "Engine/Component/UMeshComponent.h"
 #include "Engine/Component/UStaticMeshComponent.h"
+#include "Engine/Component/USkeletalMeshComponent.h"
+#include "Engine/Component/UShapeComponent.h"
 #include "Engine/Component/UBillboardComponent.h"
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/Component/ULuaScriptComponent.h"
@@ -1128,7 +1130,9 @@ namespace Engine {
         const Uint64 StructureRevision{GRaycastStructureRevision.load(std::memory_order_relaxed)};
         const Uint64 MeshRevision{Asset::UStaticMesh::GetGeometryRevision()};
         const auto ComputeBounds{[](const Engine::UPrimitiveComponent& Primitive) {
-            const FBox Bounds{Primitive.GetMeshData().GetBounds().Transformed(Primitive.GetWorldMatrix())};
+            // 스켈레탈 메시는 정점을 스키닝하지 않고 본 행렬로 현재 포즈와 물리 바디의 경계를 구합니다.
+            const Engine::USkeletalMeshComponent* Skeletal{CoreUObject::Cast<Engine::USkeletalMeshComponent>(&Primitive)};
+            const FBox Bounds{Skeletal != nullptr ? Skeletal->GetPoseWorldBounds() : Primitive.GetMeshData().GetBounds().Transformed(Primitive.GetWorldMatrix())};
             if (Bounds.mMinimum.IsFinite() && Bounds.mMaximum.IsFinite()) {
                 return Bounds;
             }
@@ -1159,7 +1163,9 @@ namespace Engine {
                     for (const auto& Component : Actor->GetComponents()) {
                         Engine::UPrimitiveComponent* Primitive{CoreUObject::Cast<Engine::UPrimitiveComponent>(Component.get())};
 
-                        if (Primitive == nullptr) {
+                        // 캡슐·박스·화살표는 보이는 메시가 없고 형상 데이터도 없어 1m 정육면체로 검사되므로, 몸 옆 빈 공간이나 보이지 않는 표시가 총알을 막습니다.
+                        // 언리얼도 캐릭터 캡슐은 Visibility 채널을 무시하고 메시로 맞힙니다(BaseEngine.ini Pawn 프로필).
+                        if (Primitive == nullptr || CoreUObject::Cast<Engine::UShapeComponent>(Primitive) != nullptr) {
                             continue;
                         }
 
@@ -1218,7 +1224,12 @@ namespace Engine {
                 return;
             }
 
-            if (Engine::RaycastMeshTriangles(&Entry.mComponent->GetMeshData(), Entry.mComponent->GetWorldMatrix(), NormalizedRay, Closest, Limited && !Found)) {
+            // 스켈레탈 메시는 바인드 형상 대신 현재 애니메이션·랙돌 포즈로 검사합니다.
+            const Engine::USkeletalMeshComponent* Skeletal{CoreUObject::Cast<Engine::USkeletalMeshComponent>(Entry.mComponent)};
+            const bool Intersected{Skeletal != nullptr ? Skeletal->RaycastPose(NormalizedRay, Closest, Limited && !Found)
+                                                       : Engine::RaycastMeshTriangles(&Entry.mComponent->GetMeshData(), Entry.mComponent->GetWorldMatrix(), NormalizedRay, Closest, Limited && !Found)};
+
+            if (Intersected) {
                 Hit = {CoreUObject::MakeObjectRef(Entry.mActor), CoreUObject::MakeObjectRef(Entry.mComponent), NormalizedRay.mOrigin + NormalizedRay.mDirection * Closest, Core::FLength::FromBase(Closest)};
                 Found = true;
             }

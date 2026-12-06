@@ -100,7 +100,7 @@ env.World.Raycast=function() return {IsHit=true,Actor=t,Distance=1} end
 assert(G.RequestShoot(H,Vector.new(0,0,1),Vector.new(1,0,0))==T and T.Ragdoll and tm.ragdoll and T.DownLeft==5,'shot NPC ragdolls for five seconds like a slap')
 G.StartRound('Hider');H.Role='Hunter';H.Ammo=10;T.Role='Hider'
 assert(G.RequestShoot(H,Vector.new(0,0,1),Vector.new(1,0,0))==T and T.Ragdoll and T.DownLeft==5 and T.PendingRole=='Hunter','caught hider also ragdolls')
--- World.Raycast hits each body's standing bind-pose mesh even while it lies in ragdoll, so the stub keeps them upright.
+-- A downed body still blocks World.Raycast where it lies, so the stub keeps every body on the line of fire.
 G.StartRound('Hider');H.Role='Hunter';H.Ammo=10;T.Role='None';N.Role='None'
 n.location=Vector.new(3,0,0.95)
 local bodies={h,t,n}
