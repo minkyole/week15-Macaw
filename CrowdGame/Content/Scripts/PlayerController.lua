@@ -1224,8 +1224,8 @@ end
 
 local function DrawWarnings(Entry, Step)
     if Entry.Targeted then
-        local Message = Entry.TargetArmLeft > 0 and string.format("타깃설정됨 · %.0f초 뒤 NPC가 공격해요", math.ceil(Entry.TargetArmLeft))
-            or "타깃설정됨 · 근처 NPC를 조심하세요!"
+        local Message = Entry.TargetArmLeft > 0 and string.format("타깃설정됨 / %.0f초 뒤 NPC가 공격해요", math.ceil(Entry.TargetArmLeft))
+            or "타깃설정됨 / 근처 NPC를 조심하세요!"
         PillText("TargetWarning", Message, {AnchorY = 0, Y = 140, Size = 22, Color = Red})
     end
     if Entry.Role == "Hider" and Entry.Exposed > 0 then
@@ -1282,7 +1282,7 @@ local function DrawEmoteMenu()
         Txt("Emote" .. Index, EmoteLabels[Emote.Name] or Emote.Name, {X = math.sin(Angle) * 136, Y = -math.cos(Angle) * 136,
             Width = 120, Size = 20, Color = Index == Selected and Cream or Dim, Z = 32})
     end
-    Txt("EmoteHelp", ControlHint("R", Key.R) .. (Controls.Pad and " 유지 · 오른쪽 스틱으로 선택 · 놓으면 실행" or " 유지 · 마우스로 선택 · 놓으면 실행"), {Y = 260, Width = 900, Size = 19, Color = Cream, Z = 32})
+    Txt("EmoteHelp", ControlHint("R", Key.R) .. (Controls.Pad and " 유지 / 오른쪽 스틱으로 선택 / 놓으면 실행" or " 유지 / 마우스로 선택 / 놓으면 실행"), {Y = 260, Width = 900, Size = 19, Color = Cream, Z = 32})
     Txt("EmoteCenter", Selected and (EmoteLabels[Config.Emotes[Selected].Name] or "") or "동작", {Width = 140, Size = 20, Color = Gold, Z = 32})
 end
 
@@ -1728,7 +1728,7 @@ local function DrawCinematic()
                 Txt("CineTerminalLabel",Line.Card=="Note" and "TECH LAB / REFERENCE CHECK" or "JUNGLE / GAME TECH LAB",
                     {X=-150,Y=-170,Width=650,Size=19,Color=JungleGreen,Z=64})
                 local Card=Line.Card=="Countdown" and ("GTA6\n출시까지 00:0"..math.max(1,3-math.floor(T*3)))
-                    or Line.Card=="Launch" and "GTA6\n지금 플레이 가능" or Line.Card=="Note" and "레퍼런스 체크하고 오겠습니다.\n— 교육생 일동 —"
+                    or Line.Card=="Launch" and "GTA6\n지금 플레이 가능" or Line.Card=="Note" and "레퍼런스 체크하고 오겠습니다.\n- 교육생 일동 -"
                     or Line.Card=="Weekend" and "토요일 14:00\n강제 테크랩 복귀" or "GTA 개발 회사\n입사를 축하합니다!"
                 Txt("CineCard",Card,{Y=-30,Width=1150,Height=280,Size=46,Color=Gold,Z=64})
             end

@@ -26,7 +26,7 @@ Shared.Config = {
     Anim = Anim,
 
     -- 라운드
-    SkipIntroCinematic = true, -- 임시: 시작 연출 없이 플레이. 복원하려면 false.
+    SkipIntroCinematic = false, -- 임시: 시작 연출 없이 플레이. 복원하려면 false.
     TimeLimit = 300,          -- 초
     RestartDelay = 10,        -- 결과 표시 후 다음 라운드까지
     PlayerRole = "Hunter",    -- 로컬 테스트용 시작 역할. 플레이 중 P로 바꿉니다.
@@ -170,7 +170,7 @@ Shared.Cinematics = {
             {Who="교육생 A", Text="그러면 우리 잠깐 레퍼런스 체크하고 돌아올까?", Speaker="A", Shot="Wide", Time=3.6},
             {Who="교육생 D", Text="그래. 궁금해해야 된다니까.", Speaker="D", Shot="Close", Time=2.6},
             {Text="레퍼런스 체크하고 오겠습니다.", Shot="Screen", Card="Note", Action="Portal", Time=2.2},
-            {Text="미국 서부 마을 · 레퍼런스 체크 중", Stage="West", Shot="Arrival", Action="Escape", Time=2.2},
+            {Text="미국 서부 마을 / 레퍼런스 체크 중", Stage="West", Shot="Arrival", Action="Escape", Time=2.2},
             {Who="코치님", Text="레퍼런스 테스트를 하러 갔다고?", Stage="Lab", Speaker="CoachA", Shot="Coach", Action="Inspect", Time=3},
             {Text="위치 추적 완료", Shot="Screen", Card="Identity", Time=4.5},
             {Who="코치님 A", Text="취업하실 생각이 없으신 건가요?", Speaker="CoachA", Shot="Coach", Time=3},
@@ -184,7 +184,7 @@ Shared.Cinematics = {
     HunterWin = {
         Chapter="강제 테크랩 복귀", Stage="Lab",
         Lines={
-            {Text="토요일 오후 · 테크랩 교육실", Shot="Wide", Card="Weekend", Time=2.5},
+            {Text="토요일 오후 / 테크랩 교육실", Shot="Wide", Card="Weekend", Time=2.5},
             {Who="교육생", Text="게임하고 싶다... GTA 하고 싶어... 증바람 하고 싶어...", Speaker="A", Shot="Desk", Action="Exhausted", Time=4.5},
             {Text="", Speaker="CoachA", Shot="CoachReveal", Action="Guard", Time=2},
             {Who="코치님", Text="AI에 잡아먹히면 안 됩니다. 열심히 공부하세요.", Speaker="CoachA", Shot="Coach", Time=4},
@@ -194,7 +194,7 @@ Shared.Cinematics = {
     HiderWin = {
         Chapter="딱 한 판만 더", Stage="Studio",
         Lines={
-            {Text="GTA 개발 회사 · 첫 출근", Shot="Wide", Card="Studio", Time=2.2},
+            {Text="GTA 개발 회사 / 첫 출근", Shot="Wide", Card="Studio", Time=2.2},
             {Who="교육생 A", Text="우리가 GTA 만드는 회사에 취업할 줄은 꿈에도 몰랐어.", Speaker="A", Shot="Close", Time=4},
             {Who="교육생 B", Text="그러니까. 게임 좀 했을 뿐인데 이렇게 될 줄이야.", Speaker="B", Shot="Close", Time=3.5},
             {Who="교육생 C", Text="취업 어렵다는 거 다 호들갑이었네. 역시 놀아도 된다니까!", Speaker="C", Shot="Close", Time=4.2},
