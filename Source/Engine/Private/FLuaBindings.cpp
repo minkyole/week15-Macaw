@@ -696,6 +696,26 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         Movement->StopMovementImmediately();
         return !ResetToWalking.value_or(false) || Movement->SetMovementMode(Engine::EMovementMode::Walking);
     };
+    // 컴포넌트 자체 Tick이 이번 프레임 이동에 쓸 입력을 더합니다(순찰 NPC와 같은 방식).
+    Component["AddCharacterInput"] = [](const FLuaComponentRef& Ref, const FVector& Input) {
+        auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        if (Movement == nullptr || !Input.IsFinite()) {
+            return false;
+        }
+        Movement->AddWalkingInput(Input);
+        return true;
+    };
+    // false이면 멈추고 이동 모드를 None으로 두어 중력·바닥 판정도 하지 않습니다. true이면 걷기부터 다시 시작합니다.
+    Component["SetCharacterMovementEnabled"] = [](const FLuaComponentRef& Ref, bool Enabled) {
+        auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        if (Movement == nullptr) {
+            return false;
+        }
+        if (Enabled == (Movement->GetMovementMode() != Engine::EMovementMode::None)) {
+            return true;
+        }
+        return Movement->SetMovementMode(Enabled ? Engine::EMovementMode::Walking : Engine::EMovementMode::None);
+    };
     Component["SetMaxWalkSpeed"] = [](const FLuaComponentRef& Ref, float Speed) {
         auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
         return Movement != nullptr && Movement->SetMaxWalkSpeed(Speed);

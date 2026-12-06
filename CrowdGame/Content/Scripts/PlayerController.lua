@@ -22,8 +22,6 @@ local Settings = {
     JumpLandingTime = 0.24,
     JumpMinLandingAirTime = 0.09,
     TurnSpeed = 10.0,
-    StepHeight = 0.35,        -- m, 걸으며 넘는 턱 높이
-    WalkableFloorAngle = 45,  -- 도, 걸을 수 있는 최대 경사
     CameraDistance = 4.0,
     CameraHeight = 0.5,
     AimDistance = 2.0,
@@ -506,11 +504,11 @@ local function SetupMovement()
             JumpZVelocity = Settings.JumpSpeed,
             GravityScale = Settings.Gravity / 9.81,
             AirControl = 0.35,
-            MaxStepHeight = Settings.StepHeight,
-            WalkableFloorAngle = Settings.WalkableFloorAngle,
             -- 몸 방향은 조준·Alt 자유 시점 규칙이 있어 스크립트(ApplyFacing)가 정합니다.
             OrientRotationToMovement = false,
         }))
+        -- 턱 높이와 경사는 NPC와 같은 값을 씁니다(GameMode.lua Config.CharacterMovement).
+        assert(Movement:ConfigureCharacterMovement(Config.CharacterMovement))
     end
 end
 
