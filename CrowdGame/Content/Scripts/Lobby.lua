@@ -251,7 +251,7 @@ local function Draw(HoverTarget, HoverStep)
     Img("Dim", nil, {Stretch = true, Z = -10, Color = {0.05, 0.04, 0.03, 0.35}})
     Txt("TitleShadow", "CROWD HIDE & SEEK", {X = 3, Y = -383, Size = 64, Width = 1200, Height = 90, Color = {0, 0, 0, 0.6}, Z = 1})
     Txt("Title", "CROWD HIDE & SEEK", {Y = -386, Size = 64, Width = 1200, Height = 90, Color = Gold, Z = 2})
-    Txt("Subtitle", "게임 설정 · 저장 후 출발대에서 시작하세요", {Y = -320, Size = 24, Width = 900, Color = Cream, Z = 2})
+    Txt("Subtitle", "게임 설정 / 저장 후 출발대에서 시작하세요", {Y = -320, Size = 24, Width = 900, Color = Cream, Z = 2})
 
     Panel("Panel", 0, -40, 780, 440, 0)
 
@@ -279,7 +279,7 @@ local function Draw(HoverTarget, HoverStep)
     Txt("StartText", "저장하고 닫기", {X = StartButton.X, Y = StartButton.Y, Width = StartButton.W, Size = 32, Z = 4,
         Color = StartHot and Gold or Cream})
 
-    Txt("Help", IsClient and not LobbyPad and "W/S 항목 선택   A/D 값 변경   E 저장 후 닫기" or LobbyPad and ("방향키 / 왼쪽 스틱 항목·값 변경   " .. LobbyConfirmLabel() .. " / " .. LobbyInteractLabel() .. " 저장 후 닫기") or "W/S 항목 선택   A/D 값 변경   Enter / E / Esc 저장 후 닫기",
+    Txt("Help", IsClient and not LobbyPad and "W/S 항목 선택   A/D 값 변경   E 저장 후 닫기" or LobbyPad and ("방향키 / 왼쪽 스틱 항목/값 변경   " .. LobbyConfirmLabel() .. " / " .. LobbyInteractLabel() .. " 저장 후 닫기") or "W/S 항목 선택   A/D 값 변경   Enter / E / Esc 저장 후 닫기",
         {AnchorY = 1, Y = -46, Width = 1400, Size = 20, Color = Dim, Z = 2})
 
     if not LobbyPad or PointerVisible then
@@ -436,8 +436,8 @@ function Tick(DeltaTime)
             {AnchorY = 0, Y = 95, Width = 1400, Size = 23, Color = Cream, Z = 10})
         local PS = LobbyPad and LobbyPad.Type == "PlayStation"
         local Nintendo = LobbyPad and LobbyPad.Type == "Nintendo"
-        local PadHelp = "왼쪽 스틱 이동 · 오른쪽 스틱 시점 · " .. (PS and "R1" or Nintendo and "R" or "RB") .. " 달리기 · " .. LobbyConfirmLabel() .. " 점프 · "
-            .. (PS and "L2 조준 + R2 사격" or Nintendo and "ZL 조준 + ZR 사격" or "LT 조준 + RT 사격") .. " · " .. LobbyInteractLabel() .. " 상호작용"
+        local PadHelp = "왼쪽 스틱 이동 / 오른쪽 스틱 시점 / " .. (PS and "R1" or Nintendo and "R" or "RB") .. " 달리기 / " .. LobbyConfirmLabel() .. " 점프 / "
+            .. (PS and "L2 조준 + R2 사격" or Nintendo and "ZL 조준 + ZR 사격" or "LT 조준 + RT 사격") .. " / " .. LobbyInteractLabel() .. " 상호작용"
         Txt("LobbyHelp", LobbyPad and PadHelp or "WASD 걷기   Shift 달리기   Space 점프   좌클릭 발차기   우클릭 조준 + 좌클릭 사격 (무제한)   E 상호작용",
             {AnchorY = 1, Y = -45, Width = 1700, Size = 22, Color = Cream, Z = 10})
         local Station = NearestStation()
