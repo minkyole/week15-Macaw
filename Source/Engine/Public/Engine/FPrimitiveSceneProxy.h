@@ -13,6 +13,7 @@
 #include "Core/Math/FMatrix.h"
 #include "Core/Math/FBox.h"
 #include "Engine/EPrimitiveType.h"
+#include "Engine/EComponentMobility.h"
 #include "Engine/EVertexFactoryType.h"
 #include "Engine/FDrawText.h"
 #include "Engine/FDrawSprite.h"
@@ -103,6 +104,7 @@ namespace Engine {
         bool mCastShadow{true};
 
         bool mCastFarShadow{};
+        Engine::EComponentMobility mMobility{Engine::EComponentMobility::Movable};
 
         /**
          * @brief 프리미티브의 그림자 수신 여부입니다.

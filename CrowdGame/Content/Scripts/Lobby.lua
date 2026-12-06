@@ -10,6 +10,7 @@ local Options = {
         {Value = "Maps/Village120.masset", Text = "마을 (작게)"},
         {Value = "Maps/Village160.masset", Text = "마을 (보통)"},
         {Value = "Maps/VillageFull.masset", Text = "마을 (전체)"},
+        {Value = "Maps/WesternDesertTown.masset", Text = "서부 마을"},
     }},
     {Key = "NpcCount", Label = "NPC 수", Default = 5, Values = {}},
     {Key = "TimeLimit", Label = "시간 제한", Default = 8, Values = {}},

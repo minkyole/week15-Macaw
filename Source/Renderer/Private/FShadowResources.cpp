@@ -11,6 +11,7 @@
 #include "FMeshPass.h"
 #include "FScene.h"
 #include "FScenePrimitive.h"
+#include "Engine/FStaticLightmap.h"
 #include "FViewVisibility.h"
 #include "FLandscapeViewLods.h"
 #include "CoreUObject/Reflection/NewObject.h"
@@ -465,15 +466,16 @@ namespace Renderer {
             mSplitStaticCasters = StaticCasters >= MinimumStaticCasters;
         }
 
-        const auto& Primitives{Scene.GetPrimitives()};
+        const auto Primitives{Scene.GetPrimitiveVisibilityData()};
+
         if (Visibility != nullptr && !Visibility->Matches(Family.mView.mViewProjection)) {
             Visibility = nullptr;
         }
 
         const Renderer::FViewFrustum Frustum{Family.mView.mViewProjection};
         const auto IsReceiverInView{[&](Index_t Index) {
-            const Engine::FPrimitiveSceneProxy& Proxy{*Primitives[Index].mProxy};
-            return !Proxy.mSprite.has_value() && !Proxy.mText.has_value() && Proxy.mReceiveShadow && (Visibility != nullptr ? Visibility->IsInFrustum(Index) : Frustum.Intersects(Proxy.mBounds));
+            const auto& Primitive{Primitives[Index]};
+            return Primitive.ReceivesShadow() && (Visibility != nullptr ? Visibility->IsInFrustum(Index) : Frustum.Intersects(Primitive.GetBounds()));
         }};
 
         // 방향광은 뷰에 수신자와 캐스터가 하나씩만 있으면 되므로, 경계 배열은 지역광이 처음 물을 때만 모읍니다.
@@ -491,11 +493,6 @@ namespace Renderer {
             return *HasReceiverInView;
         }};
 
-        // 영향 판정의 캐스터는 깊이 패스와 달리 파티클도 포함합니다(FScene::IsShadowCaster와 같은 조건).
-        const auto IsBoundsCaster{[](const Engine::FPrimitiveSceneProxy& Proxy) {
-            return Proxy.mCastShadow && !Proxy.mSprite.has_value() && !Proxy.mText.has_value();
-        }};
-
         bool BoundsCollected{};
         const auto CollectBounds{[&] {
             if (BoundsCollected) {
@@ -506,11 +503,13 @@ namespace Renderer {
 
             // 움직이지 않는 캐스터의 경계는 배치가 바뀔 때만 다시 모으고, 움직이는 캐스터만 매 프레임 그 목록에서 모읍니다.
             if (const Core::FRevision Layout{Scene.GetStaticCasterLayoutRevision()}; !(mStaticCasterBoundsLayout == Layout)) {
+                const auto& ScenePrimitives{Scene.GetPrimitives()};
                 mStaticCasterBounds.clear();
 
-                for (const Renderer::FScenePrimitive& Primitive : Primitives) {
-                    if (IsBoundsCaster(*Primitive.mProxy) && !Renderer::FScene::IsMovableCaster(Primitive)) {
-                        mStaticCasterBounds.push_back(Primitive.mProxy->mBounds);
+                // 영향 판정의 캐스터는 깊이 패스와 달리 파티클도 포함합니다(FScene::IsShadowCaster와 같은 조건).
+                for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+                    if (Primitives[Index].CastsShadow() && !Renderer::FScene::IsMovableCaster(ScenePrimitives[Index])) {
+                        mStaticCasterBounds.push_back(Primitives[Index].GetBounds());
                     }
                 }
 
@@ -518,8 +517,8 @@ namespace Renderer {
             }
 
             for (const Index_t Index : Scene.GetMovableCasters()) {
-                if (IsBoundsCaster(*Primitives[Index].mProxy)) {
-                    MovableCasterBounds.push_back(Primitives[Index].mProxy->mBounds);
+                if (Primitives[Index].CastsShadow()) {
+                    MovableCasterBounds.push_back(Primitives[Index].GetBounds());
                 }
             }
 
@@ -527,13 +526,13 @@ namespace Renderer {
             if (Visibility != nullptr) {
                 for (const Index_t Index : Visibility->GetInFrustumPrimitives()) {
                     if (IsReceiverInView(Index)) {
-                        ReceiverBounds.push_back(Primitives[Index].mProxy->mBounds);
+                        ReceiverBounds.push_back(Primitives[Index].GetBounds());
                     }
                 }
             } else {
                 for (Index_t Index{}; Index < Primitives.size(); ++Index) {
                     if (IsReceiverInView(Index)) {
-                        ReceiverBounds.push_back(Primitives[Index].mProxy->mBounds);
+                        ReceiverBounds.push_back(Primitives[Index].GetBounds());
                     }
                 }
             }
@@ -563,6 +562,24 @@ namespace Renderer {
                 continue;
             }
 
+            const bool Directional{Light.mType == Engine::ELightType::Directional};
+            const Engine::FStaticLightmap* Lightmap{Directional ? Scene.GetStaticLightmap() : nullptr};
+            const bool BakedLocal{Scene.GetStaticLocalShadowIndex(Light) != 0};
+            const bool DynamicCastersOnly{BakedLocal || (Light.mMobility == Engine::EComponentMobility::Stationary && Lightmap != nullptr && Lightmap->MatchesLight(Light))};
+            if (DynamicCastersOnly) {
+                const auto& DynamicCasters{Scene.GetDynamicDirectionalCasters()};
+                if (Directional) {
+                    mCascadeCache.clear();
+                }
+                const bool HasCaster{Directional ? !DynamicCasters.empty() : std::ranges::any_of(DynamicCasters, [&](Index_t Index) {
+                    return IntersectsSphere(Primitives[Index].GetBounds(), Light.mPosition, Light.mAttenuationRadius.GetBase());
+                })};
+                if (!HasCaster) {
+                    ++Stats.mShadowSkippedLights;
+                    continue;
+                }
+            }
+
             if (mSettings.mSkipUnseenLights) {
                 bool Affects{};
 
@@ -580,7 +597,7 @@ namespace Renderer {
                 }
             }
 
-            const bool Directional{Light.mType == Engine::ELightType::Directional};
+            const bool CubeShadow{Light.mType == Engine::ELightType::Point || Light.mType == Engine::ELightType::Rect};
             const Engine::FSceneView& View{Family.mView};
             const float ProjectionDepth{View.mProjection(2, 2)};
             const float CameraNear{-View.mProjection(3, 2) / ProjectionDepth};
@@ -592,7 +609,7 @@ namespace Renderer {
             const float FarShadowStart{NearCount > 0 ? NearShadowEnd : std::max(CameraNear, NearShadowEnd)};
             const float FarShadowEnd{std::min(CameraFar, Light.mFarShadowDistance.GetBase())};
             const Uint32 FarCount{Directional && FarShadowEnd > FarShadowStart + MinimumCascadeSpan ? std::min(4u, Light.mFarShadowCascadeCount) : 0u};
-            const Uint32 Count{Directional ? NearCount + FarCount : Light.mType == Engine::ELightType::Point ? 6u : 1u};
+            const Uint32 Count{Directional ? NearCount + FarCount : CubeShadow ? 6u : 1u};
             if (Count == 0) {
                 continue;
             }
@@ -656,6 +673,7 @@ namespace Renderer {
                 Map.mInverseAtlasSize = 1.0f / AtlasSize;
 
                 FTileDepth Tile{Block, BiasPreset, SlopeBiasPreset};
+                Tile.mDynamicCastersOnly = DynamicCastersOnly;
 
                 if (Directional) {
                     const bool FarCascade{Face >= NearCount};
@@ -675,16 +693,15 @@ namespace Renderer {
                     SetupDirectionalCascade(View, Light, mSettings, SplitNear, std::max(SplitNear + MinimumCascadeSpan, ProjectionFar), Resolution, FarCascade, Map, Tile.mDirectionalCull.emplace(), Tile.mDepthConstants);
                     Map.mCascade = {SplitNear, ProjectionFar, SplitFar, FadeStart};
 
-                    if (mCascadeCache.size() <= Face) {
-                        mCascadeCache.resize(Face + 1);
-                    }
-
                     // 0번 외 캐스케이드는 정적 캐스터 깊이를 따로 캐시하고 움직이는 캐스터는 매 프레임 그 위에 그립니다.
                     // 쉬는 차례이고 정적 캐스터·깊이 상수가 같으며 지금 카메라 구간이 예전 투영 안에 있으면 예전 행렬을 그대로 써서 정적 깊이를 다시 그리지 않습니다.
                     // 캐스케이드 거리(mCascade)는 지금 카메라 기준 값을 그대로 써서 어느 캐스케이드를 고를지는 매 프레임 정확하게 둡니다.
-                    Tile.mSplitCasters = mSplitStaticCasters && Face > 0;
+                    Tile.mSplitCasters = !DynamicCastersOnly && mSplitStaticCasters && Face > 0;
 
                     if (Tile.mSplitCasters) {
+                        if (mCascadeCache.size() <= Face) {
+                            mCascadeCache.resize(Face + 1);
+                        }
                         const FCascadeCache& Cached{mCascadeCache[Face]};
 
                         if (!IsCascadeDue(Face, mFrameNumber) && Cached.mValid && Cached.mLightId == Light.mId && Cached.mDepth != nullptr && Cached.mDepth->GetSizeX() == Block.mSize && Cached.mDepthConstants == Tile.mDepthConstants && Cached.mStaticCasters == mStaticCasterRevision && CascadeCovers(Cached.mViewProjection, View, SplitNear, ProjectionFar, Resolution)) {
@@ -694,9 +711,9 @@ namespace Renderer {
                     }
                 } else {
                     const Core::TStaticArray<FVector, 6> Directions{{{1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}}};
-                    const FVector Direction{Light.mType == Engine::ELightType::Point ? Directions[Face] : Light.mDirection};
+                    const FVector Direction{CubeShadow ? Directions[Face] : Light.mDirection};
                     const Core::FLength NearPlane{std::min(0.05_m, Light.mAttenuationRadius * 0.01f)};
-                    const Core::FAngle FieldOfView{Light.mType == Engine::ELightType::Point ? 90_deg : std::clamp(Light.mOuterConeAngle * 2.0f, 1_deg, 179_deg)};
+                    const Core::FAngle FieldOfView{CubeShadow ? 90_deg : std::clamp(Light.mOuterConeAngle * 2.0f, 1_deg, 179_deg)};
 
                     Map.mViewProjection = FMatrix::LookTo(Light.mPosition, Direction, LightUp(Direction)) * FMatrix::Perspective(FieldOfView, 1.0f, NearPlane, Light.mAttenuationRadius);
                     Tile.mLightPosition = Light.mPosition;
@@ -773,6 +790,7 @@ namespace Renderer {
         Stats.mDirectionalLights = 0;
         Stats.mPointLights = 0;
         Stats.mSpotLights = 0;
+        Stats.mRectLights = 0;
         Stats.mShadowMaps = 0;
         Stats.mShadowDrawCalls = 0;
         Stats.mShadowAllocatedBytes = 0;
@@ -786,6 +804,7 @@ namespace Renderer {
                 Stats.mDirectionalLights += Light.mType == Engine::ELightType::Directional;
                 Stats.mPointLights += Light.mType == Engine::ELightType::Point;
                 Stats.mSpotLights += Light.mType == Engine::ELightType::Spot;
+                Stats.mRectLights += Light.mType == Engine::ELightType::Rect;
             }
         }
 
@@ -823,6 +842,74 @@ namespace Renderer {
         return true;
     }
 
+    void Renderer::FShadowResources::BuildStaticCasterCells(const Renderer::FScene& Scene, Core::FRevision Layout) {
+        constexpr float CellSize{(16.0_m).GetBase()};
+        const auto& Primitives{Scene.GetPrimitives()};
+        Core::TMap<Uint64, Index_t> CellsByLocation{};
+        mStaticCasterCells.clear();
+
+        for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+            const Renderer::FScenePrimitive& Primitive{Primitives[Index]};
+
+            if (!Renderer::FScene::IsShadowDepthCaster(Primitive) || Renderer::FScene::IsMovableCaster(Primitive)) {
+                continue;
+            }
+
+            const FBox& Bounds{Primitive.mProxy->mBounds};
+            const Uint32 X{std::bit_cast<Uint32>(std::floor(std::midpoint(Bounds.mMinimum.x, Bounds.mMaximum.x) / CellSize))};
+            const Uint32 Y{std::bit_cast<Uint32>(std::floor(std::midpoint(Bounds.mMinimum.y, Bounds.mMaximum.y) / CellSize))};
+            const Uint64 Key{(static_cast<Uint64>(X) << 32) | Y};
+            const auto [Position, Inserted]{CellsByLocation.try_emplace(Key, mStaticCasterCells.size())};
+
+            if (Inserted) {
+                mStaticCasterCells.emplace_back().mBounds = Bounds;
+            } else {
+                FBox& CellBounds{mStaticCasterCells[Position->second].mBounds};
+                CellBounds.mMinimum = CellBounds.mMinimum.Min(Bounds.mMinimum);
+                CellBounds.mMaximum = CellBounds.mMaximum.Max(Bounds.mMaximum);
+            }
+
+            mStaticCasterCells[Position->second].mIndices.push_back(Index);
+        }
+
+        mStaticCellLayout = Layout;
+    }
+
+    void Renderer::FShadowResources::CollectStaticCasters(const Renderer::FScene& Scene, Core::FRevision Layout, const FVector& Center, float Radius, Core::TArray<Index_t>& Candidates) {
+        const auto& Primitives{Scene.GetPrimitives()};
+        Candidates.clear();
+
+        if (mTiles.front().mLightId == mTiles.back().mLightId || Primitives.size() < 256) {
+            for (Index_t Index{}; Index < Primitives.size(); ++Index) {
+                const Renderer::FScenePrimitive& Primitive{Primitives[Index]};
+
+                if (Renderer::FScene::IsShadowDepthCaster(Primitive) && !Renderer::FScene::IsMovableCaster(Primitive) && IntersectsSphere(Primitive.mProxy->mBounds, Center, Radius)) {
+                    Candidates.push_back(Index);
+                }
+            }
+
+            return;
+        }
+
+        if (mStaticCellLayout != Layout) {
+            BuildStaticCasterCells(Scene, Layout);
+        }
+
+        for (const FStaticCasterCell& Cell : mStaticCasterCells) {
+            if (!IntersectsSphere(Cell.mBounds, Center, Radius)) {
+                continue;
+            }
+
+            for (const Index_t Index : Cell.mIndices) {
+                if (IntersectsSphere(Primitives[Index].mProxy->mBounds, Center, Radius)) {
+                    Candidates.push_back(Index);
+                }
+            }
+        }
+
+        std::sort(Candidates.begin(), Candidates.end());
+    }
+
     void Renderer::FShadowResources::UpdateCasterSignatures(const Renderer::FScene& Scene) {
         static Core::FStat Rebuilds{"shadow", "Caster hash rebuilt lights"};
         static Core::FStat StaticRebuilds{"shadow", "Static caster candidates rebuilt lights"};
@@ -855,9 +942,13 @@ namespace Renderer {
             FLightCasters& Casters{mLightCasters[mTiles[First].mLightId]};
             Casters.mLastFrame = mFrameNumber;
 
+            const bool DynamicCastersOnly{mTileDepths[First].mDynamicCastersOnly};
             const bool SphereChanged{!(Casters.mCenter == Center) || Casters.mRadius != Radius};
 
-            if (Casters.mLandscapeLayout != LandscapeLayout || SphereChanged) {
+            if (DynamicCastersOnly) {
+                Casters.mLandscape.clear();
+                Casters.mLandscapeLayout = {};
+            } else if (Casters.mLandscapeLayout != LandscapeLayout || SphereChanged) {
                 Casters.mLandscape.clear();
 
                 for (const Index_t Index : Scene.GetLandscapePrimitives()) {
@@ -869,18 +960,9 @@ namespace Renderer {
                 Casters.mLandscapeLayout = LandscapeLayout;
             }
 
-            if (Casters.mStaticLayout != StaticLayout || SphereChanged) {
+            if (!DynamicCastersOnly && (Casters.mStaticLayout != StaticLayout || SphereChanged)) {
                 StaticRebuilds.Add();
-                Casters.mStatic.clear();
-
-                for (Index_t Index{}; Index < Primitives.size(); ++Index) {
-                    const Renderer::FScenePrimitive& Primitive{Primitives[Index]};
-
-                    if (Renderer::FScene::IsShadowDepthCaster(Primitive) && !Renderer::FScene::IsMovableCaster(Primitive) && IntersectsSphere(Primitive.mProxy->mBounds, Center, Radius)) {
-                        Casters.mStatic.push_back(Index);
-                    }
-                }
-
+                CollectStaticCasters(Scene, StaticLayout, Center, Radius, Casters.mStatic);
                 Casters.mStaticLayout = StaticLayout;
                 Casters.mCenter = Center;
                 Casters.mRadius = Radius;
@@ -888,23 +970,35 @@ namespace Renderer {
 
             MovableCandidates.clear();
 
-            for (const Index_t Index : MovableCasters) {
-                if (Renderer::FScene::IsShadowDepthCaster(Primitives[Index]) && IntersectsSphere(Primitives[Index].mProxy->mBounds, Center, Radius)) {
+            const std::span<const Index_t> DynamicCasters{DynamicCastersOnly ? std::span<const Index_t>{Scene.GetDynamicDirectionalCasters()} : MovableCasters};
+
+            for (const Index_t Index : DynamicCasters) {
+                const Renderer::FScenePrimitive& Primitive{Primitives[Index]};
+
+                if (Renderer::FScene::IsShadowDepthCaster(Primitive) && IntersectsSphere(Primitive.mProxy->mBounds, Center, Radius)) {
                     MovableCandidates.push_back(Index);
+
+                    if (DynamicCastersOnly && Primitive.mProxy->GetVertexFactoryType() == Engine::EVertexFactoryType::Landscape) {
+                        Casters.mLandscape.push_back(Index);
+                    }
                 }
             }
 
             // 세 목록 모두 오름차순이므로 합쳐도 장면 배열 순서가 유지되어, 장면 전체를 돌 때와 같은 순서로 드로 명령이 쌓입니다.
-            DynamicCandidates.resize(Casters.mLandscape.size() + MovableCandidates.size());
-            std::merge(Casters.mLandscape.begin(), Casters.mLandscape.end(), MovableCandidates.begin(), MovableCandidates.end(), DynamicCandidates.begin());
-            Casters.mAll.resize(Casters.mStatic.size() + DynamicCandidates.size());
-            std::merge(Casters.mStatic.begin(), Casters.mStatic.end(), DynamicCandidates.begin(), DynamicCandidates.end(), Casters.mAll.begin());
+            if (DynamicCastersOnly) {
+                Casters.mAll.assign(MovableCandidates.begin(), MovableCandidates.end());
+            } else {
+                DynamicCandidates.resize(Casters.mLandscape.size() + MovableCandidates.size());
+                std::merge(Casters.mLandscape.begin(), Casters.mLandscape.end(), MovableCandidates.begin(), MovableCandidates.end(), DynamicCandidates.begin());
+                Casters.mAll.resize(Casters.mStatic.size() + DynamicCandidates.size());
+                std::merge(Casters.mStatic.begin(), Casters.mStatic.end(), DynamicCandidates.begin(), DynamicCandidates.end(), Casters.mAll.begin());
+            }
 
             bool Reused{true};
 
             for (Index_t Index{First}; Index < End; ++Index) {
                 const auto Found{mCasterSignatures.find(MakeTileKey(Index))};
-                const bool Current{Found != mCasterSignatures.end() && Found->second.mSceneCasters == mCasterRevision && Found->second.mViewProjection == mMaps[Index].mViewProjection};
+                const bool Current{Found != mCasterSignatures.end() && Found->second.mSceneCasters == mCasterRevision && Found->second.mViewProjection == mMaps[Index].mViewProjection && Found->second.mDynamicCastersOnly == DynamicCastersOnly};
 
                 if (!Current) {
                     Reused = false;
@@ -945,7 +1039,7 @@ namespace Renderer {
 
                 const Uint64 Signature{MixBits(Sum + MixBits(Count + 1))};
                 mTileDepths[Index].mCasterSignature = Signature;
-                mCasterSignatures[MakeTileKey(Index)] = {mCasterRevision, ViewProjection, Signature};
+                mCasterSignatures[MakeTileKey(Index)] = {mCasterRevision, ViewProjection, Signature, DynamicCastersOnly};
             }
 
             First = End;
@@ -978,6 +1072,10 @@ namespace Renderer {
     const FDirectionalShadowCull* FShadowResources::GetDirectionalShadowCull(Index_t Index) const {
         const auto& Cull{mTileDepths[Index].mDirectionalCull};
         return Cull.has_value() ? &*Cull : nullptr;
+    }
+
+    bool FShadowResources::UsesDynamicCastersOnly(Index_t Index) const {
+        return mTileDepths[Index].mDynamicCastersOnly;
     }
 
     void FShadowResources::BindDepth(ID3D11DeviceContext* Context, Index_t Index) const {
@@ -1232,6 +1330,7 @@ namespace Renderer {
         ID3D11SamplerState* Sampler{mSampler.Get()};
 
         Context->PSSetSamplers(1, 1, &Sampler);
+        Context->VSSetSamplers(1, 1, &Sampler);
         mViewBuffer.Bind(Context, RenderCore::EShaderStage::Pixel, 4);
     }
 

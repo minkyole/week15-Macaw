@@ -83,6 +83,7 @@ namespace Engine {
          * @return 변환을 적용하면 true이며 유효하지 않은 변환이면 false입니다.
          */
         bool SetTransform(const FTransform& Transform) override;
+        bool SetMobility(Engine::EComponentMobility Mobility) override;
 
         /**
          * @brief 렌더 장면의 광원 등록과 아이콘 참조를 해제하고 컴포넌트를 등록 해제합니다.

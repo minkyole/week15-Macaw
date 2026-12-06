@@ -144,7 +144,7 @@ float4 PixelMain(float4 Pixel : SV_POSITION) : SV_TARGET {
     const bool ReceiveShadows = {HasGBufferFlag(Specular.w, GBufferReceiveShadowsFlag)};
     const float2 SpecularParameters = {float2(ViewMode == LambertView ? 0.0f : 1.0f, NormalData.w)};
     const float DirectionalShadow = {DirectionalShadowCount > 0 ? DirectionalShadowMask.Load(Texel) : -1.0f};
-    const FLighting Total = {AccumulatePixelLighting(Pixel.xy, Position, Normal, Ambient.rgb, SpecularParameters, ReceiveShadows, DirectionalShadow)};
+    const FLighting Total = {AccumulatePixelLighting(Pixel.xy, Position, Normal, Ambient, SpecularParameters, ReceiveShadows, DirectionalShadow, DecodeStaticVisibility(Specular.w))};
     const float3 Lit = {Color.rgb * Total.mDiffuse + Total.mSpecular * Specular.rgb + Emission.rgb + Total.mAmbient * Reflection.rgb};
 
     return float4(Lit, Color.a);

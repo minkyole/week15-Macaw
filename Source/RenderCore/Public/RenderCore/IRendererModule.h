@@ -233,13 +233,13 @@ namespace RenderCore {
         virtual void SetMeshLodEnabled(bool Enabled);
 
         /**
-         * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 빼는지 반환합니다.
+         * @brief HZB 가림 컬링을 사용하는지 반환합니다.
          * @return HZB 가림 컬링을 쓰면 true입니다.
          */
         virtual bool IsHzbOcclusionEnabled() const;
 
         /**
-         * @brief 앞 프레임 불투명 깊이로 만든 HZB로 가려진 프리미티브를 뺄지 정합니다.
+         * @brief HZB 가림 컬링을 설정합니다.
          * @param[in] Enabled 다음 뷰부터 적용할 사용 여부입니다.
          */
         virtual void SetHzbOcclusionEnabled(bool Enabled);

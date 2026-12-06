@@ -8,6 +8,7 @@
 
 #include "Core/ReflectionMacros.h"
 #include "Engine/Component/UActorComponent.h"
+#include "Engine/EComponentMobility.h"
 #include "Core/Math/FTransform.h"
 #include "USceneComponent.generated.h"
 
@@ -47,6 +48,9 @@ namespace Engine {
          * @return 조건을 만족하거나 작업이 성공하면 true, 그렇지 않으면 false입니다.
          */
         virtual bool SetTransform(const FTransform& Transform);
+
+        Engine::EComponentMobility GetMobility() const;
+        virtual bool SetMobility(Engine::EComponentMobility Mobility);
 
         /**
          * @brief 위치, 회전과 스케일이 적용된 월드 행렬을 반환합니다.
@@ -99,6 +103,9 @@ namespace Engine {
          */
         UPROPERTY(Edit, Serialize, Category = "Transform", Getter = GetTransform, Setter = SetTransform)
         FTransform mTransform{};
+
+        UPROPERTY(Edit, Serialize, Category = "Transform", Getter = GetMobility, Setter = SetMobility)
+        Engine::EComponentMobility mMobility{Engine::EComponentMobility::Movable};
 
         Engine::USceneComponent* mAttachParent{};
         Core::TArray<Engine::USceneComponent*> mAttachChildren{};

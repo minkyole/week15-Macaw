@@ -126,6 +126,7 @@ namespace Renderer {
              * @brief 이 캐스케이드를 정적 캐스터 깊이(캐시)와 움직이는 캐스터(매 프레임)로 나눠 그리는지 여부입니다.
              */
             bool mSplitCasters{};
+            bool mDynamicCastersOnly{};
 
             /**
              * @brief 쉬는 차례라서 정적 캐스터 깊이를 예전 행렬 그대로 다시 쓰는지 여부입니다. 이때 움직이는 캐스터도 예전 행렬로 그립니다.
@@ -156,6 +157,7 @@ namespace Renderer {
             Core::FRevision mSceneCasters{};
             FMatrix mViewProjection{};
             Uint64 mSignature{};
+            bool mDynamicCastersOnly{};
         };
 
         /**
@@ -172,6 +174,14 @@ namespace Renderer {
             Core::TArray<Index_t> mLandscape{}; ///< 구와 겹치는 지형 캐스터의 장면 배열 위치이며, 타일의 지형 LOD 서명을 만들 때 씁니다.
             Core::TArray<Index_t> mAll{}; ///< 이번 프레임의 정적·움직이는 후보를 합쳐 오름차순으로 정렬한 위치입니다.
             Uint64 mLastFrame{}; ///< 마지막으로 쓴 mFrameNumber이며 오래 쓰지 않은 광원을 지울 때 봅니다.
+        };
+
+        struct FStaticCasterCell {
+        private:
+            friend class FShadowResources;
+
+            FBox mBounds{};
+            Core::TArray<Index_t> mIndices{};
         };
 
     public:
@@ -287,6 +297,7 @@ namespace Renderer {
         void UpdatePreview(ID3D11DeviceContext* Context);
 
         const FDirectionalShadowCull* GetDirectionalShadowCull(Index_t Index) const;
+        bool UsesDynamicCastersOnly(Index_t Index) const;
         void BindDepth(ID3D11DeviceContext* Context, Index_t Index) const;
 
         /**
@@ -357,6 +368,9 @@ namespace Renderer {
          *          해시는 장면 전체가 아니라 후보만 훑습니다.
          */
         void UpdateCasterSignatures(const Renderer::FScene& Scene);
+
+        void BuildStaticCasterCells(const Renderer::FScene& Scene, Core::FRevision Layout);
+        void CollectStaticCasters(const Renderer::FScene& Scene, Core::FRevision Layout, const FVector& Center, float Radius, Core::TArray<Index_t>& Candidates);
 
         static bool AffectsView(const Engine::FLightSceneProxy& Light, std::span<const FBox> Receivers, std::span<const FBox> StaticCasters, std::span<const FBox> MovableCasters);
 
@@ -432,6 +446,9 @@ namespace Renderer {
          * @brief 점·스포트 광원별 캐스터 후보입니다.
          */
         Core::TMap<Core::FGuid, FLightCasters, Core::FGuidHash> mLightCasters{};
+
+        Core::TArray<FStaticCasterCell> mStaticCasterCells{};
+        Core::FRevision mStaticCellLayout{};
 
         /**
          * @brief 움직이지 않는 그림자 캐스터의 경계이며, 지역광이 화면에 영향을 주는지 판정할 때 씁니다.

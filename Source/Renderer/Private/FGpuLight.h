@@ -40,6 +40,9 @@ namespace Renderer {
          * @brief 광원에 대응하는 그림자 인덱스·설정입니다.
          */
         FVector4 mShadowInfo{};
+
+        FVector4 mRectRightAndHalfWidth{};
+        FVector4 mRectHalfHeightBarnAndSpecular{};
     };
 
 }

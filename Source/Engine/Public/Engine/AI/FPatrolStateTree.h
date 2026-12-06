@@ -37,6 +37,8 @@ namespace Engine {
         const FStateTreeDebugState& GetDebugState() const;
         const FStateTreeDefinition* GetDefinition() const;
         bool SetBoolean(Uint32 Key, bool Value);
+        bool SetVector(Uint32 Key, const FVector& Value);
+        bool GetBoolean(Uint32 Key) const;
 
     private:
         enum class ETaskResult { Running, Succeeded, Failed };
