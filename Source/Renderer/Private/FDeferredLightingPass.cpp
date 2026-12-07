@@ -20,24 +20,26 @@ namespace Renderer {
         return mConstants.Create(Device, Error);
     }
 
-    bool Renderer::FDeferredLightingPass::CreateShaders(ID3D11Device* Device, std::span<const Uint8> VertexCode, std::span<const Uint8> PixelCode, std::span<const Uint8> DirectionalProjectionCode) {
+    bool Renderer::FDeferredLightingPass::CreateShaders(ID3D11Device* Device, std::span<const Uint8> VertexCode, std::span<const Uint8> PixelCode, std::span<const Uint8> DirectionalProjectionCode, std::span<const Uint8> AmbientOcclusionCode) {
         Microsoft::WRL::ComPtr<ID3D11VertexShader> Vertex{};
         Microsoft::WRL::ComPtr<ID3D11PixelShader> Pixel{};
         Microsoft::WRL::ComPtr<ID3D11PixelShader> DirectionalProjection{};
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> AmbientOcclusion{};
 
-        if (FAILED(Device->CreateVertexShader(VertexCode.data(), VertexCode.size(), nullptr, Vertex.GetAddressOf())) || FAILED(Device->CreatePixelShader(PixelCode.data(), PixelCode.size(), nullptr, Pixel.GetAddressOf())) || FAILED(Device->CreatePixelShader(DirectionalProjectionCode.data(), DirectionalProjectionCode.size(), nullptr, DirectionalProjection.GetAddressOf()))) {
+        if (FAILED(Device->CreateVertexShader(VertexCode.data(), VertexCode.size(), nullptr, Vertex.GetAddressOf())) || FAILED(Device->CreatePixelShader(PixelCode.data(), PixelCode.size(), nullptr, Pixel.GetAddressOf())) || FAILED(Device->CreatePixelShader(DirectionalProjectionCode.data(), DirectionalProjectionCode.size(), nullptr, DirectionalProjection.GetAddressOf())) || FAILED(Device->CreatePixelShader(AmbientOcclusionCode.data(), AmbientOcclusionCode.size(), nullptr, AmbientOcclusion.GetAddressOf()))) {
             return false;
         }
 
         mVertexShader = std::move(Vertex);
         mPixelShader = std::move(Pixel);
         mDirectionalProjectionShader = std::move(DirectionalProjection);
+        mAmbientOcclusionShader = std::move(AmbientOcclusion);
 
         return true;
     }
 
-    bool FDeferredLightingPass::ResizeDirectionalMask(ID3D11DeviceContext* Context, Uint32 Width, Uint32 Height) {
-        if (mDirectionalMaskResource != nullptr && mDirectionalMaskWidth == Width && mDirectionalMaskHeight == Height) {
+    bool FDeferredLightingPass::ResizeScreenMask(ID3D11DeviceContext* Context, FScreenMask& Mask, Uint32 Width, Uint32 Height, DXGI_FORMAT Format) {
+        if (Mask.mResource != nullptr && Mask.mWidth == Width && Mask.mHeight == Height) {
             return true;
         }
 
@@ -49,21 +51,20 @@ namespace Renderer {
         Description.Height = Height;
         Description.MipLevels = 1;
         Description.ArraySize = 1;
-        Description.Format = DXGI_FORMAT_R8_UNORM;
+        Description.Format = Format;
         Description.SampleDesc.Count = 1;
         Description.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-        Microsoft::WRL::ComPtr<ID3D11Texture2D> Mask{};
-        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> Target{};
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> Resource{};
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> Texture{};
+        FScreenMask Resized{};
 
-        if (FAILED(Device->CreateTexture2D(&Description, nullptr, Mask.GetAddressOf())) || FAILED(Device->CreateRenderTargetView(Mask.Get(), nullptr, Target.GetAddressOf())) || FAILED(Device->CreateShaderResourceView(Mask.Get(), nullptr, Resource.GetAddressOf()))) {
+        if (FAILED(Device->CreateTexture2D(&Description, nullptr, Texture.GetAddressOf())) || FAILED(Device->CreateRenderTargetView(Texture.Get(), nullptr, Resized.mTarget.GetAddressOf())) || FAILED(Device->CreateShaderResourceView(Texture.Get(), nullptr, Resized.mResource.GetAddressOf()))) {
             return false;
         }
 
-        mDirectionalMaskTarget = std::move(Target);
-        mDirectionalMaskResource = std::move(Resource);
-        mDirectionalMaskWidth = Width;
-        mDirectionalMaskHeight = Height;
+        Resized.mWidth = Width;
+        Resized.mHeight = Height;
+        Mask = std::move(Resized);
+
         return true;
     }
 
@@ -80,9 +81,24 @@ namespace Renderer {
 
         Constants.mViewOrigin = {Family.mView.mLocation, 0.0f};
         const Engine::EViewMode Mode{Family.mViewMode == Engine::EViewMode::Wireframe ? Engine::EViewMode::Unlit : Family.mViewMode};
-        Constants.mInverseSize = {1.0f / static_cast<float>(Target.GetWidth()), 1.0f / static_cast<float>(Target.GetHeight())};
+        const Uint32 Width{Target.GetWidth()};
+        const Uint32 Height{Target.GetHeight()};
+        Constants.mInverseSize = {1.0f / static_cast<float>(Width), 1.0f / static_cast<float>(Height)};
         Constants.mViewMode = static_cast<Uint32>(Mode);
-        const bool ProjectDirectional{Shadows != nullptr && Shadows->GetDirectionalShadowCount() > 0 && ResizeDirectionalMask(Context, Target.GetWidth(), Target.GetHeight())};
+
+        const bool VisualizeAmbientOcclusion{Mode == Engine::EViewMode::AmbientOcclusion};
+        const bool Lit{Mode == Engine::EViewMode::Lit_Phong || Mode == Engine::EViewMode::Lit_Lambert || Mode == Engine::EViewMode::Lit_Gouraud};
+        const bool ComputeAmbientOcclusion{Family.mShowFlags.mPrimitives && (VisualizeAmbientOcclusion || (Lit && Family.mShowFlags.mAmbientOcclusion)) && ResizeScreenMask(Context, mAmbientOcclusionMask, (Width + 1u) / 2u, (Height + 1u) / 2u, DXGI_FORMAT_R32G32_UINT)};
+
+        if (ComputeAmbientOcclusion) {
+            const FMatrix& Projection{Family.mView.mProjection};
+            Constants.mCameraRelativeView = CameraRelativeView;
+            Constants.mProjectionDepth = {Projection(2, 2), Projection(3, 2), Projection(2, 3), Projection(3, 3)};
+            Constants.mAmbientOcclusionProjection = {Projection(0, 0), Projection(1, 1), 1.0f, 0.0f};
+        }
+
+        const bool ProjectDirectional{!VisualizeAmbientOcclusion && Shadows != nullptr && Shadows->GetDirectionalShadowCount() > 0 && ResizeScreenMask(Context, mDirectionalMask, Width, Height, DXGI_FORMAT_R8_UNORM)};
+
         if (ProjectDirectional) {
             Constants.mDirectionalShadowCount = Shadows->GetDirectionalShadowCount();
             Constants.mDirectionalShadowStart = Shadows->GetDirectionalShadowStart();
@@ -106,38 +122,49 @@ namespace Renderer {
         Context->OMSetRenderTargets(1, &Output.mColor, nullptr);
         Context->OMSetDepthStencilState(nullptr, 0);
         Context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
-        Context->RSSetViewports(1, &Output.mViewport);
         Context->RSSetState(Rasterizer);
         Context->IASetInputLayout(nullptr);
         Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         Context->VSSetShader(mVertexShader.Get(), nullptr, 0);
         Context->PSSetShaderResources(ResourceSlot, static_cast<UINT>(Resources.size()), Resources.data());
 
-        constexpr UINT DirectionalMaskSlot{19};
-        ID3D11ShaderResourceView* MaskResource{};
+        Uint32 DrawCalls{1};
+        Core::TStaticArray<ID3D11ShaderResourceView*, 2> ScreenMasks{};
+
         if (ProjectDirectional) {
-            ID3D11RenderTargetView* MaskTarget{mDirectionalMaskTarget.Get()};
+            ID3D11RenderTargetView* MaskTarget{mDirectionalMask.mTarget.Get()};
+            Context->RSSetViewports(1, &Output.mViewport);
             Context->OMSetRenderTargets(1, &MaskTarget, nullptr);
             Context->PSSetShader(mDirectionalProjectionShader.Get(), nullptr, 0);
             Context->Draw(3, 0);
-            Context->OMSetRenderTargets(1, &Output.mColor, nullptr);
-
-            MaskResource = mDirectionalMaskResource.Get();
-            Context->PSSetShaderResources(DirectionalMaskSlot, 1, &MaskResource);
+            ScreenMasks[0] = mDirectionalMask.mResource.Get();
+            ++DrawCalls;
         }
 
+        if (ComputeAmbientOcclusion) {
+            const D3D11_VIEWPORT OcclusionViewport{0.0f, 0.0f, static_cast<float>(mAmbientOcclusionMask.mWidth), static_cast<float>(mAmbientOcclusionMask.mHeight), 0.0f, 1.0f};
+            ID3D11RenderTargetView* OcclusionTarget{mAmbientOcclusionMask.mTarget.Get()};
+            Context->RSSetViewports(1, &OcclusionViewport);
+            Context->OMSetRenderTargets(1, &OcclusionTarget, nullptr);
+            Context->PSSetShader(mAmbientOcclusionShader.Get(), nullptr, 0);
+            Context->Draw(3, 0);
+            ScreenMasks[1] = mAmbientOcclusionMask.mResource.Get();
+            ++DrawCalls;
+        }
+
+        constexpr UINT ScreenMaskSlot{19};
+        Context->OMSetRenderTargets(1, &Output.mColor, nullptr);
+        Context->RSSetViewports(1, &Output.mViewport);
+        Context->PSSetShaderResources(ScreenMaskSlot, static_cast<UINT>(ScreenMasks.size()), ScreenMasks.data());
         Context->PSSetShader(mPixelShader.Get(), nullptr, 0);
         Context->Draw(3, 0);
 
-        if (ProjectDirectional) {
-            MaskResource = nullptr;
-            Context->PSSetShaderResources(DirectionalMaskSlot, 1, &MaskResource);
-        }
-
+        ScreenMasks.fill(nullptr);
+        Context->PSSetShaderResources(ScreenMaskSlot, static_cast<UINT>(ScreenMasks.size()), ScreenMasks.data());
         Resources.fill(nullptr);
         Context->PSSetShaderResources(ResourceSlot, static_cast<UINT>(Resources.size()), Resources.data());
 
-        return ProjectDirectional ? 2 : 1;
+        return DrawCalls;
     }
 
 }

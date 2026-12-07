@@ -35,6 +35,7 @@
 #include "Core/Types.h"
 #include <d3d11.h>
 #include <imgui_internal.h>
+#include <imgui_stdlib.h>
 #include <algorithm>
 #include <span>
 
@@ -774,24 +775,21 @@ void FLevelEditorToolkit::FEditorShell::DrawPlayOptions() {
     ImGui::PopItemFlag();
 
     if (Options.mConnectToServer) {
-        const float ControlOffset{ImGui::GetCursorPosX() + ImGui::CalcTextSize("Server IP").x + ImGui::GetStyle().ItemSpacing.x};
-        const float ControlWidth{180.0f * mToolkit.mUIScale.GetScale()};
-        Core::TStaticArray<char, 64> ServerAddress{};
-        Options.mRemoteServerAddress.copy(ServerAddress.data(), ServerAddress.size() - 1);
+        const float ControlOffset{ImGui::GetCursorPosX() + ImGui::CalcTextSize("Server Address").x + ImGui::GetStyle().ItemSpacing.x};
+        const float ControlWidth{260.0f * mToolkit.mUIScale.GetScale()};
         int ServerPort{static_cast<int>(Options.mRemoteServerPort)};
         int ClientCount{static_cast<int>(Options.mRemoteClientCount)};
 
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Server IP");
+        ImGui::TextUnformatted("Server Address");
         ImGui::SameLine(ControlOffset);
         ImGui::SetNextItemWidth(ControlWidth);
-        if (ImGui::InputTextWithHint("##RemoteServerAddress", "192.168.0.20", ServerAddress.data(), ServerAddress.size())) {
-            Options.mRemoteServerAddress = ServerAddress.data();
+        if (ImGui::InputTextWithHint("##RemoteServerAddress", "tcp://host:port", &Options.mRemoteServerAddress)) {
             Changed = true;
         }
 
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Port");
+        ImGui::TextUnformatted("Default Port");
         ImGui::SameLine(ControlOffset);
         ImGui::SetNextItemWidth(ControlWidth);
         if (ImGui::InputInt("##RemoteServerPort", &ServerPort, 0)) {

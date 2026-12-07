@@ -5,7 +5,7 @@ local LastPhase, LastLoop
 local LastState, FailedFacilities = 0, {}
 local FailedUntil, LastFacilityId = {}, nil
 local Initialized, NextAttempt = false, 0
-local SpeechFacilityId, GunfightFacilityId
+local SpeechFacilityId, GunfightFacilityId, FixedSeatId
 local AngryLeft, AngryStarted = 0, false
 local GetUpLeft, GetUpStarted = 0, false
 local Idle = "Animations/ActionAdventure/idle.masset"
@@ -30,6 +30,7 @@ local function Initialize()
     Entry = Entry or Shared.Game.Find(Actor) or Shared.Game.Register(Actor, "NPC")
     Entry.WesternHome = Home
     Entry.WesternIndex = Town.ResidentIndices[Name]
+    Entry.Model = Town.ResidentModels and Town.ResidentModels[Name] or Entry.Model
     local Registered = false
     for _, Resident in ipairs(Town.Residents) do if Resident == Entry then Registered = true end end
     if not Registered then table.insert(Town.Residents, Entry) end
@@ -41,7 +42,10 @@ local function Initialize()
         SpeechFacilityId = Home
     elseif Home == "GunfightA" or Home == "GunfightB" then
         GunfightFacilityId = Home
-    else
+    elseif Town.FixedTerraceSeats and Town.FixedTerraceSeats[Home] then
+        FixedSeatId = Home
+    end
+    if not SpeechFacilityId and not GunfightFacilityId then
         Tree = Tree or assert(Actor:StartPatrolStateTree(
             Vector.new(0, 0, 0), Vector.new(0, 0, 0), Vector.new(0, 0, 0)))
         assert(Tree:StartResidentRoutine(), "Cannot start resident StateTree")
@@ -50,9 +54,10 @@ local function Initialize()
         if Movement then Movement:ConfigureCharacterMovement(Shared.Config.CharacterMovement) end
     end
     Entry.WesternTree = Tree
-    Entry.OnFacilityTaken = function()
+    Entry.OnWesternFacilityYieldAnimation = function(Animation, Loop)
+        FixedSeatId = nil
         ActionStarted = false
-        Play(Idle, true, nil, true)
+        Play(Animation, Loop, "YieldFacility")
     end
     Entry.OnMistakenShot = function()
         if AngryLeft > 0 then return end
@@ -91,7 +96,12 @@ local function Initialize()
         if Town.Social then Town.Social.CancelEntry(Entry, "피격") end
         if Tree then Tree:SetBlackboardBoolean(Town.Keys.Interrupted, true) end
     end
-    Play(Idle)
+    if FixedSeatId then
+        local Animation, Loop, Phase = Town.UpdateFixedSeatedResident(Entry, FixedSeatId)
+        if Animation then Play(Animation, Loop, Phase, true) end
+    else
+        Play(Idle)
+    end
     Initialized = true
     return true
 end
@@ -109,6 +119,7 @@ local function UpdateResident(DeltaTime)
         if Town and Town.Clock < NextAttempt then return end
         if not Initialize() then return end
     end
+    if Entry.WesternFacilityYield and Shared.Game.UpdateWesternFacilityYield(Entry, DeltaTime) then return end
     if Shared.Game.IsDown(Entry) then return end
     if GetUpLeft > 0 then
         GetUpLeft = math.max(0, GetUpLeft - DeltaTime)
@@ -127,6 +138,11 @@ local function UpdateResident(DeltaTime)
         AngryLeft = 0
         LastAnimation, LastPhase, LastLoop = nil, nil, nil
         if Tree then Tree:SetPatrolPaused(false) end
+    end
+    if FixedSeatId then
+        local Animation, Loop, Phase = Town.UpdateFixedSeatedResident(Entry, FixedSeatId)
+        if Animation then Play(Animation, Loop, Phase) end
+        return
     end
     if SpeechFacilityId then
         if Shared.Round.State ~= "Playing" or Town.Clock < NextAttempt then return end
@@ -194,9 +210,11 @@ local function UpdateResident(DeltaTime)
             local Specific = Entry.WesternEvent or Entry.WesternNext or Entry.WesternPlan
                 or Entry.WesternSocial or Entry.WesternRecovery
                 or (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1])
-            if Specific then
+            local Storekeeper = Entry.WesternHome == "BarnStorekeeper"
+            if Specific or Storekeeper then
                 local Target = Town.Choose(Entry, Entry.WesternHome, Step + 1)
                 if Town.Reserve(Entry, Target) then
+                    if Storekeeper and Target.Kind == "BarnStock" then Step = Step + 1 end
                     if Entry.WesternNext == Target.Id then Entry.WesternNext = nil end
                     local Job = Town.Jobs[Entry.Id]
                     Target = Job.Facility

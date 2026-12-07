@@ -35,10 +35,11 @@ namespace Engine {
 			return Class;
 		}
 
-		bool IsPlayerStartOccupied(const Engine::ULevel& Level, const FVector& Location) {
+		bool IsPlayerStartOccupied(const Engine::ULevel& Level, const FVector& Location,
+			const Engine::APlayerController* IgnoredController = nullptr) {
 			for (const auto& Actor : Level.GetActors()) {
 				const Engine::APlayerController* Controller{CoreUObject::Cast<Engine::APlayerController>(Actor.get())};
-				const Engine::APawn* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
+				const Engine::APawn* Pawn{Controller != nullptr && Controller != IgnoredController ? Controller->GetPawn() : nullptr};
 				if (Pawn != nullptr && (Pawn->GetActorLocation() - Location).LengthSquared() < 4.0f) {
 					return true;
 				}
@@ -227,9 +228,19 @@ namespace Engine {
 			return false;
 		}
 
-		Engine::APlayerStart* StartSpot{ChoosePlayerStart(IncomingPlayerStartTag)};
 		if (World->GetNetMode() == Engine::ENetMode::DedicatedServer || World->GetNetMode() == Engine::ENetMode::ListenServer) {
-			const auto ServerSpawn{FindServerSpawn(*World->GetPersistentLevel(), StartSpot)};
+			const Engine::ULevel& Level{*World->GetPersistentLevel()};
+			std::optional<FTransform> ServerSpawn{};
+			if (mServerSpawnPoints.empty()) {
+				ServerSpawn = FindServerSpawn(Level, ChoosePlayerStart(IncomingPlayerStartTag));
+			} else {
+				for (const FTransform& Point : mServerSpawnPoints) {
+					if (!IsPlayerStartOccupied(Level, Point.mLocation, Controller)) {
+						ServerSpawn = Point;
+						break;
+					}
+				}
+			}
 			if (!ServerSpawn.has_value()) {
 				return false;
 			}
@@ -249,6 +260,7 @@ namespace Engine {
 			return true;
 		}
 
+		Engine::APlayerStart* StartSpot{ChoosePlayerStart(IncomingPlayerStartTag)};
 		const FTransform SpawnTransform{StartSpot != nullptr ? StartSpot->GetActorTransform() : FTransform{}};
 
 		// 레벨에 이미 배치된 폰이 있으면 재사용하고 없으면 기본 폰 스폰
@@ -285,6 +297,19 @@ namespace Engine {
 		}
 
 		return Controller->Possess(Pawn);
+	}
+
+	bool AGameMode::SetServerSpawnPoints(Core::TArray<FTransform> SpawnPoints) {
+		if (SpawnPoints.empty()) {
+			return false;
+		}
+		for (const FTransform& Point : SpawnPoints) {
+			if (!Point.IsValid()) {
+				return false;
+			}
+		}
+		mServerSpawnPoints = std::move(SpawnPoints);
+		return true;
 	}
 
 	const Core::FString& AGameMode::GetDefaultPawnClassName() const {

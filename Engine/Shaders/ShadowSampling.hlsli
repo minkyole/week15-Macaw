@@ -168,13 +168,19 @@ float FilterDirectionalPCF(FShadowMap Map, float2 AtlasUV, float ReceiverDepth, 
     [loop]
     for (int Y = {-Radius}; Y <= Radius + 1; ++Y) {
         const float WeightY = {Y == -Radius ? 1.0f - Fraction.y : Y == Radius + 1 ? Fraction.y : 1.0f};
+        const int AtlasY = {clamp(Center.y + Y, First.y, Last.y)};
+        float RowVisibility = {0.0f};
+
         [loop]
         for (int X = {-Radius}; X <= Radius + 1; ++X) {
             const float WeightX = {X == -Radius ? 1.0f - Fraction.x : X == Radius + 1 ? Fraction.x : 1.0f};
-            const float Depth = {ShadowAtlas.Load(int3(clamp(Center + int2(X, Y), First, Last), 0))};
+            const int AtlasX = {clamp(Center.x + X, First.x, Last.x)};
+            const float Depth = {ShadowAtlas.Load(int3(AtlasX, AtlasY, 0))};
             const float Comparison = {Transition > 0.0f ? saturate(1.0f + (Depth - ReceiverDepth) * InverseTransition) : float(ReceiverDepth <= Depth)};
-            Visibility += Comparison * WeightX * WeightY;
+            RowVisibility += Comparison * WeightX;
         }
+
+        Visibility += RowVisibility * WeightY;
     }
 
     const float Width = {float(2 * Radius + 1)};

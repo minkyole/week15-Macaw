@@ -1077,7 +1077,7 @@ local function DrawStatus(Entry)
             or "탄약 없음 / 팀원의 포획을 기다리세요"
     elseif Role == "Hider" then
         Goal = "군중 속에 섞이세요"
-        local Still = Entry.Action and 0 or Entry.IdleTime
+        local Still = Entry.IdleTime
         Detail = Still > 3 and string.format("가만히 %d / %d초", math.floor(Still), Config.IdleLimit) or "움직이거나 동작을 하세요"
     else
         Goal = "관전 중"
@@ -1168,7 +1168,7 @@ local function DrawWarnings(Entry, Step)
         local Pulse = 0.6 + 0.4 * math.abs(math.sin(State.mClock * 4))
         Img("Vignette", "Vignette", {Stretch = true, Z = -10, Color = {1, 1, 1, Pulse}})
         PillText("Warning", "몸이 떨리고 있어요! 헌터에게 보여요", {AnchorY = 0.7, Y = 0, Size = 22, Color = Red, Tint = {1, 0.6, 0.55, 1}})
-    elseif Entry.Role == "Hider" and Entry.Action == nil and Entry.IdleTime > Config.IdleLimit - 5 then
+    elseif Entry.Role == "Hider" and Entry.IdleTime >= Config.IdleLimit - 5 then
         PillText("Warning", string.format("%d초 뒤에 몸이 떨려요. 움직이세요", math.ceil(Config.IdleLimit - Entry.IdleTime)),
                  {AnchorY = 0.7, Y = 0, Size = 22, Color = Red})
     end

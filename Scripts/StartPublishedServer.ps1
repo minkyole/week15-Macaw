@@ -53,6 +53,27 @@ if ($InstallDirectory) {
     $Project = Join-Path $Workspace 'CrowdGame/CrowdGame.mproject'
 }
 $Executable = Join-Path $Runtime 'MacawServer.exe'
+$ServerLog = Join-Path $State 'server.log'
+
+function Open-ServerLog {
+    $Share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    [IO.StreamReader]::new([IO.File]::Open($ServerLog, [IO.FileMode]::Open, [IO.FileAccess]::Read, $Share))
+}
+
+function Write-ServerLog([IO.StreamReader]$Reader) {
+    while ($null -ne ($Line = $Reader.ReadLine())) {
+        Write-Host $Line
+    }
+}
+
+function Test-PagesAddress([string]$Url, [string]$Endpoint, [long]$ExpiresAtUnix) {
+    try {
+        $Directory = Invoke-RestMethod -UseBasicParsing -Uri $Url -Headers @{ 'Cache-Control' = 'no-cache' } -TimeoutSec 3
+        return $Directory.Endpoint -ceq $Endpoint -and [long]$Directory.ExpiresAtUnix -eq $ExpiresAtUnix -and $ExpiresAtUnix -gt [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    } catch {
+        return $false
+    }
+}
 
 function Get-GitHubHeaders {
     $Token = $env:MACAW_GITHUB_TOKEN
@@ -135,10 +156,13 @@ if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) {
 if (-not (Test-Path -LiteralPath $Project -PathType Leaf)) {
     throw "The game project is missing: $Project."
 }
+$ProjectSettings = Get-Content -LiteralPath $Project -Raw | ConvertFrom-Json
+$PagesUrl = $ProjectSettings.MultiplayerServerDirectoryUrl
 
 $Lock = [Threading.Mutex]::new($false, $LockName)
 $OwnLock = $false
 $Server = $null
+$ServerLogReader = $null
 $Signal = $null
 $LastEndpoint = ''
 $ExpiresAt = 0
@@ -173,14 +197,20 @@ try {
     $SshConfig = Join-Path $State 'pinggy_ssh_config'
     [IO.File]::WriteAllLines($SshConfig, @('Host free.pinggy.io', "    UserKnownHostsFile `"$($KnownHosts.Replace('\', '/'))`"", '    GlobalKnownHostsFile NUL'), [Text.UTF8Encoding]::new($false))
 
-    $ServerLog = Join-Path $State 'server.log'
     $Server = Start-Process -FilePath $Executable -ArgumentList ('--project "{0}" --listen 127.0.0.1:{1}' -f $Project, $GamePort) -WorkingDirectory $Runtime -RedirectStandardError $ServerLog -RedirectStandardOutput (Join-Path $State 'server-output.log') -WindowStyle Hidden -PassThru
+    $ServerLogReader = Open-ServerLog
     $ReadyBy = [DateTimeOffset]::UtcNow.AddSeconds(20)
-    while (-not (Select-String -LiteralPath $ServerLog -SimpleMatch "Room server listening on 127.0.0.1:$GamePort (TCP)" -Quiet)) {
+    while ($true) {
+        Write-ServerLog $ServerLogReader
+        if (Select-String -LiteralPath $ServerLog -SimpleMatch "Room server listening on 127.0.0.1:$GamePort (TCP)" -Quiet) {
+            break
+        }
         if ($Server.HasExited -or [DateTimeOffset]::UtcNow -ge $ReadyBy) {
             throw "MacawServer failed to start. Check $ServerLog."
         }
-        Start-Sleep -Milliseconds 250
+        if ($Signal.WaitOne(250)) {
+            return
+        }
     }
     Write-Host "MacawServer is listening. Logs are in $State."
 
@@ -195,7 +225,10 @@ try {
             $Tunnel = Start-Process -FilePath $Ssh -ArgumentList $Arguments -RedirectStandardError $TunnelLog -RedirectStandardOutput (Join-Path $State 'pinggy-output.log') -WindowStyle Hidden -PassThru
             $Endpoint = ''
             $NextPublish = $StartedAt
+            $NextPagesCheck = [DateTimeOffset]::MaxValue
+            $NextPagesNotice = [DateTimeOffset]::MaxValue
             while (-not $Server.HasExited -and -not $Tunnel.HasExited -and -not $Signal.WaitOne(0)) {
+                Write-ServerLog $ServerLogReader
                 $Now = [DateTimeOffset]::UtcNow
                 if (-not $Endpoint) {
                     $Endpoint = Get-PinggyEndpoint $DebuggerPort
@@ -208,10 +241,28 @@ try {
                         Set-ServerAddress $Endpoint $TunnelExpiry
                         $LastEndpoint = $Endpoint
                         $ExpiresAt = $TunnelExpiry
-                        Write-Host "Published $Endpoint to GitHub. GitHub Pages will serve it after deployment."
+                        Write-Host "[GitHub] Updated server.json to $Endpoint."
+                        if ($PagesUrl) {
+                            $NextPagesCheck = [DateTimeOffset]::UtcNow
+                            $NextPagesNotice = $NextPagesCheck.AddSeconds(60)
+                            Write-Host "[GitHub Pages] Waiting for deployment of $Endpoint."
+                        }
                     } catch {
                         Write-Warning "GitHub could not update server.json. Retrying in 10 seconds. $($_.Exception.Message)"
                         $NextPublish = $Now.AddSeconds(10)
+                    }
+                }
+                if ([DateTimeOffset]::UtcNow -ge $NextPagesCheck) {
+                    if (Test-PagesAddress $PagesUrl $LastEndpoint $ExpiresAt) {
+                        Write-Host "[GitHub Pages] Deployment complete. The public directory serves $LastEndpoint."
+                        $NextPagesCheck = [DateTimeOffset]::MaxValue
+                    } else {
+                        $CheckedAt = [DateTimeOffset]::UtcNow
+                        $NextPagesCheck = $CheckedAt.AddSeconds(10)
+                        if ($CheckedAt -ge $NextPagesNotice) {
+                            Write-Host "[GitHub Pages] Still waiting for deployment of $LastEndpoint."
+                            $NextPagesNotice = $CheckedAt.AddSeconds(60)
+                        }
                     }
                 }
                 Start-Sleep -Seconds 1
@@ -230,6 +281,9 @@ try {
 } finally {
     try {
         Stop-HostProcess $Server
+        if ($null -ne $ServerLogReader) {
+            Write-ServerLog $ServerLogReader
+        }
         if ($LastEndpoint) {
             try {
                 Set-ServerAddress '' 0 $LastEndpoint
@@ -238,6 +292,9 @@ try {
             }
         }
     } finally {
+        if ($null -ne $ServerLogReader) {
+            $ServerLogReader.Dispose()
+        }
         if ($null -ne $Signal) {
             $Signal.Dispose()
         }

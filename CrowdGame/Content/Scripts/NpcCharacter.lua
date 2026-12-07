@@ -214,6 +214,10 @@ function BeginPlay()
 
     Entry = Shared.Game.Register(Actor, "NPC")
 
+    Entry.OnWesternFacilityYieldAnimation = function(Animation, Looping)
+        RoamActionStarted = false
+        PlayWestern(Shared.Western, Animation, Looping, "YieldFacility")
+    end
     Entry.OnFacilityTaken = function()
         if WesternRoam then
             RoamActionStarted = false
@@ -305,6 +309,7 @@ function Tick(DeltaTime)
             TakeWorkSlot()
         end
     end
+    if Entry.WesternFacilityYield and Shared.Game.UpdateWesternFacilityYield(Entry, DeltaTime) then return end
     if Shared.Game.IsDown(Entry) then return end
     if not OneShot and Shared.Game.TryNpcAttack(Entry) then return end
     if OneShot then

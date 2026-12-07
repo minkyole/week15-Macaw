@@ -62,17 +62,39 @@ namespace Editor {
     }
 
     bool FMultiplayerPlaySession::StartRemote(const std::filesystem::path& Project, const Core::FString& ServerAddress, std::uint16_t Port, Uint32 ClientCount, Core::FString& Error) {
+        constexpr std::string_view Whitespace{" \t\r\n"};
+        constexpr std::string_view TcpScheme{"tcp://"};
+        std::string_view Endpoint{ServerAddress};
+        const std::size_t First{Endpoint.find_first_not_of(Whitespace)};
+        if (First != std::string_view::npos) {
+            Endpoint = Endpoint.substr(First, Endpoint.find_last_not_of(Whitespace) - First + 1);
+        }
+        if (Endpoint.starts_with(TcpScheme)) {
+            Endpoint.remove_prefix(TcpScheme.size());
+        }
+
+        Core::FString Host{};
+        std::uint16_t EndpointPort{};
+        if (!Game::ParseNetworkEndpoint(Endpoint, Host, EndpointPort) || Host.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-") != Core::FString::npos) {
+            Error = "Enter a valid server address in Play > Connect to Server, such as 192.168.0.20 or tcp://host:port.";
+            return false;
+        }
+
         IN_ADDR Address{};
-        if (ServerAddress.find('\0') != Core::FString::npos || InetPtonA(AF_INET, ServerAddress.c_str(), &Address) != 1 || Address.s_addr == 0) {
+        const bool NumericHost{Host.find_first_not_of("0123456789.") == Core::FString::npos};
+        if (NumericHost && (InetPtonA(AF_INET, Host.c_str(), &Address) != 1 || Address.s_addr == 0)) {
             Error = "Enter a valid IPv4 address in Play > Connect to Server.";
             return false;
+        }
+        if (Endpoint.find(':') == std::string_view::npos) {
+            EndpointPort = Port;
         }
 
         if (!Prepare(Project, ClientCount, false, Error)) {
             return false;
         }
 
-        mRemoteEndpoint = std::format("{}:{}", ServerAddress, Port);
+        mRemoteEndpoint = std::format("{}:{}", Host, EndpointPort);
         if (!LaunchClients(mRemoteEndpoint, Error)) {
             Reset();
             return false;

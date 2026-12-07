@@ -50,10 +50,11 @@ namespace {
     /**
      * @brief 뷰포트 설정 UI와 직렬화에서 공유하는 표시 이름·ShowFlag 멤버 포인터 목록입니다.
      */
-    const Core::TStaticArray<std::pair<const char*, bool Engine::FEngineShowFlags::*>, 17> ShowOptions{{{"Primitives", &Engine::FEngineShowFlags::mPrimitives},
+    const Core::TStaticArray<std::pair<const char*, bool Engine::FEngineShowFlags::*>, 18> ShowOptions{{{"Primitives", &Engine::FEngineShowFlags::mPrimitives},
         {"Sprites", &Engine::FEngineShowFlags::mSprites},
         {"Text", &Engine::FEngineShowFlags::mText},
         {"Shadows", &Engine::FEngineShowFlags::mShadows},
+        {"Ambient Occlusion", &Engine::FEngineShowFlags::mAmbientOcclusion},
         {"Sky", &Engine::FEngineShowFlags::mSky},
         {"Fog", &Engine::FEngineShowFlags::mFog},
         {"Depth of Field", &Engine::FEngineShowFlags::mDepthOfField},
@@ -261,7 +262,8 @@ void FEditorSettings::InitializeViewportWidgets() {
     RegisterViewportSlider("Line Thickness", 0.5f, 10.0f, &FEditorViewportClient::GetLineThickness, &FEditorViewportClient::SetLineThickness, "%.1f px", 0.05f);
 
     for (const auto& [Name, Member] : ShowOptions) {
-        RegisterCheckBox(Name, Name, std::bind_front(&FEditorSettings::GetShowOption, this, Member), std::bind_front(&FEditorSettings::SetShowOption, this, Member));
+        const char* Label{Member == &Engine::FEngineShowFlags::mAmbientOcclusion ? "" : Name};
+        RegisterCheckBox(Name, Label, std::bind_front(&FEditorSettings::GetShowOption, this, Member), std::bind_front(&FEditorSettings::SetShowOption, this, Member));
     }
 }
 
@@ -1147,6 +1149,15 @@ void FEditorSettings::DrawViewportSettings() {
     DrawWidget("Line Thickness");
 
     for (const auto& [Name, Member] : ShowOptions) {
+        if (Member == &Engine::FEngineShowFlags::mAmbientOcclusion) {
+            ImGui::BeginDisabled(!Client.SupportsViewMode(Engine::EViewMode::AmbientOcclusion));
+            ImGui::TextUnformatted(Name);
+            ImGui::SameLine();
+            DrawWidget(Name);
+            ImGui::EndDisabled();
+            continue;
+        }
+
         DrawWidget(Name);
     }
 

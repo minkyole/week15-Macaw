@@ -468,7 +468,7 @@ function Game.Register(ActorRef, Kind)
         OnAttack = NoOp,
         PendingRole = nil,
         Cooldowns = {},
-        Action = nil,           -- 하고 있는 동작 이름(시설·동작 선택). 가만히 있기 판정에서 활동으로 칩니다.
+        Action = nil,           -- 하고 있는 동작 이름(시설·동작 선택).
         Facility = nil,
         IdleTime = 0,
         LastLocation = ActorRef:GetActorLocation(),
@@ -628,9 +628,13 @@ local function KnockDown(Entry, Seconds, Reason, Ragdoll, Attacker)
     Entry.OnDown(Entry, Seconds, Reason)
 end
 
+local function IsEmoteActive(Entry)
+    return Entry.Action ~= nil and Entry.Facility == nil and Entry.Action ~= "WesternInteraction"
+end
+
 function Game.SetAction(Entry, Name)
     Entry.Action = Name
-    Entry.IdleTime = 0
+    if IsEmoteActive(Entry) then Entry.IdleTime = 0 end
 end
 
 ------------------------------------------------------------------ 시설
@@ -676,6 +680,95 @@ local function FindFacilitySlot(Entry, Location, Range)
     end
 
     return Best, BestFacility
+end
+
+function Game.IsWesternFacilityApproachClear(Actor, Location, Destination, Occupant)
+    if not Actor.SweepLocation or not Actor:SweepLocation(Location, Destination, Occupant).BlockingHit then
+        return true
+    end
+    if not Occupant or not World.Raycast then return false end
+
+    -- A capsule sweep can still hit the occupant in an editor using the older binding.
+    -- Only accept the blocked approach if the occupant is the first thing in sight.
+    local Offset = Occupant:GetActorLocation() - Location
+    local Distance = Offset:Length()
+    if Distance < 0.001 then return true end
+    local Hit = World.Raycast(Location, Offset * (1 / Distance), Actor, Distance)
+    local HitId = Hit.IsHit and Hit.Actor and Hit.Actor.UUID
+    return HitId and HitId == Occupant.UUID
+end
+
+function Game.BeginWesternFacilityYield(Npc, Facility, Player, Exit)
+    local Actor = Npc.Actor
+    local Movement = Actor:GetComponentByClass("UCharacterMovementComponent")
+    if Movement then Movement:StopCharacterMovement() end
+    if Npc.WesternTree then Npc.WesternTree:SetPatrolPaused(true) end
+    local PlayerLocation = Player.Actor:GetActorLocation()
+    local TowardPlayer = PlayerLocation - Facility.Position
+    local Forward = Vector.new(TowardPlayer.x, TowardPlayer.y, 0)
+    Forward = Forward:Length() > 0.05 and Forward:Normalized() or Vector.new(1, 0, 0)
+    local Side = Vector.new(-Forward.y, Forward.x, 0)
+    local Yield = {Owner = Npc, Facility = Facility, Waiting = true, StandTime = Exit and Exit.Duration or 0,
+        PlayerLocation = PlayerLocation, Directions = {Side, Side * -1, Forward * -1}}
+    Npc.WesternFacilityYield, Facility.Yield = Yield, Yield
+    if Exit and Npc.OnWesternFacilityYieldAnimation then
+        Npc.OnWesternFacilityYieldAnimation(Exit.Animation, false)
+    end
+end
+
+function Game.UpdateWesternFacilityYield(Npc, DeltaTime)
+    local Yield = Npc.WesternFacilityYield
+    if not Yield then return false end
+    local Actor = Npc.Actor
+    local Down = IsDown(Npc)
+    if not Down then
+        if Yield.StandTime > 0 then
+            Yield.StandTime = Yield.StandTime - DeltaTime
+            return true
+        end
+        local Location = Actor:GetActorLocation()
+        local Facility = Yield.Facility
+        if not Yield.Destination then
+            local Center = Vector.new(Facility.Position.x, Facility.Position.y, Location.z)
+            for _, Direction in ipairs(Yield.Directions) do
+                local Candidate = Center + Direction * 1.1
+                local FromPlayer = Candidate - Yield.PlayerLocation
+                if Vector.new(FromPlayer.x, FromPlayer.y, 0):Length() >= 0.8
+                    and not Actor:SweepLocation(Location, Candidate, Facility.SeatActor).BlockingHit then
+                    Yield.Destination = Candidate
+                    local Offset = Candidate - Location
+                    local Pose = Actor:GetActorTransform()
+                    Pose.Rotation = Quat.new(UnitZ, math.atan2(Offset.y, Offset.x))
+                    Actor:SetActorTransform(Pose)
+                    if Npc.OnWesternFacilityYieldAnimation then
+                        Npc.OnWesternFacilityYieldAnimation("Animations/ActionAdventure/walking.masset", true)
+                    end
+                    break
+                end
+            end
+        end
+        if Yield.Destination then
+            local Offset = Yield.Destination - Location
+            local Remaining = Offset:Length()
+            local Step = math.min(Remaining, 1.55 * DeltaTime)
+            if Remaining <= 0.001 then
+                Yield.Cleared = true
+            else
+                local Next = Location + Offset * (Step / Remaining)
+                -- The seat can intersect the aligned NPC pose. Sweep against the rest of the scene.
+                if not Actor:SweepLocation(Location, Next, Facility.SeatActor).BlockingHit then
+                    Actor:SetActorLocation(Next)
+                    if Step < Remaining then return true end
+                    Yield.Cleared = true
+                end
+            end
+        end
+    end
+    Yield.Waiting = false
+    Npc.WesternFacilityYield = nil
+    if Yield.Facility.Yield == Yield then Yield.Facility.Yield = nil end
+    if Npc.WesternTree and not Down then Npc.WesternTree:SetPatrolPaused(false) end
+    return true
 end
 
 function Game.YieldNpcFacility(Npc, Position, Player)
@@ -1275,7 +1368,7 @@ local function UpdateCharacter(Entry, DeltaTime)
         Entry.Action, Entry.Animation = nil, nil
     end
     if Entry.Role == "Hider" and not Entry.IsBot and Round.State == "Playing" then
-        if Moved > 0.3 * DeltaTime or Entry.Action ~= nil or IsDown(Entry) then
+        if Moved > 0.3 * DeltaTime or IsEmoteActive(Entry) or IsDown(Entry) then
             Entry.IdleTime = 0
         else
             Entry.IdleTime = Entry.IdleTime + DeltaTime

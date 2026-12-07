@@ -17,13 +17,14 @@ namespace Editor::BufferVisualization {
     /**
      * @brief 버퍼 시각화 메뉴에 표시할 렌더 모드 목록입니다.
      */
-    inline constexpr Core::TStaticArray<Engine::EViewMode, 14> Modes{
+    inline constexpr Core::TStaticArray<Engine::EViewMode, 15> Modes{
         Engine::EViewMode::Lit_Phong,
         Engine::EViewMode::BaseColor,
         Engine::EViewMode::WorldNormal,
         Engine::EViewMode::Specular,
         Engine::EViewMode::Emissive,
         Engine::EViewMode::AmbientColor,
+        Engine::EViewMode::AmbientOcclusion,
         Engine::EViewMode::Reflection,
         Engine::EViewMode::BaseColorAlpha,
         Engine::EViewMode::Shininess,
@@ -44,6 +45,7 @@ namespace Editor::BufferVisualization {
         "Specular",
         "Emissive",
         "Ambient Color",
+        "Ambient Occlusion",
         "Reflection",
         "Base Color Alpha",
         "Shininess",

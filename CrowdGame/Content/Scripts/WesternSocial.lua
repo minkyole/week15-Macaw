@@ -277,8 +277,9 @@ end
 local function Free(Entry)
     local Job = Town.Jobs[Entry.Id]
     return Entry.Kind ~= "Player" and (Entry.WesternIndex or 0) >= 1
-        and Entry.WesternIndex <= 6 and Alive(Entry) and not Entry.WesternSocial
+        and Alive(Entry) and not Entry.WesternSocial
         and not (Entry.WesternHome and (Entry.WesternHome:match("^Speech") or Entry.WesternHome:match("^Gunfight")))
+        and not Town.FixedTerraceSeats[Entry.WesternHome]
         and not Entry.WesternRecovery and not Entry.WesternPlan
         and not Entry.WesternEvent and not Entry.WesternNext
         and not (Entry.WesternSocialRoute and Entry.WesternSocialRoute[1])
