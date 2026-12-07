@@ -8,6 +8,7 @@ local Idle = "Animations/ActionAdventure/idle.masset"
 local Inspect = "Animations/Mixamo/Inspecting.masset"
 local Pick = "Animations/Mixamo/Picking Up Object.masset"
 local Ready = false
+local ShowDiagnostics = World.ShouldShowRuntimeDiagnostics and World.ShouldShowRuntimeDiagnostics()
 local PlayerAttempted = false
 local PlacementRetry = 0
 local Homes = {"Water", "Neighbour", "Warehouse", "Saloon", "Shop", "Sheriff",
@@ -456,7 +457,7 @@ function Town.ReportFailure(Context, Failure)
         RuntimeFailures[Context] = Text
         if World.ReportWarning then pcall(World.ReportWarning, Text) else print(Text) end
     end
-    Message("테스트 작업 오류 · 로그 확인: " .. Context)
+    if ShowDiagnostics then Message("테스트 작업 오류 · 로그 확인: " .. Context) end
 end
 
 local function Facility(Id, Label, Kind, Duration, Animation, Public)
@@ -1016,7 +1017,7 @@ local function Reset()
 end
 
 -- Called by the existing player controller so interaction and locomotion share input.
-function Town.PlayerTick(Entry, DeltaTime, _, BlockInput)
+function Town.PlayerTick(Entry, DeltaTime, BlockInput)
     Entry.WesternInputBlocked = BlockInput
     local Job = Town.Jobs[Entry.Id]
     if Shared.Game.IsDown(Entry) then
@@ -1071,8 +1072,8 @@ function Town.PlayerTick(Entry, DeltaTime, _, BlockInput)
     end
 end
 
-function Town.SafePlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
-    local Success, Animation, Loop, Phase = pcall(Town.PlayerTick, Entry, DeltaTime, WantsMove, BlockInput)
+function Town.SafePlayerTick(Entry, DeltaTime, BlockInput)
+    local Success, Animation, Loop, Phase = pcall(Town.PlayerTick, Entry, DeltaTime, BlockInput)
     if Success then return Animation, Loop, Phase end
     Town.FailEntry(Entry, "플레이어 상호작용", Animation)
     return nil
@@ -1100,15 +1101,15 @@ end
 local function PlacementsReady()
     if not Town.Shooting then return false, "서부 사격 구역을 준비하고 있습니다" end
     if not Town.Social then return false, "주민 공동 행동을 준비하고 있습니다" end
-    if not World.FindActor("TestFloor") then return false, "TestFloor가 없습니다" end
+    if not World.FindActor("TestFloor") then return false, "TestFloor가 없습니다", true end
     for _, Definition in ipairs(Definitions) do
         local Name = "WesternFacility_" .. Definition[1]
-        if not World.FindActor(Name) then return false, "씬에 시설이 없습니다: " .. Name end
+        if not World.FindActor(Name) then return false, "씬에 시설이 없습니다: " .. Name, true end
     end
     local Names = {"WesternSpawn_Player"}
     for Index in ipairs(Homes) do table.insert(Names, "NPC_Western_" .. Index) end
     for _, Name in ipairs(Names) do
-        if not World.FindActor(Name) then return false, "씬에 배치 액터가 없습니다: " .. Name end
+        if not World.FindActor(Name) then return false, "씬에 배치 액터가 없습니다: " .. Name, true end
     end
     -- Saved NPCs need components, but no landscape assets are loaded in this scene.
     for Index in ipairs(Homes) do
@@ -1116,7 +1117,7 @@ local function PlacementsReady()
         if not Resident:GetComponentByClass("USkeletalMeshComponent")
             or not Resident:GetComponentByClass("UCapsuleComponent")
             or not Resident:GetComponentByClass("ULuaScriptComponent") then
-            return false, "NPC 구성 요소를 확인하세요: NPC_Western_" .. Index
+            return false, "NPC 구성 요소를 확인하세요: NPC_Western_" .. Index, true
         end
         -- Flat floor is a built-in cube collider, so landscape readiness is irrelevant here.
     end
@@ -1189,9 +1190,11 @@ local function ReportStartupFailure(Failure)
     end
     Town.StartupFailure = Text
     -- Reporting to the log must still work if the HUD itself has a problem.
-    pcall(UI.SetText, "WesternStatus", Text,
-        {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
-            X = 24, Y = 125, Width = 1200, Height = 100, Size = 18})
+    if ShowDiagnostics then
+        pcall(UI.SetText, "WesternStatus", Text,
+            {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
+                X = 24, Y = 125, Width = 1200, Height = 100, Size = 18})
+    end
 end
 
 local DiagnosticsClock = 0
@@ -1240,19 +1243,22 @@ function BeginPlay()
 end
 
 local function UpdateTest(DeltaTime)
-    TestDiagnostics(DeltaTime)
+    if ShowDiagnostics then TestDiagnostics(DeltaTime) end
     if not Ready then
         PlacementRetry = PlacementRetry - DeltaTime
         if PlacementRetry > 0 then return end
         PlacementRetry = 0.5
         Town.StartupPhase = "저장된 배치 확인"
-        local Available, Reason
-        local Checked, CheckFailure = pcall(function() Available, Reason = PlacementsReady() end)
-        if not Checked then ReportStartupFailure(CheckFailure) return end
+        local Checked, Available, Reason, InvalidPlacement = pcall(PlacementsReady)
+        if not Checked then ReportStartupFailure(Available) return end
         if not Available then
-            UI.SetText("WesternStatus", Reason,
-                {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
-                    X = 24, Y = 125, Width = 1200, Size = 20})
+            if InvalidPlacement then
+                ReportStartupFailure(Reason)
+            else
+                UI.SetText("WesternStatus", Reason,
+                    {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
+                        X = 24, Y = 125, Width = 1200, Size = 20})
+            end
             return
         end
         local Started, Failure = pcall(SetupTown)
@@ -1295,10 +1301,11 @@ local function UpdateTest(DeltaTime)
     if Town.Clock >= Town.NextShift then Event("Shift") Town.NextShift = Town.NextShift + 30 end
     local Player = World.FindActor("Player")
     local Entry = Player and Shared.Game.Find(Player)
-    local Text = Town.StartupFailure or (Town.Clock < Town.MessageUntil and Town.Message or "")
+    local StartupFailure = ShowDiagnostics and Town.StartupFailure
+    local Text = StartupFailure or (Town.Clock < Town.MessageUntil and Town.Message or "")
     UI.SetText("WesternStatus", Text,
         {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
-            X = 24, Y = 125, Width = 1200, Height = Town.StartupFailure and 100 or 40, Size = 20})
+            X = 24, Y = 125, Width = 1200, Height = StartupFailure and 100 or 40, Size = 20})
     local Prompt = Town.PlayerTarget(Entry) and "상호작용" or ""
     UI.SetText("WesternPrompt", Prompt,
         {AnchorY = 1, X = 24, Y = -140, Width = 900, Size = 22})
@@ -1306,7 +1313,7 @@ local function UpdateTest(DeltaTime)
         or (Town.NextWater > 255 and "이번 라운드의 정시 급수 종료"
             or string.format("다음 급수 %.0f초", math.max(0, Town.NextWater - Town.Clock))),
         {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
-            X = 24, Y = Town.StartupFailure and 230 or 165, Width = 600, Size = 18})
+            X = 24, Y = StartupFailure and 230 or 165, Width = 600, Size = 18})
 
 end
 

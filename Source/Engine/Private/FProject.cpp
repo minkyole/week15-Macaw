@@ -443,6 +443,14 @@ namespace Engine {
         return true;
     }
 
+    bool Engine::FProject::ShouldShowRuntimeDiagnostics() const {
+        return mShowRuntimeDiagnostics;
+    }
+
+    void Engine::FProject::SetShowRuntimeDiagnostics(bool Show) {
+        mShowRuntimeDiagnostics = Show;
+    }
+
 	const Core::FString& Engine::FProject::GetDefaultGameMode() const {
 		return mDefaultGameMode;
 	}

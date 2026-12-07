@@ -93,6 +93,9 @@ namespace Engine {
         bool UsesForwardShading() const;
         bool SetForwardShading(bool ForwardShading, Core::FString& Error);
 
+        bool ShouldShowRuntimeDiagnostics() const;
+        void SetShowRuntimeDiagnostics(bool Show);
+
 		// 프로젝트 기본 게임 모드 클래스 이름 조회 및 저장
 		const Core::FString& GetDefaultGameMode() const;
 		bool SetDefaultGameMode(const Core::FString& ClassName, Core::FString& Error);
@@ -165,6 +168,7 @@ namespace Engine {
 		Core::FString mDefaultGameMode{};
         std::optional<Engine::FPlayerCharacterDefaults> mDefaultPlayerCharacter{};
         bool mForwardShading{};
+        bool mShowRuntimeDiagnostics{true};
 
         /**
          * @brief 현재 프로젝트 설정 파일의 절대 경로입니다.
