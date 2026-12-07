@@ -107,6 +107,8 @@ namespace Game {
         constexpr float LoadingMusicVolume{0.25f};
         constexpr const char* EndingKey{"Macaw.Ending"};                    // 스크립트 → 앱: 마지막 라운드 승리 팀("Hunter"/"Hider")이면 엔딩을 재생
         constexpr float PreloadBudgetMilliseconds{6.0f};
+        constexpr std::string_view NetworkMapMismatch{"Client map does not match the server map."};
+        constexpr const char* NetworkMapMismatchStatus{"서버와 게임 맵 버전이 다릅니다. 최신 클라이언트로 다시 접속해 주세요."};
 
         bool ShouldShowRuntimeDiagnostics(const Game::FLaunchOptions& Options) {
             if (Options.mEditorSession.IsValid()) {
@@ -776,7 +778,7 @@ namespace Game {
             return false;
         }
         if (LocalMap != Offer) {
-            Error = "Client map does not match the server map.";
+            Error = NetworkMapMismatch;
             return false;
         }
 
@@ -1004,7 +1006,12 @@ namespace Game {
         if (OpenNetworkConnection(mConnectedEndpoint, Error)) {
             mRoomRequest = Game::ENetMessage::Hello;
             mRoomDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
-            mRoomBrowser.SetStatus(!Reason.empty() && mProject.ShouldShowRuntimeDiagnostics() ? std::move(Reason) : "방 목록을 불러오는 중", true);
+            if (mProject.ShouldShowRuntimeDiagnostics()) {
+                mRoomReturnStatus = std::move(Reason);
+            } else if (Reason == NetworkMapMismatch) {
+                mRoomReturnStatus = NetworkMapMismatchStatus;
+            }
+            mRoomBrowser.SetStatus("방 목록을 불러오는 중", true);
         } else {
             ResetRoomConnection();
             ReportRoomFailure(std::move(Error));
@@ -1117,7 +1124,7 @@ namespace Game {
         } else if (Message.mType == Game::ENetMessage::RoomList && (mRoomRequest == Game::ENetMessage::Hello || mRoomRequest == Game::ENetMessage::ListRooms)) {
             if (mRoomBrowser.SetRooms(Message.mPayload)) {
                 mRoomRequest = {};
-                mRoomBrowser.ShowRooms();
+                mRoomBrowser.ShowRooms(std::exchange(mRoomReturnStatus, {}));
                 return;
             }
             Error = "서버에서 잘못된 방 목록을 받았습니다.";
@@ -1141,7 +1148,8 @@ namespace Game {
         if (Status != nullptr) {
             mRoomBrowser.SetStatus(Status);
         } else {
-            ReportRoomFailure(std::move(Error));
+            const char* FailureStatus{Error == NetworkMapMismatch ? NetworkMapMismatchStatus : ""};
+            ReportRoomFailure(std::move(Error), FailureStatus);
         }
     }
 
@@ -1150,6 +1158,7 @@ namespace Game {
         mRoomBrowser.SetLoadingRole({});
         mServerConnection.reset();
         mRoomRequest = {};
+        mRoomReturnStatus.clear();
         mIsRoomConnection = false;
     }
 

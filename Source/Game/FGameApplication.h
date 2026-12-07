@@ -208,6 +208,7 @@ namespace Game {
         std::chrono::steady_clock::time_point mRoomDeadline{};
         Game::ENetMessage mRoomRequest{};
         Core::FString mConnectedEndpoint{};
+        Core::FString mRoomReturnStatus{};
         bool mIsRoomConnection{};
         std::unique_ptr<Engine::FSceneLoadJob> mPreload{}; ///< 시네마틱 재생 중 뒤에서 읽는 게임 맵입니다.
         Core::FString mPreloadScene{};

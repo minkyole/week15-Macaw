@@ -41,7 +41,7 @@ namespace Game {
         void SetCredits(Core::TArray<Core::FString> Lines);
         void ShowTitle();
         void ShowServer();
-        void ShowRooms();
+        void ShowRooms(Core::FString Status = {});
         void Close();
         bool IsOpen() const;
         bool SetRooms(std::string_view Payload);

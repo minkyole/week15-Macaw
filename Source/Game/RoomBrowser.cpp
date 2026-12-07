@@ -170,9 +170,9 @@ namespace Game {
         SetStatus({});
     }
 
-    void FRoomBrowser::ShowRooms() {
+    void FRoomBrowser::ShowRooms(Core::FString Status) {
         mPage = EPage::Rooms;
-        SetStatus({});
+        SetStatus(std::move(Status));
     }
 
     void FRoomBrowser::Close() {
