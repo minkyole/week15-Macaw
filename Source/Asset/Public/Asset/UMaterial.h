@@ -426,6 +426,7 @@ namespace Asset {
         void InvalidateTextureResolution();
         void CancelTextureRequests() const;
         void ResolveDeferredTextures() const;
+        Asset::UTexture2D* ResolveEffectiveGraphTexture(Index_t Slot, bool LoadNow, bool& Pending) const;
         Asset::UTexture2D* ResolveGraphTexture(const Asset::UMaterial::FTextureReference& Reference, bool LoadNow, bool& Pending) const;
         virtual const Asset::UMaterial* GetGraphSource() const;
         virtual Core::FRevision GetGraphOverridesRevision() const;

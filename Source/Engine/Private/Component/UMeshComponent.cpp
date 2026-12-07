@@ -85,6 +85,21 @@ namespace Engine {
         return false;
     }
 
+    bool Engine::UMeshComponent::HasPendingRenderAssets() const {
+        bool TexturesPending{};
+        if (const auto* Material{GetMaterial()}) {
+            TexturesPending = !Material->AreTexturesReady();
+        } else if (const auto* Mesh{GetStaticMesh()}) {
+            for (Index_t Slot{}; Slot < Mesh->GetMeshData().GetMaterialSlots().size(); ++Slot) {
+                if (const auto* SlotMaterial{GetSlotMaterial(Slot)}) {
+                    TexturesPending |= !SlotMaterial->AreTexturesReady();
+                }
+            }
+        }
+
+        return TexturesPending || IsVisualAssetPending();
+    }
+
     /**
      * @brief 컴포넌트의 공통 상태와 머티리얼 슬롯을 메시 프록시에 복사합니다.
      */

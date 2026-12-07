@@ -24,8 +24,6 @@
 #include "Engine/Component/UCameraComponent.h"
 #include "Engine/Component/UMeshComponent.h"
 #include "Engine/ULevel.h"
-#include "Asset/UStaticMesh.h"
-#include "Asset/UMaterial.h"
 #include "Engine/FWorldContext.h"
 #include "Engine/Landscape/ALandscape.h"
 #include "Engine/SceneSerializer.h"
@@ -57,13 +55,7 @@ namespace Game {
                     for (const auto& Component : Actor->GetComponents()) {
                         const auto* Mesh{CoreUObject::Cast<Engine::UMeshComponent>(Component.get())};
                         if (Mesh == nullptr) continue;
-                        Pending |= Mesh->IsVisualAssetPending();
-                        if (const auto* Material{Mesh->GetMaterial()}) Pending |= !Material->AreTexturesReady();
-                        const auto* Asset{Mesh->GetStaticMesh()};
-                        if (Asset == nullptr) continue;
-                        for (Index_t Slot{}; Slot < Asset->GetMeshData().GetMaterialSlots().size(); ++Slot) {
-                            if (const auto* Material{Mesh->GetSlotMaterial(Slot)}) Pending |= !Material->AreTexturesReady();
-                        }
+                        Pending |= Mesh->HasPendingRenderAssets();
                     }
                 }
             }
@@ -987,6 +979,8 @@ namespace Game {
 
     void Game::FGameApplication::ClearGameWorld() {
         mPausedWorld = {};
+        mCheckedWorld = nullptr;
+        mVisualReadyWorld = nullptr;
         mPlatform.ReleaseMouseCapture();
         mGameClient.SetWorld({});
         const auto Handle{mEngine.GetWorldHandle()};

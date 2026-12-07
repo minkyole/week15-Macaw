@@ -1051,7 +1051,6 @@ end
 -- 텍스처는 처음 그릴 때 한 장씩 차례로 읽혀서, 처음 비추는 컷이 잠깐 하얗게 보입니다.
 -- 시작하자마자 이 장면에 나올 구역을 나올 순서대로 요청해 둡니다(배우는 처음에 땅 아래 숨어 있음).
 local Regions = {
-    Cast = {{-5, -5, -1005}, {5, 5, -995}},
     Lab = {{-15, -15, -2}, {25, 15, 8}},
     Studio = {{-50, 25, -2}, {-8, 45, 10}},
     West = {{-240, 80, -20}, {-180, 130, 40}},
@@ -1071,7 +1070,6 @@ local function StageOrder()
     return Script == Scenes.HunterWin and {"West", "Lab"} or Script == Scenes.HiderWin and {"Studio", "Lab"} or Ending and {"Lab"} or {"Lab", "West"}
 end
 
--- 나올 순서대로 읽기를 요청하고, 시작에 필요한 것(배우 + 첫 무대) 중 남은 수를 돌려줍니다.
 local function Prefetch()
     -- 맵을 열면 맵 전체(서부 마을 포함) 메시가 한꺼번에 줄을 서므로, 나오는 순서대로 앞으로 당깁니다.
     -- 맨 앞으로 옮기는 방식이라 나중에 부른 것이 먼저 읽힙니다: 배우(인물·총) → 첫 무대 → 다음 무대.
@@ -1083,29 +1081,14 @@ local function Prefetch()
         World.PrioritizeLoads("Meshes/RayGun/")
         World.PrioritizeLoads("Characters/")
     end
-    local Left = RegionLeft("Cast")
-    for I = 1, #Order do Left = Left + RegionLeft(Order[I]) end
-    return Left
+    return World.PrefetchTextures()
 end
 
--- 앱은 Macaw.Cinematic.Ready가 "1"이 될 때까지 로딩 화면을 보여 줍니다. 그동안 배우와 첫 무대를 다 읽고 시작합니다.
-local Ready, LoadWait = false, 0
-local function UpdateLoading(DeltaTime)
-    LoadWait = LoadWait + DeltaTime
-    local Left = Prefetch()
-    -- 배우 메시가 등록될 시간을 확보하고, 에셋 준비가 완료되었을 때만 시작합니다.
-    if Left == 0 and LoadWait > 0.5 then
-        Ready = true
-        World.SetSessionValue("Macaw.Cinematic.Ready", "1")
-    end
-end
+local Ready = false
 
 -- 다음 무대가 아직 덜 읽혔으면 그 앞에서 기다립니다. 시간만으로 강제 노출하지 않습니다.
-local StageWait, BackgroundTick = 0, 0
-local function StageReady(Where, DeltaTime)
-    if RegionLeft(Where) == 0 then StageWait = 0; return true end
-    StageWait = StageWait + DeltaTime
-    return false
+local function StageReady(Where)
+    return RegionLeft(Where) == 0
 end
 
 ------------------------------------------------------------------ 진행
@@ -1135,6 +1118,7 @@ end
 
 function BeginPlay()
     if World.GetNetMode and World.GetNetMode() == "DedicatedServer" then return end
+    World.SetSessionValue("Macaw.Cinematic.Ready", "")
     Network = Session("Macaw.Preload.Network") == "1"
     local Winner = Session("Macaw.Ending")
     if Winner == "Hunter" or Winner == "Hider" then
@@ -1151,8 +1135,6 @@ function BeginPlay()
         CameraComponent = Camera:GetComponentByClass("UCameraComponent")
     end
     if World.SetPlayerInputMode then World.SetPlayerInputMode("UIOnly") end
-    -- 이 씬은 충돌이 필요 없으므로 맵 전체(서부 마을 포함) 메시를 다 읽을 때까지 멈춰 있지 않습니다.
-    -- 대신 무대별로 필요할 때만 기다립니다(StageReady).
     if World.SkipStartupCollisionWait then World.SkipStartupCollisionWait() end
     Build()
     if Audio and Audio.PlayMusic then pcall(Audio.PlayMusic, "Audio/Music/MUS_Loading_01.mp3", MusicVolume, true, 0) end -- 앞 로딩 화면에서 틀던 곡을 이어서 작게
@@ -1160,12 +1142,12 @@ end
 
 function Tick(DeltaTime)
     if not Camera then return end
-    if not Ready then UpdateLoading(DeltaTime); return end
+    if not Ready then
+        if Prefetch() > 0 then return end
+        DeltaTime = 0
+    end
     local _, Height = UI.GetScreenSize()
     if Height and Height > 0 then Scale = Height / 1080 end
-    -- 다음 무대 에셋은 보는 동안 뒤에서 계속 요청해 둡니다(메시가 읽혀야 그 텍스처를 요청할 수 있음).
-    BackgroundTick = BackgroundTick + 1
-    if BackgroundTick % 15 == 0 then Prefetch() end
     if Clock < Length and Clock > 0.3 and Skipped() then
         -- 엔딩 대사 중이면 크레딧으로, 크레딧 중이면 끝으로 건너뜁니다.
         Clock = (CreditStart and Clock < CreditStart) and CreditStart or Length
@@ -1181,7 +1163,7 @@ function Tick(DeltaTime)
     end
     local Next = math.min(Length, Clock + DeltaTime)
     local _, _, _, NextWhere = Sample(Next)
-    local Holding = Next < Length and not StageReady(NextWhere, DeltaTime)
+    local Holding = Ready and Next < Length and not StageReady(NextWhere)
     if not Holding then Clock = Next end
     local Line, Index, T, Where = Sample(Clock)
     Act(Line, Index, T, Where)
@@ -1194,4 +1176,8 @@ function Tick(DeltaTime)
     Draw(Line, Index, T, Where, Done and Loading and Session("Macaw.Preload.Ready") ~= "1" and not Session("Macaw.Preload.Error"))
     if Holding then Txt("CineHold", "불러오는 중...", {AnchorX = 1, AnchorY = 1, X = -60, Y = -170, Width = 300, Size = 20, Color = Dim, Z = 62}) end
     EndHUD()
+    if not Ready then
+        Ready = true
+        World.SetSessionValue("Macaw.Cinematic.Ready", "1")
+    end
 end

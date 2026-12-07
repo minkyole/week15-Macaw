@@ -1,27 +1,49 @@
-local file=assert(io.open(TEST_SCRIPT_ROOT..'CinematicDirector.lua','rb'))
-local source=file:read('*a'):gsub('\r\n','\n');file:close()
-local sections={}
-for _,name in ipairs({'RegionLeft','StageOrder','Prefetch','UpdateLoading','StageReady'})do
-    sections[#sections+1]=assert(source:match('(local function '..name..'%b().-\nend)'))
+local File = assert(io.open(TEST_SCRIPT_ROOT .. "CinematicDirector.lua", "rb"))
+local Source = File:read("*a"):gsub("\r\n", "\n")
+File:close()
+
+local Sections = {}
+for _, Name in ipairs({"RegionLeft", "StageOrder", "Prefetch", "StageReady"}) do
+    Sections[#Sections + 1] = assert(Source:match("(local function " .. Name .. "%b().-\nend)"))
 end
-local pending={Cast=1,Lab=2,West=3}
-local readyValues={}
-local env=setmetatable({Regions={Cast={'Cast','Cast'},Lab={'Lab','Lab'},West={'West','West'}},
-    V=function(value)return value end,Script={},Scenes={HiderWin={}},Ending=false,
-    StageAssets={},LoadWait=0,Ready=false,StageWait=0,
-    World={PrefetchTextures=function(name)return pending[name]end,
-        SetSessionValue=function(key,value)readyValues[key]=value end}}, {__index=_G})
-local code=table.concat(sections,'\n')..'\nreturn {Prefetch=Prefetch,UpdateLoading=UpdateLoading,StageReady=StageReady}'
-local chunk=assert(loadstring(code));setfenv(chunk,env);local api=chunk()
-assert(api.Prefetch()==6,'all cinematic stages must be ready before first reveal')
-api.UpdateLoading(100)
-assert(not env.Ready and not readyValues['Macaw.Cinematic.Ready'],'elapsed timeout cannot reveal incomplete assets')
-pending.Cast,pending.Lab,pending.West=0,0,0
-assert(api.Prefetch()==0)
-pending.Lab=1
-assert(api.Prefetch()==1,'a previously clear region must be rechecked for newly requested assets')
-assert(not api.StageReady('Lab',100),'stage timeout cannot reveal incomplete textures')
-pending.Lab=0;api.UpdateLoading(.1)
-assert(env.Ready and readyValues['Macaw.Cinematic.Ready']=='1')
-assert(api.StageReady('Lab',.1))
-print('PASS cinematic loading waits for all stages, rechecks late requests and never bypasses readiness on timeout')
+Sections[#Sections + 1] = assert(Source:match("(function Tick%b().-\nend)"))
+
+local Pending, LabPending = 1, 0
+local ShotReady, HudReady, ReadyValue = false, false, nil
+local Environment = setmetatable({
+    Regions = {Lab = {"Lab", "Lab"}}, StageAssets = {}, Script = {}, Scenes = {}, Ending = false,
+    Ready = false, Camera = {}, Clock = 0, Length = 10,
+    V = function(Value) return Value end,
+    UI = {GetScreenSize = function() return 1280, 720 end},
+    Sample = function() return nil, 0, 0, "Lab" end,
+    Act = function() end, UpdateTransfers = function() end, UpdateVoice = function() end,
+    Shot = function() ShotReady = true end,
+    Draw = function() end, EndHUD = function() HudReady = true end,
+    Session = function() end, Txt = function() end, Skipped = function() return false end,
+    World = {
+        PrefetchTextures = function(Name) return Name and LabPending or Pending end,
+        SetSessionValue = function(Key, Value)
+            assert(Key == "Macaw.Cinematic.Ready" and ShotReady and HudReady)
+            ReadyValue = Value
+        end,
+    },
+}, {__index = _G})
+
+local Chunk = assert(loadstring(table.concat(Sections, "\n")))
+setfenv(Chunk, Environment)
+Chunk()
+
+Environment.Tick(100)
+assert(not Environment.Ready and not ReadyValue and not ShotReady, "pending assets outside the stage bounds must keep the entire cinematic covered")
+
+Pending = 0
+Environment.Tick(100)
+assert(Environment.Ready and ReadyValue == "1" and Environment.Clock == 0, "the first shot must be prepared before revealing the cinematic at time zero")
+
+LabPending = 1
+Environment.Tick(1)
+assert(Environment.Clock == 0, "late assets must hold the playhead")
+LabPending = 0
+Environment.Tick(1)
+assert(Environment.Clock == 1)
+print("PASS cinematic waits for the complete scene and prepares the first shot before revealing it")

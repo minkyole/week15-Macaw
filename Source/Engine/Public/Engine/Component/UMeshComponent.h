@@ -70,6 +70,7 @@ namespace Engine {
         bool ResolveMaterial();
         virtual bool IsCollisionAssetPending() const;
         virtual bool IsVisualAssetPending() const;
+        bool HasPendingRenderAssets() const;
 
         /**
          * @brief 전체 덮어쓰기·슬롯 덮어쓰기·메시 기본값 순으로 슬롯 머티리얼을 구합니다.

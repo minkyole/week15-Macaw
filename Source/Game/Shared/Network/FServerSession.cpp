@@ -578,9 +578,9 @@ namespace Game {
 
         ++Peer.mActionsInWindow;
         auto* Controller{Peer.mController.Get()};
-        auto* Pawn{Controller != nullptr ? Controller->GetPawn() : nullptr};
-        if (Pawn != nullptr && Peer.mReplicatedPawnChannelId != 0 && !World.CallLuaNetworkGame("Action", *Pawn, Peer.mPlayerId, Action, Direction)) {
-            return Reject(Peer, "Cannot process the game action.");
+        auto* Pawn{Controller != nullptr && !Controller->IsPendingDestroy() ? Controller->GetPawn() : nullptr};
+        if (Pawn != nullptr && !Pawn->IsPendingDestroy() && Peer.mReplicatedPawnChannelId != 0 && !World.CallLuaNetworkGame("Action", *Pawn, Peer.mPlayerId, Action, Direction)) {
+            MACAW_LOG(LogServerSession, Warning, "Cannot process game action '{}' for player {}.", Action, Peer.mPlayerId);
         }
 
         return true;

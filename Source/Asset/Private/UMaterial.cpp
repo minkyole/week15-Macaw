@@ -112,13 +112,17 @@ namespace Asset {
     }
 
     Asset::UTexture2D* Asset::UMaterial::GetEffectiveGraphTexture(Index_t Slot, bool LoadNow) const {
+        bool Pending{};
+        return ResolveEffectiveGraphTexture(Slot, LoadNow, Pending);
+    }
+
+    Asset::UTexture2D* Asset::UMaterial::ResolveEffectiveGraphTexture(Index_t Slot, bool LoadNow, bool& Pending) const {
         const Asset::UMaterial* Source{GetGraphSource()};
         if (Source == nullptr || Slot >= Source->mMaterialGraphProgram.mTextures.size()) {
             return nullptr;
         }
 
         const auto& Binding{Source->mMaterialGraphProgram.mTextures[Slot]};
-        bool Pending{};
         Asset::UTexture2D* Override{Binding.mParameterId.IsValid() ? GetGraphTextureOverride(Binding.mParameterId, LoadNow, Pending) : nullptr};
 
         if (Override != nullptr && Binding.SupportsColorSpace(Override->IsSRGB())) {
@@ -401,6 +405,16 @@ namespace Asset {
     }
 
     bool Asset::UMaterial::AreTexturesReady() const {
+        if (GetMaterialGraph()) {
+            bool Ready{true};
+            for (Index_t Slot{}; Slot < GetMaterialGraphProgram().mTextures.size(); ++Slot) {
+                bool Pending{};
+                ResolveEffectiveGraphTexture(Slot, false, Pending);
+                Ready &= !Pending;
+            }
+            return Ready;
+        }
+
         ResolveDeferredTextures();
 
         return mTextureDependenciesResolved;

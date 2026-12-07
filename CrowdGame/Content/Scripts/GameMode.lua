@@ -1587,7 +1587,8 @@ local function NetworkUseFacility(Entry)
         return
     end
 
-    if Entry.Actor.StopMovement then Entry.Actor:StopMovement() end
+    local Movement = Entry.Actor:GetComponentByClass("UCharacterMovementComponent")
+    if Movement then Movement:StopCharacterMovement() end
     Entry.Animation, Entry.AnimationLoop, Entry.ActionTimeLeft = Facility.Animation, true, nil
 end
 
