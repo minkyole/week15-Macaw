@@ -55,7 +55,6 @@ namespace Game {
         const Core::FString& GetLoadingRole() const { return mLoadingRole; }
         void ClearLoadingRole() { mLoadingRole.clear(); }
         bool IsTravelPending() const { return mTravelPending; }
-        void BeginTravel() { mTravelPending = true; }
 
         const std::deque<Game::FClientSession::FReceivedChat>& GetChatHistory() const;
         void ClearChatHistory();

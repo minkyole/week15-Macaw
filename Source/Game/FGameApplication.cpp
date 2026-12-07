@@ -250,11 +250,19 @@ namespace Game {
                 }
                 const auto LobbyState{mClientSession.GetLobbyState()};
                 constexpr Uint8 StartFlags{Game::LobbyHostFlag | Game::LobbyCanStartFlag};
-                if (!Minimized && LobbyState && (*LobbyState & StartFlags) == StartFlags && (Input.WasPressed(Core::EKey::Enter, Core::EInputRoute::Game) || (Input.WasPressed(Core::EKey::E, Core::EInputRoute::Game) && IsNearLobbyStart(*World)))) {
-                    ShowLoadingFrame("게임 시작을 준비하는 중");
-                    mClientSession.BeginTravel();
-                    mServerConnection->Queue(Game::ENetMessage::StartMatch);
-                    mServerConnection->Flush();
+                if (!Minimized && !mClientSession.IsTravelPending() && LobbyState && (*LobbyState & StartFlags) == StartFlags) {
+                    bool Interact{Input.WasPressed(Core::EKey::E, Core::EInputRoute::Game)};
+                    for (Index_t Pad{}; Pad < Core::FInput::MaxGamepads; ++Pad) {
+                        if (Input.IsGamepadConnected(Pad)) {
+                            Interact |= Input.WasGamepadButtonPressed(Pad, Core::EGamepadButton::East, Core::EInputRoute::Game);
+                            break;
+                        }
+                    }
+
+                    if (Input.WasPressed(Core::EKey::Enter, Core::EInputRoute::Game) || (Interact && IsNearLobbyStart(*World))) {
+                        mServerConnection->Queue(Game::ENetMessage::StartMatch);
+                        mServerConnection->Flush();
+                    }
                 }
                 if (mClientSession.IsTravelPending()) {
                     mChat.Close(mPlatform.GetWindowHandle());

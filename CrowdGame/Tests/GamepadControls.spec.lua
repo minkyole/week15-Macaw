@@ -4,7 +4,7 @@ local function source(Name)
 end
 local Player, Lobby = source('PlayerController.lua'), source('Lobby.lua')
 local Keys, Buttons = {}, {}
-for I,Name in ipairs({'Space','E','Q','T','R','Shift','Tab','Alt','MouseRight','MouseLeft','W','S','D','A','Enter','Escape','LeftShift','RightShift','LeftAlt','RightAlt','P','Backspace'}) do Keys[Name]=100+I end
+for I,Name in ipairs({'Space','E','Q','T','R','Shift','Tab','Alt','MouseRight','MouseLeft','W','S','D','A','Enter','Escape','LeftShift','RightShift','LeftAlt','RightAlt','P','Backspace','Digit1','Digit2','Digit3'}) do Keys[Name]=100+I end
 for I,Name in ipairs({'South','East','West','North','Back','Start','LeftShoulder','RightShoulder','RightStick','Touchpad','DpadUp','DpadDown','DpadLeft','DpadRight'}) do Buttons[Name]=I-1 end
 local Devices, Down, Pressed, Keyboard, KeyboardPressed = {}, {}, {}, {}, {}
 local MouseX, MouseY = 0, 0
@@ -134,4 +134,26 @@ Down={};Tick();Pressed[0]={[Buttons.South]=true};Tick();Pressed={}
 assert(LEnv.Shared.Lobby.InputBlocked and Saved['CrowdGame.NpcCount'],'confirm saves and consumes closing frame')
 Tick();assert(not LEnv.Shared.Lobby.InputBlocked,'game input returns next frame')
 Devices={};Tick();assert(Text.LobbyHelp:find('WASD',1,true) and Text.LobbyPrompt:sub(1,1)=='E','lobby disconnect fallback')
+
+local Client = setmetatable({Input = Input, Key = Keys, GamepadButton = Buttons, Vector = Vector, Shared = {NetworkActions = {}},
+    World = {GetNetMode = function() return "Client" end, SetSessionValue = function() end, FindActor = LEnv.World.FindActor}, UI = LEnv.UI}, {__index = _G})
+local ClientLobby = assert(loadstring(Lobby))
+setfenv(ClientLobby, Client)
+ClientLobby()
+Client.BeginPlay()
+local Info = {PlayerId = 2, RoleChoice = "Random", StartBlockReason = "모두 레디하면 시작할 수 있어요",
+    Players = {{Name = "Host", PlayerId = 1, Ready = true}, {Name = "Guest", PlayerId = 2, Ready = false}}}
+KeyboardPressed = {[Keys.Digit1] = true, [Keys.R] = true}
+Client.Shared.LobbyClient.Tick(.016, Info)
+assert(table.concat(Client.Shared.NetworkActions, ",") == "LobbyRoleHider,LobbyToggleReady")
+assert(Text.LobbyPlayerReady1 == "레디" and Text.LobbyPlayerReady2 == "대기" and Text.LobbyReady == "[R] 레디")
+
+KeyboardPressed = {}
+Devices[0] = Pad(20, "PlayStation")
+Pressed[0] = {[Buttons.DpadRight] = true, [Buttons.DpadUp] = true}
+Client.Shared.NetworkActions = {}
+Info.RoleChoice, Info.Players[2].Ready = "Hider", true
+Client.Shared.LobbyClient.Tick(.016, Info)
+assert(table.concat(Client.Shared.NetworkActions, ",") == "LobbyRoleHunter,LobbyToggleReady")
+assert(Text.LobbyPlayerReady2 == "레디" and Text.LobbyReady == "[↑] 레디 취소")
 print('PASS gamepad controls, analog movement, trigger edges, PS/Xbox/Nintendo hints, HUD badges, network actions, disconnect, lobby navigation/repeat/save/input consumption and mouse coexistence')

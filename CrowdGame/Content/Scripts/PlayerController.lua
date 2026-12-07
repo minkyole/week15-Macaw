@@ -1498,7 +1498,8 @@ local function ReadNetworkSnapshot(Snapshot)
             NetworkView.NoticeId = NoticeId
             NetworkView.KickHitId = tonumber(Fields[23]) or 0
         elseif Fields[1] == "L" then
-            NetworkView.Match = {Host = tonumber(Fields[2]), Indexes = {tonumber(Fields[3]), tonumber(Fields[4]), tonumber(Fields[5]), tonumber(Fields[6])}}
+            NetworkView.Match = {Host = tonumber(Fields[2]), Indexes = {tonumber(Fields[3]), tonumber(Fields[4]), tonumber(Fields[5]), tonumber(Fields[6])},
+                RoleChoice = OptionalText(Fields[7]), StartBlockReason = Fields[8]}
         elseif Fields[1] == "E" then
             -- 서버 스크립트가 다시 시작되면 이벤트 Id도 처음부터 다시 셉니다.
             if NetworkView.Epoch ~= Fields[2] then
@@ -1524,7 +1525,8 @@ local function ReadNetworkSnapshot(Snapshot)
                 NetworkView.ShotId = Id
             end
         elseif Fields[1] == "B" then
-            table.insert(NetworkView.Board, {Name = Fields[2], Role = Fields[3], Score = tonumber(Fields[4]), Down = tonumber(Fields[5]) == 1, Rank=tonumber(Fields[6]), PlayerId=tonumber(Fields[7])})
+            table.insert(NetworkView.Board, {Name = Fields[2], Role = Fields[3], Score = tonumber(Fields[4]), Down = tonumber(Fields[5]) == 1,
+                Rank = tonumber(Fields[6]), PlayerId = tonumber(Fields[7]), Ready = Fields[8] == "1"})
         elseif Fields[1] == "P" then
             table.insert(NetworkView.Actors, {Key = "P" .. Fields[2], PlayerId = tonumber(Fields[2]), Model = OptionalText(Fields[3]),
                 Animation = OptionalText(Fields[4]), Loop = tonumber(Fields[5]) == 1, Rate = 1, Targeted = tonumber(Fields[6]) == 1,
@@ -1876,7 +1878,8 @@ function NetworkView.Tick(DeltaTime, Snapshot, Replicas)
     if Config.IsLobby and Shared.LobbyClient then
         local Match = NetworkView.Match
         Shared.LobbyClient.Tick(DeltaTime, {Location = OwnPawn and OwnPawn:IsValid() and OwnPawn:GetActorLocation() or nil,
-            IsHost = Match ~= nil and Match.Host == NetworkView.PlayerId, Indexes = Match and Match.Indexes})
+            IsHost = Match ~= nil and Match.Host == NetworkView.PlayerId, Indexes = Match and Match.Indexes, RoleChoice = Match and Match.RoleChoice,
+            Players = NetworkView.Board, PlayerId = NetworkView.PlayerId, StartBlockReason = Match and Match.StartBlockReason})
     end
     if not Story or not Story.Update(Step) then NetworkInput(Entry) end
     UpdateHUD(Step)

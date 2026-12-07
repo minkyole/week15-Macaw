@@ -1359,16 +1359,15 @@ function Game.StartRound(PlayerRole)
     end
 
     if Players then
-        local Reserved, HunterCount, Complete = {}, 0, true
+        local Reserved, Complete = {}, true
         for _, Entry in ipairs(Players) do
             local Role = Entry.PlayerId and World.GetSessionValue and World.GetSessionValue("Macaw.MatchRole." .. Entry.PlayerId)
-            Reserved[Entry.PlayerId or Entry.Id] = Role
-            if Role == "Hunter" then HunterCount = HunterCount + 1 end
+            Reserved[Entry] = Role
             if Role ~= "Hunter" and Role ~= "Hider" then Complete = false end
         end
-        local HunterIndex = math.random(#Players)
+        local HunterIndex = not Complete and math.random(#Players)
         for Index, Entry in ipairs(Players) do
-            SetRole(Entry, Complete and HunterCount == 1 and Reserved[Entry.PlayerId or Entry.Id] or (Index == HunterIndex and "Hunter" or "Hider"))
+            SetRole(Entry, Complete and Reserved[Entry] or (Index == HunterIndex and "Hunter" or "Hider"))
         end
         return
     end
@@ -1606,13 +1605,53 @@ end
 local Network = {}
 Game.Network = Network
 
+local function LobbyBlockReason(Players)
+    if #Players < 2 then return "두 명 이상 입장하면 시작할 수 있어요" end
+    local HasHunter, HasHider, HasAutomatic = false, false, false
+    for _, Entry in ipairs(Players) do
+        if not Entry.LobbyReady then return "모두 레디하면 시작할 수 있어요" end
+        HasHunter = HasHunter or Entry.LobbyRole == "Hunter"
+        HasHider = HasHider or Entry.LobbyRole == "Hider"
+        HasAutomatic = HasAutomatic or (Entry.LobbyRole ~= "Hunter" and Entry.LobbyRole ~= "Hider")
+    end
+    if not HasAutomatic and not (HasHunter and HasHider) then
+        return "하이더와 헌터가 각각 한 명 이상 필요해요"
+    end
+    return ""
+end
+
+local function RefreshLobbyStart()
+    if Config.IsLobby and World.SetSessionValue then
+        World.SetSessionValue("Macaw.Lobby.BlockReason", LobbyBlockReason(MatchPlayers()))
+    end
+end
+
 -- Called only by the server when the host starts: reserve roles before travel.
 function Network.PrepareRoles()
     local Players = MatchPlayers()
-    if #Players < 2 or not World.SetSessionValue then return nil end
-    local Hunter = math.random(#Players)
-    for Index, Entry in ipairs(Players) do
-        World.SetSessionValue("Macaw.MatchRole." .. Entry.PlayerId, Index == Hunter and "Hunter" or "Hider")
+    if not Config.IsLobby or not World.SetSessionValue then return nil end
+    local BlockReason = LobbyBlockReason(Players)
+    if BlockReason ~= "" then return BlockReason end
+
+    local Roles, Automatic = {}, {}
+    local HasHunter = false
+    for _, Entry in ipairs(Players) do
+        local Choice = Entry.LobbyRole
+        if Choice == "Hunter" or Choice == "Hider" then
+            Roles[Entry.PlayerId] = Choice
+            HasHunter = HasHunter or Choice == "Hunter"
+        else
+            table.insert(Automatic, Entry.PlayerId)
+        end
+    end
+    if not HasHunter then
+        Roles[table.remove(Automatic, math.random(#Automatic))] = "Hunter"
+    end
+    for _, PlayerId in ipairs(Automatic) do
+        Roles[PlayerId] = "Hider"
+    end
+    for PlayerId, Role in pairs(Roles) do
+        World.SetSessionValue("Macaw.MatchRole." .. PlayerId, Role)
     end
     World.SetSessionValue("Macaw.MatchRole.Count", tostring(#Players))
     return ""
@@ -1637,6 +1676,7 @@ function Network.Join(Pawn, PlayerId)
     end
     if Config.IsLobby then
         SetRole(Entry, "Hunter")
+        RefreshLobbyStart()
     elseif Round.State == "Playing" then
         -- 두 명이 모이면 라운드가 바로 시작되므로, 그 뒤에 들어온 플레이어는 하이더로 합류합니다.
         SetRole(Entry, "Hider")
@@ -1663,6 +1703,7 @@ function Network.Leave(Pawn)
                 break
             end
         end
+        RefreshLobbyStart()
     end
     return ""
 end
@@ -1780,8 +1821,24 @@ local function ChangeMatchOption(Entry, Action)
     return true
 end
 
-function Network.Action(Pawn, _, Action, Direction)
+function Network.Action(Pawn, PlayerId, Action, Direction)
     local Entry = Game.Find(Pawn)
+    if Entry and Entry.PlayerId == PlayerId and Round.State == "Lobby" then
+        if Action == "LobbyToggleReady" then
+            Entry.LobbyReady = not Entry.LobbyReady
+            RefreshLobbyStart()
+            return ""
+        end
+        local Choice = Action:match("^LobbyRole(%a+)$")
+        if Choice == "Random" or Choice == "Hider" or Choice == "Hunter" then
+            if (Entry.LobbyRole or "Random") ~= Choice then
+                Entry.LobbyRole = Choice
+                Entry.LobbyReady = false
+                RefreshLobbyStart()
+            end
+            return ""
+        end
+    end
     if Entry and Action == "Reset" and not IsDown(Entry) and Entry.SpawnTransform then
         Game.LeaveFacility(Entry)
         Entry.Action, Entry.Animation, Entry.ActionTimeLeft = nil, nil, nil
@@ -1959,7 +2016,7 @@ function Network.Snapshot(Pawn)
         local Host = RoomHost()
         local Indexes = {}
         for Index, Option in ipairs(Config.MatchOptions) do Indexes[Index] = Option.Index or Option.Default end
-        SnapshotRow(Rows, "L", Host and Host.PlayerId or 0, Indexes[1], Indexes[2], Indexes[3], Indexes[4])
+        SnapshotRow(Rows, "L", Host and Host.PlayerId or 0, Indexes[1], Indexes[2], Indexes[3], Indexes[4], Viewer.LobbyRole or "Random", World.GetSessionValue("Macaw.Lobby.BlockReason"))
     end
 
     local Board = {}
@@ -1968,7 +2025,7 @@ function Network.Snapshot(Pawn)
         if Entry.Kind == "Player" then
             local ShowRole = Entry == Viewer or Round.State == "Ended" or Round.State == "Leaving"
             table.insert(Board, {Id=Entry.Id, PlayerId=Entry.PlayerId, Name = Entry.Nickname or ("Player " .. Entry.PlayerId),
-                Role = ShowRole and (Entry.PendingRole or Entry.Role) or "", Score = Entry.Score, Down = IsDown(Entry)})
+                Role = ShowRole and (Entry.PendingRole or Entry.Role) or "", Score = Entry.Score, Down = IsDown(Entry), Ready = Entry.LobbyReady})
             SnapshotRow(Rows, "P", Entry.PlayerId, Entry.Model, Entry.Animation, Entry.AnimationLoop and 1 or 0,
                 Entry.Targeted and 1 or 0, Marker, Entry.AnimationId or 0, IsDown(Entry) and 1 or 0,
                 Entry.Aiming and (Round.State == "Playing" or Round.State == "Lobby") and 1 or 0,
@@ -1985,7 +2042,7 @@ function Network.Snapshot(Pawn)
     Game.RankScoreboard(Board)
     for _, Row in ipairs(Board) do
         local Name = Row.Name
-        SnapshotRow(Rows, "B", Name, Row.Role, Row.Score, Row.Down and 1 or 0, Row.Rank, Row.PlayerId)
+        SnapshotRow(Rows, "B", Name, Row.Role, Row.Score, Row.Down and 1 or 0, Row.Rank, Row.PlayerId, Config.IsLobby and (Row.Ready and 1 or 0) or nil)
     end
     -- 최근 소리·사격 이벤트. 클라이언트는 처음 보는 Id만 재생합니다.
     SnapshotRow(Rows, "E", Sound.Epoch)
@@ -2009,6 +2066,7 @@ function BeginPlay()
         Config.BotHiders = 0
         Shared.Lobby = {InputBlocked = false}
         if RoomLobbyScene then
+            Round.State = "Lobby"
             Shared.NetworkGame = Game.Network
             LoadMatchOptions()
         end

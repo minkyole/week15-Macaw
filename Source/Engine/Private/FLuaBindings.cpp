@@ -1600,7 +1600,8 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     Lua.new_enum<Core::EKey>("Key", {{"F1", Core::EKey::F1}, {"W", Core::EKey::W}, {"A", Core::EKey::A}, {"S", Core::EKey::S}, {"D", Core::EKey::D}, {"C", Core::EKey::C}, {"V", Core::EKey::V}, {"F", Core::EKey::F}, {"Q", Core::EKey::Q}, {"R", Core::EKey::R}, {"E", Core::EKey::E}, {"X", Core::EKey::X}, {"K", Core::EKey::K}, {"H", Core::EKey::H}, {"Z", Core::EKey::Z}, {"Space", Core::EKey::Space}, {"Backspace", Core::EKey::Backspace}, {"Delete", Core::EKey::Delete}, {"Shift", Core::EKey::Shift}, {"LeftShift", Core::EKey::LeftShift}, {"RightShift", Core::EKey::RightShift}, {"MouseLeft", Core::EKey::MouseLeft}, {"MouseRight", Core::EKey::MouseRight},
         {"B", Core::EKey::B}, {"G", Core::EKey::G}, {"I", Core::EKey::I}, {"J", Core::EKey::J}, {"L", Core::EKey::L}, {"M", Core::EKey::M}, {"N", Core::EKey::N}, {"O", Core::EKey::O}, {"P", Core::EKey::P}, {"T", Core::EKey::T}, {"U", Core::EKey::U}, {"Y", Core::EKey::Y},
         {"Tab", Core::EKey::Tab}, {"Enter", Core::EKey::Enter}, {"Escape", Core::EKey::Escape}, {"Control", Core::EKey::Control},
-        {"Alt", Core::EKey::Alt}, {"LeftAlt", Core::EKey::LeftAlt}, {"RightAlt", Core::EKey::RightAlt}, {"MouseMiddle", Core::EKey::MouseMiddle}});
+        {"Alt", Core::EKey::Alt}, {"LeftAlt", Core::EKey::LeftAlt}, {"RightAlt", Core::EKey::RightAlt}, {"MouseMiddle", Core::EKey::MouseMiddle},
+        {"Digit1", static_cast<Core::EKey>('1')}, {"Digit2", static_cast<Core::EKey>('2')}, {"Digit3", static_cast<Core::EKey>('3')}});
 
     // 모든 스크립트가 함께 보는 테이블입니다. 스크립트마다 전역 환경이 따로라서, 캐릭터 목록이나 라운드 상태처럼 나눠 쓸 값은 여기에 둡니다.
     Engine::RegisterGamepadButtons(Lua);

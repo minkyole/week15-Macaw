@@ -201,10 +201,46 @@ local reserved={}
 server.World.SetSessionValue=function(k,v)reserved[k]=v end
 server.World.GetSessionValue=function(k)return reserved[k]end
 for i,p in ipairs(players)do p.PlayerId=i end
+local ServerConfig, ServerRound = server.Shared.Config, server.Shared.Round
+local Network = server.Shared.Game.Network
+local FindActor = server.World.FindActor
+server.World.FindActor = function(Name) if Name == "Lobby" then return true end end
+reserved["Macaw.MultiplayerLobbyScene"] = "Maps/Lobby.masset"
+server.BeginPlay()
+server.World.FindActor = FindActor
+assert(ServerConfig.IsLobby and ServerRound.State == "Lobby")
+assert(Network.PrepareRoles():find("레디", 1, true) and not reserved["Macaw.MatchRole.Count"])
+for _, Player in ipairs(players) do
+    Network.Action(Player.Actor, Player.PlayerId, "LobbyToggleReady")
+end
+Network.Action(players[1].Actor, 1, "LobbyToggleReady")
+assert(Network.PrepareRoles():find("레디", 1, true))
+Network.Action(players[1].Actor, 1, "LobbyToggleReady")
+Network.Action(players[1].Actor, 1, "LobbyRoleRandom")
+assert(players[1].LobbyReady)
 choice=3
-assert(server.Shared.Game.Network.PrepareRoles()=="")
+assert(Network.PrepareRoles()=="")
 assert(reserved["Macaw.MatchRole.Count"]=="4")
 for i=1,4 do assert(reserved["Macaw.MatchRole."..i]==(i==3 and "Hunter" or "Hider"))end
+
+local function SelectRole(Player, Role)
+    Network.Action(Player.Actor, Player.PlayerId, "LobbyRole" .. Role)
+    assert(not Player.LobbyReady and Player.Role == "Hunter")
+    Network.Action(Player.Actor, Player.PlayerId, "LobbyToggleReady")
+end
+
+for _, Player in ipairs(players) do
+    Player.Role = "Hunter"
+    SelectRole(Player, "Hider")
+end
+assert(Network.PrepareRoles():find("각각", 1, true))
+assert(reserved["Macaw.MatchRole.3"] == "Hunter")
+SelectRole(players[2], "Hunter")
+SelectRole(players[4], "Hunter")
+assert(Network.PrepareRoles() == "")
+assert(reserved["Macaw.MatchRole.2"] == "Hunter" and reserved["Macaw.MatchRole.4"] == "Hunter")
+assert(reserved["Macaw.MatchRole.1"] == "Hider" and reserved["Macaw.MatchRole.3"] == "Hider")
+ServerConfig.IsLobby = false
 choice=1
 server.Shared.Game.StartRound()
 for i,p in ipairs(players)do assert(p.Role==reserved["Macaw.MatchRole."..i],"preview role must survive the scene change and round start")end

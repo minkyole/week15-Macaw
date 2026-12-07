@@ -260,7 +260,14 @@ namespace Game {
         }
 
         const auto HostId{mIsLobby ? GetRoomHost() : Uint64{}};
-        const auto LobbyState{static_cast<Uint8>(mIsLobby && CanStartMatch() ? Game::LobbyCanStartFlag : 0)};
+        Core::FString LobbyBlockReason{};
+        const auto* World{mEngine.GetWorld(mWorldHandle)};
+        if (mIsLobby && World != nullptr) {
+            if (const auto* Instance{World->GetGameInstance()}) {
+                Instance->TryGetSessionValue("Macaw.Lobby.BlockReason", LobbyBlockReason);
+            }
+        }
+        const auto LobbyState{static_cast<Uint8>(mIsLobby && LobbyBlockReason.empty() && CanStartMatch() ? Game::LobbyCanStartFlag : 0)};
         for (auto Position{mPeers.begin()}; Position != mPeers.end();) {
             auto& Peer{*Position};
             if (Peer.mState == EState::Joined && !Peer.mConnection->HasPendingSend()) {
@@ -476,8 +483,14 @@ namespace Game {
                 // are consumed by GameMode when every expected player has joined the match.
                 auto* HostController{Peer.mController.Get()};
                 auto* HostPawn{HostController != nullptr ? HostController->GetPawn() : nullptr};
-                if (mHasLuaNetworkGame && HostPawn != nullptr) {
-                    World.CallLuaNetworkGame("PrepareRoles", *HostPawn, Peer.mPlayerId, {}, FVector{});
+                if (mHasLuaNetworkGame) {
+                    const auto RoleResult{HostPawn != nullptr ? World.CallLuaNetworkGame("PrepareRoles", *HostPawn, Peer.mPlayerId, {}, FVector{}) : std::nullopt};
+                    if (!RoleResult) {
+                        return Peer.mConnection->Queue(Game::ENetMessage::RoomError, "플레이어의 역할을 배정할 수 없습니다.");
+                    }
+                    if (!RoleResult->empty()) {
+                        return Peer.mConnection->Queue(Game::ENetMessage::RoomError, *RoleResult);
+                    }
                 }
                 // Flush each player's private role before OpenScene can block.
                 for (auto& Client : mPeers) {
@@ -512,7 +525,7 @@ namespace Game {
             return true;
         }
         if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::GameAction) {
-            return HandleGameAction(Peer, World, Message.mPayload);
+            return mMatchStarting || HandleGameAction(Peer, World, Message.mPayload);
         }
         if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::SendChat) {
             HandleChat(Peer, Message.mPayload);

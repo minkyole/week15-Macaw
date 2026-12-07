@@ -15,11 +15,15 @@ local Options = {
     {Key = "NpcCount", Label = "NPC 수", Default = 5, Values = {}},
     {Key = "TimeLimit", Label = "시간 제한", Default = 8, Values = {}},
     {Key = "Rounds", Label = "라운드 수", Default = 1, Values = {{Value = "1", Text = "1라운드"}}},
-    {Key = "PlayerRole", Label = "내 역할", Default = 1, Values = {
-        {Value = "Random", Text = "랜덤 배정"},
+    {Key = "PlayerRole", Label = "내 역할", Default = 3, Values = {
+        {Value = "Hider", Text = "하이더", Key = "Digit1", Pad = "DpadLeft", PadLabel = "←"},
+        {Value = "Hunter", Text = "헌터", Key = "Digit2", Pad = "DpadRight", PadLabel = "→"},
+        {Value = "Random", Text = "자동 배정", Key = "Digit3", Pad = "DpadDown", PadLabel = "↓"},
     }},
     {Key = "BotHiders", Label = "봇 하이더", Default = 3, Values = {}},
 }
+
+local RoleChoices = Options[5].Values
 
 for Count = 5, 60, 5 do
     table.insert(Options[2].Values, {Value = tostring(Count), Text = Count .. "명"})
@@ -39,6 +43,7 @@ local IntroScene = "Maps/Cinematic.masset"
 local Gold = {0.86, 0.71, 0.40, 1}
 local Cream = {0.97, 0.92, 0.82, 1}
 local Dim = {0.72, 0.66, 0.56, 1}
+local LobbyPanelColor = {0.06, 0.05, 0.05, 0.84}
 
 -- 멀티 클라이언트에서는 엔진이 모든 맵에서 이 스크립트를 읽고, PlayerController.lua가 Shared.LobbyClient.Tick을 부릅니다.
 -- 값은 서버(GameMode.lua의 Config.MatchOptions)가 정하고, 여기서는 그리기와 변경 요청("Set<Key>Up/Down")만 합니다.
@@ -193,6 +198,42 @@ local function Txt(Id, Value, Options)
     UI.SetText(Id, Value, Scaled(Options))
 end
 
+local function DrawRoleChoices()
+    local Height = Client.StartBlockReason and Client.StartBlockReason ~= "" and 123 or 86
+    Img("LobbyRolePanel", nil, {AnchorY = 0, AlignY = 0, Y = 123, Width = 640, Height = Height, Color = LobbyPanelColor, Z = 9})
+    Txt("LobbyRoleLabel", "내 역할", {AnchorY = 0, X = -235, Y = 145, Width = 110, Size = 20, Color = Cream, Z = 10})
+    for Index, Choice in ipairs(RoleChoices) do
+        local Hint = LobbyPad and Choice.PadLabel or tostring(Index)
+        local Selected = Choice.Value == Client.RoleChoice
+        local X = -225 + Index * 150
+        if Selected then
+            Img("LobbyRoleSelected", nil, {AnchorY = 0, X = X, Y = 145, Width = 143, Height = 31, Color = {0.34, 0.24, 0.12, 1}, Z = 10})
+        end
+        Txt("LobbyRole" .. Choice.Value, "[" .. Hint .. "] " .. Choice.Text,
+            {AnchorY = 0, X = X, Y = 145, Width = 150, Size = 22, Color = Selected and Gold or Dim, Z = 11})
+    end
+end
+
+local function DrawLobbyPlayers()
+    local MyReady = false
+    Img("LobbyPlayersPanel", nil, {AnchorX = 1, AnchorY = 0, AlignX = 1, AlignY = 0, X = -26, Y = 123, Width = 298, Height = 58 + #Client.Players * 30, Color = LobbyPanelColor, Z = 9})
+    Txt("LobbyPlayers", "참가자", {AnchorX = 1, AnchorY = 0, AlignX = 1, Align = "Left", X = -45, Y = 145, Width = 260, Size = 24, Color = Gold, Z = 10})
+    for Index, Player in ipairs(Client.Players) do
+        local IsSelf = Player.PlayerId == Client.PlayerId
+        if IsSelf then MyReady = Player.Ready end
+        local Y = 183 + (Index - 1) * 30
+        local Name = IsSelf and Player.Name .. " (나)" or Player.Name
+        Txt("LobbyPlayer" .. Index, Name, {AnchorX = 1, AnchorY = 0, AlignX = 1, Align = "Left", X = -131, Y = Y, Width = 174, Size = 17, Color = Cream, Z = 10})
+        Txt("LobbyPlayerReady" .. Index, Player.Ready and "레디" or "대기", {AnchorX = 1, AnchorY = 0, AlignX = 1, Align = "Right", X = -45, Y = Y, Width = 80, Size = 17, Color = Player.Ready and Gold or Dim, Z = 10})
+    end
+    local ReadyHint = LobbyPad and "↑" or "R"
+    local ReadyText = MyReady and "레디 취소" or "레디"
+    Txt("LobbyReady", "[" .. ReadyHint .. "] " .. ReadyText, {AnchorY = 0, Y = 187, Width = 480, Size = 24, Color = MyReady and Gold or Cream, Z = 10})
+    if Client.StartBlockReason and Client.StartBlockReason ~= "" then
+        Txt("LobbyStartBlockReason", Client.StartBlockReason, {AnchorY = 0, Y = 224, Width = 660, Size = 19, Color = Cream, Z = 10})
+    end
+end
+
 -- 9조각 패널(Panel.png, 모서리 24px). X, Y는 가운데입니다.
 local PanelUV = {0, 0.25, 0.75, 1}
 local function Panel(Id, X, Y, W, H, Z)
@@ -326,7 +367,7 @@ function BeginPlay()
     World.SetSessionValue("Macaw.Intro.Played", "") -- 새 게임마다 인트로를 다시 봅니다(CinematicDirector.lua).
     if IsClient then
         if not World.FindActor("Lobby_Settings") then return end  -- 로비 맵이 아니면 아무것도 하지 않습니다.
-        -- 멀티에서는 역할과 봇 하이더를 고르지 않습니다(서버가 역할을 나눔). 앞의 네 항목은 서버 설정과 순서가 같습니다.
+        -- 방 설정창의 앞 네 항목은 서버 설정과 순서가 같습니다.
         Options = {Options[1], Options[2], Options[3], Options[4]}
         for _, Option in ipairs(Options) do Option.Index = Option.Default end
         Shared.Lobby = {InputBlocked = false}
@@ -417,6 +458,17 @@ function Tick(DeltaTime)
             end
         end
     else
+        if IsClient and Client.RoleChoice then
+            for _, Choice in ipairs(RoleChoices) do
+                if Input.WasPressed(Key[Choice.Key]) or LobbyButton(Choice.Pad, true) then
+                    table.insert(Shared.NetworkActions, "LobbyRole" .. Choice.Value)
+                    break
+                end
+            end
+            if Input.WasPressed(Key.R) or LobbyButton("DpadUp", true) then
+                table.insert(Shared.NetworkActions, "LobbyToggleReady")
+            end
+        end
         local Station = NearestStation()
         if Station and (Input.WasPressed(Key.E) or LobbyButton("East", true)) then
             Consumed = true
@@ -458,6 +510,10 @@ function Tick(DeltaTime)
         Txt("LobbySummary", Options[1].Values[Options[1].Index].Text .. "  |  NPC " .. Options[2].Values[Options[2].Index].Text
             .. "  |  " .. Options[3].Values[Options[3].Index].Text .. "  |  " .. Options[4].Values[Options[4].Index].Text,
             {AnchorY = 0, Y = 95, Width = 1400, Size = 23, Color = Cream, Z = 10})
+        if IsClient and Client.RoleChoice then
+            DrawRoleChoices()
+            DrawLobbyPlayers()
+        end
         local PS = LobbyPad and LobbyPad.Type == "PlayStation"
         local Nintendo = LobbyPad and LobbyPad.Type == "Nintendo"
         local PadHelp = "왼쪽 스틱 이동 / 오른쪽 스틱 시점 / " .. (PS and "R1" or Nintendo and "R" or "RB") .. " 달리기 / " .. LobbyConfirmLabel() .. " 점프 / "
@@ -471,7 +527,8 @@ function Tick(DeltaTime)
             Panel("Interaction", 0, 190, 700, 80, 9)
             local Label = LobbyInteractLabel() .. Station.Label:sub(2)
             if IsClient and Station.Kind == "Start" then
-                Label = Client.IsHost and (LobbyInteractLabel() .. "  게임 시작 (두 명 이상)") or "방장이 게임을 시작할 때까지 기다려 주세요"
+                Label = Client.IsHost and (Client.StartBlockReason == "" and (LobbyInteractLabel() .. "  게임 시작") or Client.StartBlockReason or Label)
+                    or "방장이 게임을 시작할 때까지 기다려 주세요"
             elseif IsClient and Station.Kind == "Settings" and not Client.IsHost then
                 Label = "게임 설정은 방장만 바꿀 수 있어요"
             end

@@ -384,7 +384,7 @@ namespace Game {
             Status = Notice;
         } else if (LobbyState) {
             if (*LobbyState & Game::LobbyHostFlag) {
-                Status = *LobbyState & Game::LobbyCanStartFlag ? "Enter / 출발대 E : 게임 시작" : "두 명 이상 입장하면 시작할 수 있습니다";
+                Status = *LobbyState & Game::LobbyCanStartFlag ? "Enter / 출발대 E : 게임 시작" : "참가자 목록에서 시작 조건을 확인하세요";
             } else {
                 Status = "방장이 게임을 시작할 때까지 기다려 주세요";
             }
