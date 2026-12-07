@@ -3,6 +3,7 @@
 #include "Core/Literals/QuantityTypes.h"
 #include "Engine/Navigation/ANavigationData.h"
 
+#include <functional>
 #include <memory>
 
 #include "ARecastNavMesh.generated.h"
@@ -41,6 +42,7 @@ namespace Engine {
         bool BuildNavigation(const Core::TArray<FBox>& Bounds, Core::FString& Error) override;
         bool PostDuplicate(const CoreUObject::UObject* Source, const CoreUObject::FObjectDuplicationContext* Context) override;
         Engine::FNavigationPath FindPath(const FVector& Start, const FVector& Goal) const override;
+        bool FindNearestPolygonCenter(const FVector& Location, FVector& OutCenter, const std::function<bool(const FVector&)>& IsUsable) const;
         bool TraceNavigation(const FVector& Start, const FVector& End, float VerticalExtent, float& Fraction, FVector& Normal) const;
         void DrawNavigation(Engine::FPrimitiveDrawInterface& DrawInterface) const override;
 

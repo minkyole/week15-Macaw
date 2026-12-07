@@ -708,6 +708,42 @@ namespace PhysicsRuntime {
         return true;
     }
 
+    bool PhysicsRuntime::FBodyInstance::HasBlockingOverlap(const FVector& Offset, const PhysicsRuntime::FIgnoreBodyPredicate& ShouldIgnore) const {
+        if (mActor == nullptr || mScene == nullptr || mScene->GetScene() == nullptr || !IsQueryCollisionEnabled() || !Offset.IsFinite()) {
+            return false;
+        }
+
+        const Core::FScopedStatTimer StatTimer{PhysicsRuntime::PhysicsStats::OverlapQueryTime};
+        PhysicsRuntime::PhysicsStats::OverlapQueries.Add();
+
+        Core::TArray<physx::PxShape*> Shapes{};
+        Shapes.resize(mActor->getNbShapes());
+        mActor->getShapes(Shapes.data(), static_cast<physx::PxU32>(Shapes.size()));
+
+        const physx::PxTransform ActorPose{mActor->getGlobalPose()};
+        const physx::PxTransform Pose{ActorPose.p + PhysicsRuntime::ToPxVec3(Offset), ActorPose.q};
+        FResponseQueryFilter Callback{*this, physx::PxQueryHitType::eTOUCH, physx::PxQueryHitType::eNONE, ShouldIgnore};
+        const physx::PxQueryFilterData Filter{physx::PxQueryFlag::eSTATIC | physx::PxQueryFlag::eDYNAMIC | physx::PxQueryFlag::ePREFILTER | physx::PxQueryFlag::eANY_HIT};
+        for (const physx::PxShape* Shape : Shapes) {
+            if (!Shape->getFlags().isSet(physx::PxShapeFlag::eSCENE_QUERY_SHAPE)) {
+                continue;
+            }
+
+            const physx::PxGeometryHolder Geometry{Shape->getGeometry()};
+            const auto Type{Geometry.getType()};
+            if (Type != physx::PxGeometryType::eBOX && Type != physx::PxGeometryType::eSPHERE && Type != physx::PxGeometryType::eCAPSULE && Type != physx::PxGeometryType::eCONVEXMESH) {
+                continue;
+            }
+
+            physx::PxOverlapBuffer Hit{};
+            if (mScene->GetScene()->overlap(Geometry.any(), Pose * Shape->getLocalPose(), Hit, Filter, &Callback)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @brief 바디의 형상을 현재 자세에서 Delta만큼 쓸어 처음 막히는 바디를 찾습니다.
      */

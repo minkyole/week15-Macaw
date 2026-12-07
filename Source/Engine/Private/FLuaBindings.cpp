@@ -684,6 +684,15 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
         return Movement != nullptr && Movement->DoJump();
     };
+    Component["FindNavigationRecoveryLocation"] = [](const FLuaComponentRef& Ref) -> sol::optional<FVector> {
+        const auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
+        FVector Location{};
+        if (Movement == nullptr || !Movement->FindNavigationRecoveryLocation(Location)) {
+            return sol::nullopt;
+        }
+
+        return Location;
+    };
     Component["IsMovingOnGround"] = [](const FLuaComponentRef& Ref) {
         const auto* Movement{CoreUObject::Cast<Engine::UCharacterMovementComponent>(Ref.Get())};
         return Movement != nullptr && Movement->IsMovingOnGround();

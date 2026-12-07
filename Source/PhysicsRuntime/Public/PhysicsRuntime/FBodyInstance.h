@@ -262,6 +262,7 @@ namespace PhysicsRuntime {
          *       이 바디가 쿼리에 참여하지 않으면 찾지 않습니다. 자기 강체는 제외하고, FBodyInstance가 만들지 않은 강체는 무시합니다.
          */
         bool OverlapMulti(Core::TArray<FBodyInstance*>& OutOverlaps) const;
+        bool HasBlockingOverlap(const FVector& Offset, const PhysicsRuntime::FIgnoreBodyPredicate& ShouldIgnore) const;
 
         /**
          * @brief 바디의 형상을 현재 자세에서 Delta만큼 쓸어 처음 막히는 바디를 찾습니다.

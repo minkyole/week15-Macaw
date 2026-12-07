@@ -43,6 +43,8 @@ namespace Engine {
 		bool ApplyMoveState(const Engine::FCharacterMoveState& State);
 		bool ApplyReplicatedMovement(const FVector& Velocity, Engine::EMovementMode Mode);
 
+		bool FindNavigationRecoveryLocation(FVector& OutLocation) const;
+
 		Engine::EMovementMode GetMovementMode() const;
 		bool SetMovementMode(Engine::EMovementMode Mode);
 

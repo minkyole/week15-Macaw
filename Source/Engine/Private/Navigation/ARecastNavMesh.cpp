@@ -7,6 +7,7 @@
 #include "Navigation/RecastNavMeshGenerator.h"
 #include "Serialization/MemoryArchive.h"
 
+#include <recastnavigation/DetourCommon.h>
 #include <recastnavigation/DetourNavMeshQuery.h>
 
 #include <algorithm>
@@ -131,6 +132,7 @@ namespace Engine {
         bool InitializeQuery();
         const Engine::ARecastNavMesh::FBakedNavMesh& GetMesh() const;
         Engine::FNavigationPath FindPath(const FVector& Start, const FVector& Goal) const;
+        bool FindNearestPolygonCenter(const FVector& Location, FVector& OutCenter, const std::function<bool(const FVector&)>& IsUsable) const;
         bool TraceNavigation(const FVector& Start, const FVector& End, float VerticalExtent, float& Fraction, FVector& Normal) const;
         void Draw(Engine::FPrimitiveDrawInterface& DrawInterface) const;
 
@@ -255,6 +257,75 @@ namespace Engine {
         }
 
         return Result;
+    }
+
+    bool FPImplRecastNavMesh::FindNearestPolygonCenter(const FVector& Location, FVector& OutCenter, const std::function<bool(const FVector&)>& IsUsable) const {
+        if (!Location.IsFinite() || !IsUsable) {
+            return false;
+        }
+
+        struct FTileCandidate {
+            const dtMeshTile* mTile{};
+            float mDistanceSquared{};
+        };
+
+        const FVector Position{Engine::ToRecastPosition(Location)};
+        Core::TArray<FTileCandidate> Tiles{};
+        for (int Index{}; Index < mMesh->getMaxTiles(); ++Index) {
+            const dtMeshTile* Tile{mMesh->getTile(Index)};
+            if (Tile == nullptr || Tile->header == nullptr) {
+                continue;
+            }
+
+            const dtMeshHeader& Bounds{*Tile->header};
+            const FVector Closest{std::clamp(Position.x, Bounds.bmin[0], Bounds.bmax[0]), std::clamp(Position.y, Bounds.bmin[1], Bounds.bmax[1]), std::clamp(Position.z, Bounds.bmin[2], Bounds.bmax[2])};
+            Tiles.push_back({Tile, (Closest - Position).LengthSquared()});
+        }
+        std::ranges::sort(Tiles, {}, &FTileCandidate::mDistanceSquared);
+
+        const float QueryPosition[]{Position.x, Position.y, Position.z};
+        float BestDistanceSquared{std::numeric_limits<float>::infinity()};
+        for (const FTileCandidate& Candidate : Tiles) {
+            if (Candidate.mDistanceSquared >= BestDistanceSquared) {
+                break;
+            }
+
+            const dtMeshTile& Tile{*Candidate.mTile};
+            const dtPolyRef Base{mMesh->getPolyRefBase(&Tile)};
+            for (int Index{}; Index < Tile.header->offMeshBase; ++Index) {
+                const dtPoly& Polygon{Tile.polys[Index]};
+                if (Polygon.flags == 0) {
+                    continue;
+                }
+
+                const dtPolyRef Ref{Base | static_cast<dtPolyRef>(Index)};
+                float Projected[3]{};
+                if (dtStatusFailed(mQuery->closestPointOnPoly(Ref, QueryPosition, Projected, nullptr))) {
+                    continue;
+                }
+
+                const float DistanceSquared{(FVector{Projected[0], Projected[1], Projected[2]} - Position).LengthSquared()};
+                if (DistanceSquared >= BestDistanceSquared) {
+                    continue;
+                }
+
+                float Center[3]{};
+                dtCalcPolyCenter(Center, Polygon.verts, Polygon.vertCount, Tile.verts);
+                float Height{};
+                if (dtStatusFailed(mQuery->getPolyHeight(Ref, Center, &Height))) {
+                    continue;
+                }
+
+                Center[1] = Height;
+                const FVector WorldCenter{Engine::FromRecastPosition(Center)};
+                if (IsUsable(WorldCenter)) {
+                    OutCenter = WorldCenter;
+                    BestDistanceSquared = DistanceSquared;
+                }
+            }
+        }
+
+        return std::isfinite(BestDistanceSquared);
     }
 
     bool FPImplRecastNavMesh::TraceNavigation(const FVector& Start, const FVector& End, float VerticalExtent, float& Fraction, FVector& Normal) const {
@@ -519,6 +590,10 @@ namespace Engine {
 
     Engine::FNavigationPath ARecastNavMesh::FindPath(const FVector& Start, const FVector& Goal) const {
         return mImpl != nullptr ? mImpl->FindPath(Start, Goal) : Engine::FNavigationPath{};
+    }
+
+    bool ARecastNavMesh::FindNearestPolygonCenter(const FVector& Location, FVector& OutCenter, const std::function<bool(const FVector&)>& IsUsable) const {
+        return mImpl != nullptr && mImpl->FindNearestPolygonCenter(Location, OutCenter, IsUsable);
     }
 
     bool ARecastNavMesh::TraceNavigation(const FVector& Start, const FVector& End, float VerticalExtent, float& Fraction, FVector& Normal) const {

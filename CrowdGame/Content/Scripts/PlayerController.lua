@@ -1150,6 +1150,9 @@ local function DrawBottom(Entry)
         if NetMode ~= "Client" and not CanStop then table.insert(Keys, 4, ControlHint("Alt", Key.Alt) .. " 둘러보기") end
     end
     if Keys then
+        if NetMode == "Client" and Shared.Round.State == "Playing" and (Shared.Round.IntroLeft or 0) <= 0 and not Game.IsDown(Entry) then
+            table.insert(Keys, "H 탈출")
+        end
         PillText("Keys", Keys, {AnchorY = 1, Y = -40, Size = 19, H = 46, Color = Cream})
     end
 end
@@ -1766,6 +1769,12 @@ local function NetworkInput(Entry)
     if ControlPressed(Key.Backspace) and not Game.IsDown(Entry) then table.insert(Requests, "Reset") end
     if not Playing then
         State.mEmoteMenu = nil
+        return
+    end
+
+    if not Config.IsLobby and (Shared.Round.IntroLeft or 0) <= 0 and Input.WasPressed(Key.H) then
+        State.mEmoteMenu = nil
+        table.insert(Requests, "EscapeToNavMesh")
         return
     end
 

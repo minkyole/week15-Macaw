@@ -1808,6 +1808,25 @@ function Network.Action(Pawn, _, Action, Direction)
         return ""
     end
 
+    if Action == "EscapeToNavMesh" then
+        if Game.CooldownLeft(Entry, "EscapeToNavMesh") > 0 then return "" end
+        Entry.Cooldowns.EscapeToNavMesh = 1
+
+        local Movement = Pawn:GetComponentByClass("UCharacterMovementComponent")
+        local Destination = Movement and Movement:FindNavigationRecoveryLocation()
+        if not Destination then
+            NetworkNotice(Entry, "탈출할 수 있는 지점을 찾지 못했어요")
+            return ""
+        end
+
+        Game.LeaveFacility(Entry)
+        Pawn:SetActorLocation(Destination)
+        Movement:StopCharacterMovement(true)
+        Entry.Action, Entry.Animation, Entry.ActionTimeLeft = nil, nil, nil
+        NetworkNotice(Entry, "가까운 이동 가능 지점으로 탈출했어요")
+        return ""
+    end
+
     if Action == "Facility" and IsEmoteActive(Entry) then
         Game.SetAction(Entry, nil)
         Entry.Animation = nil

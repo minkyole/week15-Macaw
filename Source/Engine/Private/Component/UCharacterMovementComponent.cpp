@@ -8,6 +8,8 @@
 #include "Engine/Component/UCapsuleComponent.h"
 #include "Engine/Component/USceneComponent.h"
 #include "Engine/Component/UStaticMeshComponent.h"
+#include "Engine/Navigation/ARecastNavMesh.h"
+#include "Engine/Navigation/UNavigationSystem.h"
 #include "Engine/UWorld.h"
 #include "Engine/UWorldSettings.h"
 #include "PhysicsRuntime/FPhysicsScene.h"
@@ -137,6 +139,51 @@ namespace Engine {
 		}
 
 		mMovementMode = Mode;
+		return true;
+	}
+
+	bool UCharacterMovementComponent::FindNavigationRecoveryLocation(FVector& OutLocation) const {
+		const auto* World{GetWorld()};
+		const auto* Capsule{CoreUObject::Cast<Engine::UCapsuleComponent>(GetUpdatedPrimitive())};
+		const auto* Navigation{World != nullptr ? World->GetSubsystem<Engine::UNavigationSystem>() : nullptr};
+		const auto* NavMesh{Navigation != nullptr ? CoreUObject::Cast<Engine::ARecastNavMesh>(Navigation->GetDefaultNavData()) : nullptr};
+		if (NavMesh == nullptr || Capsule == nullptr || !Capsule->GetBodyInstance().IsValidBodyInstance() || !Capsule->GetBodyInstance().IsQueryCollisionEnabled()) {
+			return false;
+		}
+
+		const auto& Body{Capsule->GetBodyInstance()};
+		const FVector CurrentLocation{Capsule->GetTransform().mLocation};
+		const FVector CapsuleOffset{0.0f, 0.0f, Capsule->GetScaledCapsuleHalfHeight().GetBase()};
+		const float FloorProbeHeight{std::max(0.05f, 2.0f * NavMesh->GetCellHeight().GetBase())};
+		const PhysicsRuntime::FIgnoreBodyPredicate IgnoreOwnActor{MakeIgnoreOwnActor(Capsule)};
+		float LandingZ{};
+		const auto IsUsable{[&](const FVector& Point) {
+			const FVector ProbeStart{Point + CapsuleOffset + FVector{0.0f, 0.0f, FloorProbeHeight}};
+			PhysicsRuntime::FBodySweepHit Ground{};
+			if (!Body.Sweep({0.0f, 0.0f, -2.0f * FloorProbeHeight}, Ground, IgnoreOwnActor, ProbeStart - CurrentLocation) || Ground.mStartPenetrating || Ground.mImpactNormal.z < mWalkableFloorZ) {
+				return false;
+			}
+
+			const auto* Floor{Ground.mBody != nullptr ? Ground.mBody->GetOwnerComponent() : nullptr};
+			if (CoreUObject::Cast<Engine::UCapsuleComponent>(Floor) != nullptr) {
+				return false;
+			}
+
+			const FVector Landing{ProbeStart - FVector{0.0f, 0.0f, Ground.mDistance.GetBase() - FloorSnapThreshold}};
+			if (Body.HasBlockingOverlap(Landing - CurrentLocation, IgnoreOwnActor)) {
+				return false;
+			}
+
+			LandingZ = Landing.z;
+			return true;
+		}};
+
+		FVector Center{};
+		if (!NavMesh->FindNearestPolygonCenter(CurrentLocation - CapsuleOffset, Center, IsUsable)) {
+			return false;
+		}
+
+		OutLocation = {Center.x, Center.y, LandingZ};
 		return true;
 	}
 
