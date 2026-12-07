@@ -23,6 +23,10 @@ local Settings = {
     JumpLandingTime = 0.24,
     JumpMinLandingAirTime = 0.09,
     TurnSpeed = 10.0,
+    TurnResponse = 22.0,
+    LocomotionResponse = 30.0,
+    LocomotionBlendTime = 0.20,
+    ActionBlendTime = 0.18,
     WalkableFloorZ = 0.7,     -- 스폰 지점 바닥 판정에만 씁니다. 걷기 경사는 Config.CharacterMovement를 따릅니다.
     CameraDistance = 4.0,
     CameraHeight = 0.5,
@@ -254,7 +258,7 @@ end
 
 local function UseGraph()
     if State.mAnimMode ~= "Graph" then
-        if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.2) end
+        if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(Settings.LocomotionBlendTime) end
         State.mMesh:UseAnimGraph()
         State.mAnimMode = "Graph"
     end
@@ -264,7 +268,7 @@ local function PlayAction(Path, Looping)
     if Shared.Western and Shared.Western.AnimationFor then
         Path = Shared.Western.AnimationFor(State.mEntry or {Kind = "Player", Model = Shared.Western.PlayerModel or Settings.StartModel}, Path)
     end
-    if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.18) end
+    if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(Settings.ActionBlendTime) end
     assert(State.mMesh:PlayAnimation(Path, Looping, 1),
         "Cannot play test player animation: " .. Path)
     State.mAnimMode = Looping and "Loop" or "Once"
@@ -317,11 +321,15 @@ local function UpdateJumpMotion(Step)
 end
 -- END JUMP MOTION
 
-local function UpdateAnimation()
+local function UpdateAnimation(Step)
+    local Speed = State.mSpeed
+    local Difference = (State.mAnimationSpeed - Speed) * math.exp(-Settings.LocomotionResponse * Step)
+    State.mAnimationSpeed = math.abs(Difference) < 0.02 and Speed or Speed + Difference
+
     if State.mAnimMode ~= "Graph" then
         return
     end
-    State.mMesh:SetAnimGraphFloat("Speed", State.mSpeed)
+    State.mMesh:SetAnimGraphFloat("Speed", State.mAnimationSpeed)
     State.mMesh:SetAnimGraphBool("IsInAir", not State.mGrounded)
     State.mMesh:SetAnimGraphFloat("JumpPhase", State.mJumpPhase or 0)
     State.mMesh:SetAnimGraphFloat("VerticalSpeed", State.mVerticalSpeed or 0)
@@ -393,7 +401,6 @@ local function SetupMovement()
     -- 맵에서 컴포넌트를 직접 붙여 값을 정했으면 그 값을 쓰고, 여기서 새로 붙였을 때만 스크립트 기본값을 넣습니다.
     if Created then
         assert(Movement:ConfigureCharacterMovement({
-            MaxWalkSpeed = Settings.WalkSpeed,
             MaxAcceleration = Settings.Acceleration,
             BrakingDecelerationWalking = Settings.Acceleration,
             JumpZVelocity = Settings.JumpSpeed,
@@ -405,10 +412,11 @@ local function SetupMovement()
         -- 턱 높이와 경사는 NPC와 같은 값을 씁니다(GameMode.lua Config.CharacterMovement).
         assert(Movement:ConfigureCharacterMovement(Config.CharacterMovement))
     end
+    assert(Movement:SetMaxWalkSpeed(Settings.RunSpeed))
 end
 
 local function StopMovement(ResetToWalking)
-    State.mVelocity = Vector.new(0, 0, 0)
+    State.mSpeed = 0
     State.mVerticalSpeed = 0
     if State.mMovement then State.mMovement:StopCharacterMovement(ResetToWalking == true) end
 end
@@ -424,14 +432,14 @@ local function ResetPlayer()
     State.mMoveYaw = SpawnYaw
     State.mPitch = -0.22
     State.mCameraArm = 0
-    State.mSpeed = 0
+    State.mAnimationSpeed = 0
     State.mGrounded = true
     State.mWasGrounded = true
     State.mJumpPending, State.mJumpStarted = nil, false
     State.mAirTime, State.mLandLeft, State.mJumpPhase = 0, 0, 0
     State.mJumpGunBlend = State.mGunOut and 1 or 0
     StopAction()
-    UpdateAnimation()
+    UpdateAnimation(0)
 end
 
 local function ApplyFacing()
@@ -453,7 +461,6 @@ local function MovePlayer(Step, CanMove)
     end
     if State.mAction ~= nil or State.mAnimMode == "Once" then
         StopMovement()
-        State.mSpeed = 0
         return
     end
     -- 이동 방향은 카메라 기준입니다. Alt 자유 시점 중에는 누르기 직전 방향을 유지합니다.
@@ -480,14 +487,13 @@ local function MovePlayer(Step, CanMove)
     if Want then
         local Turn = WrapAngle(Want - State.mFacing)
         local MaxTurn = Settings.TurnSpeed * Step
-        State.mFacing = WrapAngle(State.mFacing + Clamp(Turn, -MaxTurn, MaxTurn))
+        local TurnStep = math.abs(Turn) < 0.002 and Turn or Turn * (1 - math.exp(-Settings.TurnResponse * Step))
+        State.mFacing = WrapAngle(State.mFacing + Clamp(TurnStep, -MaxTurn, MaxTurn))
     end
 
     local Previous = Actor:GetActorLocation()
-    State.mMovement:SetMaxWalkSpeed(Speed)
-    State.mMovement:SimulateCharacterMove(Step, Direction)
+    State.mMovement:SimulateCharacterMove(Step, Direction * (Speed / Settings.RunSpeed))
     local Velocity = State.mMovement:GetCharacterVelocity()
-    State.mVelocity = Vector.new(Velocity.x, Velocity.y, 0)
     State.mVerticalSpeed = Velocity.z
     State.mGrounded = State.mMovement:IsMovingOnGround()
 
@@ -757,10 +763,11 @@ end
 ------------------------------------------------------------------ 하이더 입력
 
 local function FacilityToggle()
-    if State.mAction == "Facility" then
+    if State.mEntry.Facility then
         StopAction()
         return
     end
+    if not State.mGrounded then return end
 
     -- 빈자리의 위치·방향으로 정렬한 뒤 같은 시설 동작을 합니다.
     local Found = Game.CopyFacilityAction(State.mEntry)
@@ -769,10 +776,8 @@ local function FacilityToggle()
         return
     end
 
-    State.mFacing = Found.Yaw
     StopMovement()
-    State.mAction = "Facility"
-    PlayAction(Found.Animation, true)
+    UseGraph()
 end
 
 local function EmoteIndex(X, Y)
@@ -822,7 +827,7 @@ local function TryDisguise()
 end
 
 local function HiderInput()
-    if State.mAction == "Facility" then
+    if State.mAction == "Facility" or State.mEntry.FacilityApproach then
         if not Shared.Western and Input.WasPressed(Key.E) then FacilityToggle() end
         return
     end
@@ -1591,8 +1596,7 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
     if Config.IsLobby and Shared.Lobby.InputBlocked then
         State.mGunOut = false
         StopMovement()
-        State.mSpeed = 0
-        UpdateAnimation()
+        UpdateAnimation(Step)
         UpdateGun()
         UpdateShotFx(Step)
         EndHUD()
@@ -1653,12 +1657,14 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
         UseGraph()
     end
 
+    local ApproachSpeed = nil
     if Shared.Western then
-        local Animation = Shared.Western.SafePlayerTick(Entry, Step, not Playing or MenuOpen or State.mGunOut or StopEmote)
+        local BlockFacility = not Playing or not State.mGrounded or MenuOpen or State.mGunOut or StopEmote
+        local Animation, Loop, Phase, Speed = Shared.Western.SafePlayerTick(Entry, Step, BlockFacility)
+        ApproachSpeed = Speed
         if Animation then
             State.mAction = "Facility"
             local Job = Shared.Western.Jobs[Entry.Id]
-            local _, Loop, Phase = Shared.Western.JobAnimation(Entry)
             if State.mWesternAnimation ~= Animation or State.mWesternJob ~= Job or State.mWesternPhase ~= Phase then
                 PlayAction(Animation, Loop)
             end
@@ -1672,15 +1678,31 @@ local function UpdateTestPlayer(DeltaTime, Snapshot, Replicas)
             if not Down then UseGraph() end
         end
         State.mWesternAnimation = Animation
+    elseif Entry.FacilityApproach then
+        local Speed, Animation = Game.UpdateFacilityApproach(Entry, Step)
+        ApproachSpeed = Speed or 0
+        if Animation then
+            State.mAction = "Facility"
+            PlayAction(Animation, true)
+        elseif not Speed then
+            Flash("시설 자리까지 이동할 수 없습니다")
+        end
     end
 
-    local CanMove = not Down and State.mAction == nil and State.mAnimMode ~= "Once" and not MenuOpen
+    local CanMove = not Down and ApproachSpeed == nil and State.mAction == nil and State.mAnimMode ~= "Once" and not MenuOpen
     UpdateJumpIntent(Step, CanMove, Input.WasPressed(Key.Space))
 
     if not Entry.Ragdoll then
-        MovePlayer(Step, CanMove)
+        if ApproachSpeed ~= nil then
+            StopMovement()
+            State.mSpeed = ApproachSpeed
+            local Forward = Actor:GetActorTransform().Rotation:RotateVector(UnitX)
+            State.mFacing = math.atan2(Forward.y, Forward.x)
+        else
+            MovePlayer(Step, CanMove)
+        end
         UpdateJumpMotion(Step)
-        UpdateAnimation()
+        UpdateAnimation(Step)
     end
     UpdateCamera(Step)
     UpdateGun()

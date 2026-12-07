@@ -685,7 +685,8 @@ local function FindFacilitySlot(Entry, Location, Range)
             local CanTake = not Free and Entry.Kind == "Player" and Slot.User.Kind == "NPC"
             local D = Vector.new(Slot.Location.x - Here.x, Slot.Location.y - Here.y, 0):Length()
             local PreferFree = D == BestDistance and Best and Free and not BestFree
-            if (Free or CanTake) and (D < BestDistance or PreferFree) then
+            local SameFloor = Entry.Kind ~= "Player" or math.abs(Here.z - Slot.Location.z - 0.9) < 0.6
+            if SameFloor and (Free or CanTake) and (D < BestDistance or PreferFree) then
                 Best, BestFacility, BestDistance = Slot, Facility, D
                 BestFree = Free
             end
@@ -709,6 +710,38 @@ function Game.IsWesternFacilityApproachClear(Actor, Location, Destination, Occup
     local Hit = World.Raycast(Location, Offset * (1 / Distance), Actor, Distance)
     local HitId = Hit.IsHit and Hit.Actor and Hit.Actor.UUID
     return HitId and HitId == Occupant.UUID
+end
+
+function Game.StepFacilityApproach(Actor, Approach, DeltaTime)
+    local Step = math.min(DeltaTime, 0.05)
+    local Pose = Actor:GetActorTransform()
+    local Offset = Approach.Location - Pose.Location
+    local Horizontal = Vector.new(Offset.x, Offset.y, 0):Length()
+    local Distance = Offset:Length()
+    local Forward = Pose.Rotation:RotateVector(Vector.new(1, 0, 0))
+    local Yaw = math.atan2(Forward.y, Forward.x)
+    local TargetYaw = Horizontal > 0.035 and math.atan2(Offset.y, Offset.x) or Approach.Yaw
+    local Turn = (TargetYaw - Yaw + math.pi) % (2 * math.pi) - math.pi
+    if Distance <= 0.004 and math.abs(Turn) <= 0.005 then return 0, true end
+    if Step <= 0 then return 0, false end
+
+    local MaxTurn = 8 * Step
+    local AppliedTurn = Turn * (1 - math.exp(-22 * Step))
+    Pose.Rotation = Quat.new(UnitZ, Yaw + math.max(-MaxTurn, math.min(MaxTurn, AppliedTurn)))
+
+    local Speed = 0
+    if Distance > 0.004 then
+        local Acceleration = 8
+        Approach.Speed = math.min(1.55, math.sqrt(2 * Acceleration * Distance), (Approach.Speed or 0) + Acceleration * Step)
+        local Fraction = math.min(1, Approach.Speed * Step / Distance)
+        local Next = Pose.Location + Offset * Fraction
+        local Hit = Actor:SweepLocation(Pose.Location, Next, Approach.Ignored)
+        if Hit.StartPenetrating or Hit.BlockingHit then return nil, false end
+        Pose.Location = Next
+        Speed = Horizontal * Fraction / Step
+    end
+    if not Actor:SetActorTransform(Pose) then return nil, false end
+    return Speed, false
 end
 
 function Game.BeginWesternFacilityYield(Npc, Facility, Player, Exit)
@@ -840,15 +873,20 @@ function Game.TryUseFacility(Entry, Range)
     Entry.Facility = Best
     local Capsule = Entry.Actor:GetComponentByClass("UCapsuleComponent")
     local HalfHeight = Capsule and Capsule:GetCapsuleHalfHeight() or 0.9
+    local Destination = Best.Location + Vector.new(0, 0, HalfHeight)
+    local Interaction = {Location = Best.Location, Yaw = Best.Yaw, Animation = BestFacility.Animation, Kind = BestFacility.Kind, Label = BestFacility.Label}
+    if Entry.Kind == "Player" then
+        Entry.FacilityApproach = {Location = Destination, Yaw = Best.Yaw, Kind = BestFacility.Kind, Animation = BestFacility.Animation}
+        return Interaction
+    end
     local Pose = Entry.Actor:GetActorTransform()
-    Pose.Location = Best.Location + Vector.new(0, 0, HalfHeight)
+    Pose.Location = Destination
     Pose.Rotation = Quat.new(UnitZ, Best.Yaw)
     Entry.Actor:SetActorTransform(Pose)
     -- 서버의 이동 감지가 자리 정렬 자체를 이동 취소로 처리하지 않도록 합니다.
     Entry.LastLocation = Pose.Location
     Game.SetAction(Entry, BestFacility.Kind)
-    return {Location = Best.Location, Yaw = Best.Yaw, Animation = BestFacility.Animation,
-        Kind = BestFacility.Kind, Label = BestFacility.Label}
+    return Interaction
 end
 
 -- 안내 UI도 실제 이용과 같은 자리 판정을 사용합니다. 상태나 위치는 바꾸지 않습니다.
@@ -864,6 +902,19 @@ function Game.CopyFacilityAction(Entry)
     return Game.TryUseFacility(Entry)
 end
 
+function Game.UpdateFacilityApproach(Entry, DeltaTime)
+    local Approach = Entry.FacilityApproach
+    local Speed, Arrived = Game.StepFacilityApproach(Entry.Actor, Approach, DeltaTime)
+    if not Speed then
+        Game.LeaveFacility(Entry)
+    elseif Arrived then
+        Entry.FacilityApproach = nil
+        Game.SetAction(Entry, Approach.Kind)
+        return Speed, Approach.Animation
+    end
+    return Speed
+end
+
 -- 시설 이용 위치 목록입니다(NPC AI가 목적지로 고를 때 사용). 각 항목: {Kind, Location, Yaw, Free}
 function Game.FacilitySlots()
     local Result = {}
@@ -877,12 +928,60 @@ function Game.FacilitySlots()
 end
 
 function Game.LeaveFacility(Entry)
+    local Town = Shared.Western
+    if Entry.Kind == "Player" and Town then
+        if Town.Jobs and Town.Jobs[Entry.Id] then Town.Release(Entry) end
+        Entry.WesternRecovery = nil
+    end
+    if Entry.NetworkFacilityAnimation then
+        Entry.NetworkFacilityAnimation, Entry.NetworkFacilityPhase, Entry.Animation = nil, nil, nil
+    end
+    Entry.FacilityApproach = nil
     if Entry.Facility then
         if Entry.Facility.User == Entry then
             Entry.Facility.User = nil
         end
         Entry.Facility = nil
         Entry.Action = nil
+    end
+end
+
+local function NetworkNotice(Entry, Message)
+    Entry.Notice = Message
+    Entry.NoticeId = (Entry.NoticeId or 0) + 1
+end
+
+local FacilityWalkAnimation = "Characters/Ch38_nonPBR/Animations/walking.masset"
+
+local function GetNetworkTown()
+    local Town = Shared.Western
+    if Town and Town.Ready and Town.NetworkPlayerTick then return Town end
+end
+
+local function UpdateNetworkFacility(Entry, DeltaTime, Pressed)
+    local Town = GetNetworkTown()
+    local Animation, Loop, Phase, Speed = nil, true, nil, nil
+    if Town and (Pressed or Town.Jobs[Entry.Id] or Entry.WesternRecovery) then
+        Animation, Loop, Phase, Speed = Town.NetworkPlayerTick(Entry, DeltaTime, Pressed)
+        if Speed and not Pressed and not Town.Jobs[Entry.Id] then
+            NetworkNotice(Entry, "시설 자리까지 이동할 수 없습니다")
+        end
+    elseif Entry.FacilityApproach then
+        Speed, Animation = Game.UpdateFacilityApproach(Entry, DeltaTime)
+        if not Speed then NetworkNotice(Entry, "시설 자리까지 이동할 수 없습니다") end
+    end
+
+    if not Animation and Speed and Speed > 0.035 then
+        Animation, Loop = FacilityWalkAnimation, true
+    end
+    if Animation then
+        if Entry.Animation ~= Animation or Entry.NetworkFacilityPhase ~= Phase then
+            Entry.AnimationId = (Entry.AnimationId or 0) + 1
+        end
+        Entry.Animation, Entry.AnimationLoop = Animation, Loop ~= false
+        Entry.NetworkFacilityAnimation, Entry.NetworkFacilityPhase = true, Phase
+    elseif Entry.NetworkFacilityAnimation and (not Entry.Facility or Entry.FacilityApproach) then
+        Entry.NetworkFacilityAnimation, Entry.NetworkFacilityPhase, Entry.Animation = nil, nil, nil
     end
 end
 
@@ -1338,6 +1437,16 @@ end
 ------------------------------------------------------------------ 캐릭터 타이머
 
 local function UpdateCharacter(Entry, DeltaTime)
+    if NetworkAuthority and Entry.PlayerId and not IsDown(Entry) then
+        local Town = GetNetworkTown()
+        if Entry.FacilityApproach or Entry.NetworkFacilityAnimation or (Town and (Town.Jobs[Entry.Id] or Entry.WesternRecovery)) then
+            if Round.State == "Playing" then
+                UpdateNetworkFacility(Entry, DeltaTime, false)
+            else
+                Game.LeaveFacility(Entry)
+            end
+        end
+    end
     for Name, Left in pairs(Entry.Cooldowns) do
         Entry.Cooldowns[Name] = Left - DeltaTime
     end
@@ -1562,18 +1671,15 @@ function Network.CanMove(Pawn)
     local Entry = Game.Find(Pawn)
     if not Entry then return nil end
 
-    local Locked = Entry.Facility ~= nil or Entry.Action ~= nil or Entry.ActionTimeLeft ~= nil
+    local Town = GetNetworkTown()
+    local WesternJob = Town and Town.Jobs[Entry.Id]
+    local Locked = WesternJob ~= nil or Entry.Facility ~= nil or Entry.Action ~= nil or Entry.ActionTimeLeft ~= nil
     if Locked ~= (Entry.NetworkActionMovementLocked == true) then
         local Movement = Pawn:GetComponentByClass("UCharacterMovementComponent")
         if Movement then Movement:SetCharacterMovementEnabled(not Locked) end
         Entry.NetworkActionMovementLocked = Locked
     end
     if not Locked and not IsDown(Entry) then return "" end
-end
-
-local function NetworkNotice(Entry, Message)
-    Entry.Notice = Message
-    Entry.NoticeId = (Entry.NoticeId or 0) + 1
 end
 
 -- 헌터·하이더 모두 Q로 변장합니다. 서버 메시를 바꾸면 스냅숏 모델 이름으로 클라이언트도 바뀝니다.
@@ -1594,15 +1700,30 @@ local function NetworkUseFacility(Entry)
         return
     end
 
+    local Town = GetNetworkTown()
+    if Town and Town.Jobs[Entry.Id] then
+        UpdateNetworkFacility(Entry, 0, true)
+        return
+    end
+    local Movement = Entry.Actor:GetComponentByClass("UCharacterMovementComponent")
+    if Movement and not Movement:IsMovingOnGround() then return end
+    if Town and Town.PlayerTarget(Entry) then
+        UpdateNetworkFacility(Entry, 0, true)
+        if Town.Jobs[Entry.Id] then
+            Entry.ActionTimeLeft = nil
+            if Movement then Movement:StopCharacterMovement() end
+        end
+        return
+    end
+
     local Facility = Game.CopyFacilityAction(Entry)
     if not Facility then
         NetworkNotice(Entry, "가까이에 따라 할 동작이 없어요")
         return
     end
 
-    local Movement = Entry.Actor:GetComponentByClass("UCharacterMovementComponent")
+    Entry.ActionTimeLeft = nil
     if Movement then Movement:StopCharacterMovement() end
-    Entry.Animation, Entry.AnimationLoop, Entry.ActionTimeLeft = Facility.Animation, true, nil
 end
 
 local function NetworkPlayAction(Entry, Animation)
@@ -1693,7 +1814,8 @@ function Network.Action(Pawn, _, Action, Direction)
         return ""
     end
 
-    if Entry.Facility then
+    local Town = GetNetworkTown()
+    if Entry.Facility or (Town and Town.Jobs[Entry.Id]) then
         if Action == "Facility" then NetworkUseFacility(Entry) end
         return ""
     end
@@ -1804,9 +1926,13 @@ function Network.Snapshot(Pawn)
     SnapshotRow(Rows, "R", Round.State, Round.TimeLeft, Round.Number, Round.Winner, Round.Message, Round.Final and 1 or 0,
         Round.RestartLeft or 0, Hiders, Hunters, Config.Rounds, Round.IntroLeft or 0)
 
-    local Facility = Viewer.Role == "Hider" and Game.NearbyFacility(Viewer)
+    local Town = GetNetworkTown()
+    local Job = Town and Town.Jobs[Viewer.Id]
+    local Approaching = Viewer.FacilityApproach or (Job and not Job.Started)
+    local Facility = Viewer.Role == "Hider" and not Viewer.Facility and not Job
+        and ((Town and Town.PlayerTarget(Viewer)) or Game.NearbyFacility(Viewer))
     SnapshotRow(Rows, "S", Viewer.PlayerId, Viewer.Role, Viewer.PendingRole, Viewer.Score, Viewer.Ammo, Viewer.DownLeft,
-        Viewer.AmmoRecover, Viewer.IdleTime, Viewer.Action, Game.CooldownLeft(Viewer, "Mark"), Game.CooldownLeft(Viewer, "Taunt"),
+        Viewer.AmmoRecover, Viewer.IdleTime, Approaching and "FacilityApproach" or Viewer.Action, Game.CooldownLeft(Viewer, "Mark"), Game.CooldownLeft(Viewer, "Taunt"),
         Game.CooldownLeft(Viewer, "Slap"), Game.CooldownLeft(Viewer, "Disguise"), Viewer.Hint and Viewer.Hint.Text,
         Viewer.Exposed, Viewer.Targeted and 1 or 0, Viewer.TargetArmLeft, Viewer.TotalScore or 0,
         Facility and (Facility.Label or "같은 동작 하기"), Viewer.NoticeId or 0, Viewer.Notice, Viewer.KickHitId or 0)

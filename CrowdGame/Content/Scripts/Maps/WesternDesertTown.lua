@@ -784,7 +784,13 @@ local function ApplySeatPose(Entry, Job)
         Weight = math.max(0, 1 - (Job.Elapsed - IdleDuration) / ExitDuration)
     end
     local Pose = Entry.Actor:GetActorTransform()
-    Pose.Location = Vector.new(Target.Position.x, Target.Position.y, Target.Position.z + 0.9 + Offset * Weight)
+    if Job.SeatBaseHeight then
+        local Alpha = math.min(1, Job.SeatBlendElapsed / 0.18)
+        local SeatOffset = Target.Position.z + 0.9 + Offset - Job.SeatBaseHeight
+        Pose.Location = Vector.new(Pose.Location.x, Pose.Location.y, Job.SeatBaseHeight + SeatOffset * Weight * Alpha * Alpha * (3 - 2 * Alpha))
+    else
+        Pose.Location = Vector.new(Target.Position.x, Target.Position.y, Target.Position.z + 0.9 + Offset * Weight)
+    end
     Pose.Rotation = Target.Rotation
     Entry.Actor:SetActorTransform(Pose)
     Job.SeatPoseApplied = true
@@ -803,7 +809,7 @@ function Town.Release(Entry)
     Shared.Game.SetAction(Entry, nil)
     if Job and Job.SeatPoseApplied and Entry.Actor:IsValid() then
         local Pose = Entry.Actor:GetActorTransform()
-        Pose.Location = Vector.new(Pose.Location.x, Pose.Location.y, Job.Facility.Position.z + 0.9)
+        Pose.Location = Vector.new(Pose.Location.x, Pose.Location.y, Job.SeatBaseHeight or Job.Facility.Position.z + 0.9)
         Entry.Actor:SetActorTransform(Pose)
     end
     if Job and Job.Facility.User == Entry then
@@ -969,7 +975,12 @@ function Town.CanStartPlayerInteraction(Entry, Target, Location)
     local Actor = Entry.Actor
     local Occupant = Target.User or (Target.Yield and Target.Yield.Owner)
     local Ignored = Occupant and Occupant.Kind == "NPC" and Occupant.Actor:IsValid() and Occupant.Actor or nil
-    if Target.SeatTop then return CanReachSeat(Actor, Location, Target, Ignored) end
+    if Target.SeatTop then
+        if not CanReachSeat(Actor, Location, Target, Ignored) then return false end
+        if Ignored or not Actor.SweepLocation then return true end
+        local Destination = FloorUnder(Actor, Target.Position + PlayerCapsuleOffset, Target.SeatActor)
+        return not Actor:SweepLocation(Location, Destination, Target.SeatActor).BlockingHit
+    end
     if not Actor.SweepLocation then return true end
     local Destination = FloorUnder(Actor, Target.Position + PlayerCapsuleOffset, Ignored)
     return Shared.Game.IsWesternFacilityApproachClear(Actor, Location, Destination, Ignored)
@@ -1184,37 +1195,21 @@ end
 function Town.Start(Entry)
     local Job = Town.Jobs[Entry.Id]
     if not Job or not Allowed(Entry, Job.Facility) then return nil end
+    if Job.Started then return Town.JobAnimation(Entry) end
     local Location = Entry.Actor:GetActorLocation()
     if Entry.Kind == "Player" then
-        if PlayerFacilityDistance(Location, Job.Facility) > PlayerUseRange
-            or (Job.Yield and Job.Yield.Waiting and Job.Yield.Owner.Actor:IsValid()) then return nil end
+        if not Job.Approach or not Job.Approach.Reached then return nil end
     elseif Distance(Location, Job.Facility.Position) > 1.8 then
         return nil
     end
-    if Job.Started then return Town.JobAnimation(Entry) end
 
     local PoseValue = Entry.Actor:GetActorTransform()
-    local Destination = Job.Facility.Position + PlayerCapsuleOffset
     -- 의자는 ApplySeatPose가 마커 높이 기준으로 맞추므로 그대로 둡니다.
-    if not Job.Facility.SeatTop then Destination = FloorUnder(Entry.Actor, Destination) end
     if Entry.Kind ~= "Player" then
-        PoseValue.Location = Destination
+        local Destination = Job.Facility.Position + PlayerCapsuleOffset
+        PoseValue.Location = Job.Facility.SeatTop and Destination or FloorUnder(Entry.Actor, Destination)
     elseif Job.Facility.SeatTop then
-        if not CanReachSeat(Entry.Actor, PoseValue.Location, Job.Facility) then
-            Town.Release(Entry)
-            return nil
-        end
-        PoseValue.Location = Destination
-    else
-        local Moved, Hit = Entry.Actor:SetActorLocation(Destination, true)
-        local Reached = Entry.Actor:GetActorLocation()
-        if not Moved or Hit.StartPenetrating or Hit.BlockingHit or (Reached - Destination):Length() > 0.001 then
-            Entry.Actor:SetActorTransform(PoseValue)
-            Town.Release(Entry)
-            Message("시설 자리까지 이동할 수 없습니다")
-            return nil
-        end
-        PoseValue.Location = Reached
+        Job.SeatBaseHeight, Job.SeatBlendElapsed = Location.z, 0
     end
 
     Job.Started, Job.Elapsed = true, 0
@@ -1224,8 +1219,10 @@ function Town.Start(Entry)
     Job.LeaseUntil = Town.Clock + Job.Duration + 8
     -- Navigation arrival and E range are wider than the animation contact point.
     -- Align feet to the authored station before playing a contact animation.
-    PoseValue.Rotation = Town.SpeechFacing(Job.Facility) or PoseValue.Rotation
-    Entry.Actor:SetActorTransform(PoseValue)
+    if Entry.Kind ~= "Player" then
+        PoseValue.Rotation = Town.SpeechFacing(Job.Facility) or PoseValue.Rotation
+        Entry.Actor:SetActorTransform(PoseValue)
+    end
     if Job.Facility.SeatTop then
         if Entry.Actor.StopMovement then pcall(Entry.Actor.StopMovement, Entry.Actor) end
         ApplySeatPose(Entry, Job)
@@ -1395,6 +1392,7 @@ function Town.Advance(Entry, DeltaTime)
             Job.Elapsed = IdleDuration / 2
         end
         Job.LeaseUntil = Town.Clock + Job.Duration + 8
+        if Job.SeatBlendElapsed then Job.SeatBlendElapsed = Job.SeatBlendElapsed + DeltaTime end
         ApplySeatPose(Entry, Job)
     end
     if Entry.Kind == "Player" and not Job.Finishing and not Job.Facility.SeatTop then
@@ -1753,8 +1751,41 @@ local function Reset()
     Town.Clock, Town.WaterUntil = 0, 0
 end
 
+local function ApproachPlayerFacility(Entry, Job, DeltaTime)
+    if Job.Yield and Job.Yield.Owner.Actor:IsValid() then
+        if Job.Yield.Waiting then return nil, nil, nil, 0 end
+        if not Job.Yield.Cleared then
+            Town.Release(Entry)
+            Message("시설 자리가 아직 비어 있지 않습니다")
+            return nil, nil, nil, 0
+        end
+    end
+
+    local FacilityRef = Job.Facility
+    if not Job.Approach then
+        local Destination = FacilityRef.Position + PlayerCapsuleOffset
+        if not Job.Finishing then Destination = FloorUnder(Entry.Actor, Destination, FacilityRef.SeatActor) end
+        local Forward = Town.SpeechFacing(FacilityRef):RotateVector(Vector.new(1, 0, 0))
+        Job.Approach = {Location = Destination, Yaw = math.atan2(Forward.y, Forward.x), Ignored = FacilityRef.SeatActor}
+    end
+    local Speed, Arrived = Shared.Game.StepFacilityApproach(Entry.Actor, Job.Approach, DeltaTime)
+    if not Speed then
+        if Entry.WesternRecovery == FacilityRef then Entry.WesternRecovery = nil end
+        Town.Release(Entry)
+        Message("시설 자리까지 이동할 수 없습니다")
+        return nil, nil, nil, 0
+    end
+    if not Arrived then return nil, nil, nil, Speed end
+
+    Job.Approach.Reached = true
+    local Animation, Loop, Phase = Town.Start(Entry)
+    if not Animation then Town.Release(Entry) end
+    return Animation, Loop, Phase, 0
+end
+
 -- Called by the existing player controller so interaction and locomotion share input.
-function Town.PlayerTick(Entry, DeltaTime, BlockInput)
+function Town.PlayerTick(Entry, DeltaTime, BlockInput, Pressed)
+    if Pressed == nil then Pressed = Input.WasPressed(Key.E) end
     Entry.WesternInputBlocked = BlockInput
     local Job = Town.Jobs[Entry.Id]
     if Shared.Game.IsDown(Entry) then
@@ -1762,58 +1793,48 @@ function Town.PlayerTick(Entry, DeltaTime, BlockInput)
         Entry.WesternRecovery = nil
         return nil
     end
-    if Job then
-        if not Job.Started and Job.Yield then
-            if BlockInput or Input.WasPressed(Key.E)
-                or PlayerFacilityDistance(Entry.Actor:GetActorLocation(), Job.Facility) > PlayerUseRange then
-                Town.Release(Entry)
-                return nil
-            end
-            if Job.Yield.Owner.Actor:IsValid() then
-                if Job.Yield.Waiting then return nil end
-                if not Job.Yield.Cleared then
-                    Town.Release(Entry)
-                    Message("시설 자리가 아직 비어 있지 않습니다")
-                    return nil
-                end
-            end
-            local Animation, Loop, Phase = Town.Start(Entry)
-            if not Animation then Town.Release(Entry) end
-            return Animation, Loop, Phase
+    if Job and not Job.Started then
+        if BlockInput or Pressed then
+            if Entry.WesternRecovery == Job.Facility then Entry.WesternRecovery = nil end
+            Town.Release(Entry)
+            return nil, nil, nil, 0
         end
-        if not BlockInput and Input.WasPressed(Key.E) then
+        return ApproachPlayerFacility(Entry, Job, DeltaTime)
+    end
+    if Job then
+        if not BlockInput and Pressed then
             Town.Cancel(Entry)
             Job = Town.Jobs[Entry.Id]
-            if not Job then
-                if Entry.WesternRecovery and Town.Reserve(Entry, Entry.WesternRecovery) then
-                    Town.Jobs[Entry.Id].Finishing = true
-                    return Town.Start(Entry)
-                end
-                return nil
-            end
         end
+    end
+    if Job then
         local Finished = Town.Advance(Entry, DeltaTime)
         if Finished == nil or Finished then Town.Release(Entry) return nil end
         return Town.JobAnimation(Entry)
     end
-    if not Job and Entry.WesternRecovery then
-        if Town.Reserve(Entry, Entry.WesternRecovery) then
-            Town.Jobs[Entry.Id].Finishing = true
-            return Town.Start(Entry)
-        end
+
+    if Entry.WesternRecovery and not BlockInput and Town.Reserve(Entry, Entry.WesternRecovery) then
+        Job = Town.Jobs[Entry.Id]
+        Job.Finishing = true
+        return ApproachPlayerFacility(Entry, Job, DeltaTime)
     end
-    if BlockInput then return nil end
-    if Input.WasPressed(Key.E) then
+    if not BlockInput and Pressed then
         local Target = Town.PlayerTarget(Entry)
-        if Target and Town.Reserve(Entry, Target, true) then return Town.Start(Entry) end
+        if Target and Town.Reserve(Entry, Target, true) then
+            return ApproachPlayerFacility(Entry, Town.Jobs[Entry.Id], DeltaTime)
+        end
     end
 end
 
-function Town.SafePlayerTick(Entry, DeltaTime, BlockInput)
-    local Success, Animation, Loop, Phase = pcall(Town.PlayerTick, Entry, DeltaTime, BlockInput)
-    if Success then return Animation, Loop, Phase end
+function Town.SafePlayerTick(Entry, DeltaTime, BlockInput, Pressed)
+    local Success, Animation, Loop, Phase, Speed = pcall(Town.PlayerTick, Entry, DeltaTime, BlockInput, Pressed)
+    if Success then return Animation, Loop, Phase, Speed end
     Town.FailEntry(Entry, "플레이어 상호작용", Animation)
     return nil
+end
+
+function Town.NetworkPlayerTick(Entry, DeltaTime, Pressed)
+    return Town.SafePlayerTick(Entry, DeltaTime, false, Pressed)
 end
 
 local function ExpireReservations()
@@ -1987,7 +2008,8 @@ local function UpdateTown(DeltaTime)
     UI.SetText("WesternStatus", Text,
         {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
             X = 24, Y = 125, Width = 1200, Height = StartupFailure and 100 or 40, Size = 20})
-    local Prompt = Town.PlayerTarget(Entry) and "상호작용" or ""
+    local Job = Entry and Town.Jobs[Entry.Id]
+    local Prompt = Job and not Job.Started and "E 이동 취소" or (Town.PlayerTarget(Entry) and "상호작용" or "")
     UI.SetText("WesternPrompt", Prompt,
         {AnchorY = 1, X = 24, Y = -140, Width = 900, Size = 22})
 

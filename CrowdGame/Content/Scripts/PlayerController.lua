@@ -22,6 +22,8 @@ local Settings = {
     JumpLandingTime = 0.24,
     JumpMinLandingAirTime = 0.09,
     TurnSpeed = 10.0,
+    LocomotionBlendTime = 0.20,
+    ActionBlendTime = 0.18,
     CameraDistance = 4.0,
     CameraHeight = 0.5,
     AimDistance = 2.0,
@@ -349,14 +351,14 @@ end
 
 local function UseGraph()
     if State.mAnimMode ~= "Graph" then
-        if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.2) end
+        if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(Settings.LocomotionBlendTime) end
         State.mMesh:UseAnimGraph()
         State.mAnimMode = "Graph"
     end
 end
 
 local function PlayAction(Path, Looping)
-    if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(0.18) end
+    if State.mMesh.BeginAnimationBlend then State.mMesh:BeginAnimationBlend(Settings.ActionBlendTime) end
     State.mMesh:PlayAnimation(Path, Looping, 1)
     State.mAnimMode = Looping and "Loop" or "Once"
 end
@@ -864,10 +866,11 @@ end
 ------------------------------------------------------------------ 하이더 입력
 
 local function FacilityToggle()
-    if State.mAction == "Facility" then
+    if State.mEntry.Facility then
         StopAction()
         return
     end
+    if not State.mGrounded then return end
 
     -- 빈자리의 위치·방향으로 정렬한 뒤 같은 시설 동작을 합니다.
     local Found = Game.CopyFacilityAction(State.mEntry)
@@ -876,10 +879,8 @@ local function FacilityToggle()
         return
     end
 
-    State.mFacing = Found.Yaw
     StopMovement()
-    State.mAction = "Facility"
-    PlayAction(Found.Animation, true)
+    UseGraph()
 end
 
 local function EmoteIndex(X, Y)
@@ -932,7 +933,7 @@ local function TryDisguise()
 end
 
 local function HiderInput()
-    if State.mAction == "Facility" then
+    if State.mAction == "Facility" or State.mEntry.FacilityApproach then
         if not Shared.Western and ControlPressed(Key.E) then FacilityToggle() end
         return
     end
@@ -1142,8 +1143,9 @@ local function DrawBottom(Entry)
         Keys = State.mGunOut and {ControlHint("좌클릭", Key.MouseLeft) .. " 발사", "총을 꺼내면 정체가 드러나요"} or {ControlHint("우클릭", Key.MouseRight) .. " 조준", ControlHint("Shift", Key.Shift) .. " 달리기", ControlHint("Tab", Key.Tab) .. " 점수판"}
         if NetMode ~= "Client" and not State.mGunOut then table.insert(Keys, 3, ControlHint("Alt", Key.Alt) .. " 둘러보기") end
     elseif Entry.Role == "Hider" then
-        local CanStop = State.mAction ~= nil
-        Keys = CanStop and {ControlHint("E", Key.E) .. " 동작 멈추기"}
+        local Approaching = State.mAction == "FacilityApproach" or Entry.FacilityApproach ~= nil
+        local CanStop = Approaching or State.mAction ~= nil
+        Keys = CanStop and {ControlHint("E", Key.E) .. (Approaching and " 이동 취소" or " 동작 멈추기")}
             or {ControlHint("우클릭", Key.MouseRight) .. " 타깃설정", ControlHint("Shift", Key.Shift) .. " 달리기", ControlHint("Space", Key.Space) .. " 점프", ControlHint("Tab", Key.Tab) .. " 점수판"}
         if NetMode ~= "Client" and not CanStop then table.insert(Keys, 4, ControlHint("Alt", Key.Alt) .. " 둘러보기") end
     end
@@ -1154,8 +1156,8 @@ end
 
 -- 하이더가 시설을 이용할 수 있을 때 화면 아래에 안내를 표시합니다.
 local function DrawFacilityPrompt(Entry)
-    if Shared.Western then return end
-    if Entry.Role ~= "Hider" or State.mAction ~= nil or Game.IsDown(Entry) or State.mEmoteMenu then
+    if Shared.Western and NetMode ~= "Client" then return end
+    if Entry.Role ~= "Hider" or State.mAction ~= nil or Entry.FacilityApproach or Game.IsDown(Entry) or State.mEmoteMenu then
         return
     end
     if not HasNearbyFacility() then return end
@@ -1563,6 +1565,7 @@ local function ApplyNetworkAnimation(Visual, Data)
     end
     if Data.PlayerId and (not Animation or (not Loop and not Data.Down and Visual.FinishedAction == Data.AnimationId)) then
         if Visual.Animation then
+            if not ModelChanged and Mesh.BeginAnimationBlend then Mesh:BeginAnimationBlend(Settings.LocomotionBlendTime) end
             Mesh:UseAnimGraph()
             Visual.Animation, Visual.ActionStarted = nil, false
         end
@@ -1570,7 +1573,10 @@ local function ApplyNetworkAnimation(Visual, Data)
         return
     end
     if ModelChanged or Visual.Animation ~= Animation or Visual.AnimationId ~= Data.AnimationId then
-        if Animation then Mesh:PlayAnimation(Animation, Loop, Rate) end
+        if Animation then
+            if not ModelChanged and Mesh.BeginAnimationBlend then Mesh:BeginAnimationBlend(Settings.ActionBlendTime) end
+            Mesh:PlayAnimation(Animation, Loop, Rate)
+        end
         Visual.Animation, Visual.AnimationId, Visual.ActionStarted = Animation, Data.AnimationId, false
     end
 end
@@ -2011,9 +2017,12 @@ function Tick(DeltaTime, Snapshot, Replicas)
         UseGraph()
     end
 
+    local ApproachSpeed = nil
     if Shared.Western then
         local TickWestern = Shared.Western.SafePlayerTick or Shared.Western.PlayerTick
-        local Animation, Loop, Phase = TickWestern(Entry, Step, not Playing or MenuOpen or State.mGunOut or StopEmote)
+        local BlockFacility = not Playing or not State.mGrounded or MenuOpen or State.mGunOut or StopEmote
+        local Animation, Loop, Phase, Speed = TickWestern(Entry, Step, BlockFacility)
+        ApproachSpeed = Speed
         if Animation then
             State.mAction = "Facility"
             local Job = Shared.Western.Jobs and Shared.Western.Jobs[Entry.Id]
@@ -2034,13 +2043,29 @@ function Tick(DeltaTime, Snapshot, Replicas)
             if not Down then UseGraph() end
         end
         State.mWesternAnimation = Animation
+    elseif Entry.FacilityApproach then
+        local Speed, Animation = Game.UpdateFacilityApproach(Entry, Step)
+        ApproachSpeed = Speed or 0
+        if Animation then
+            State.mAction = "Facility"
+            PlayAction(Animation, true)
+        elseif not Speed then
+            Flash("시설 자리까지 이동할 수 없습니다")
+        end
     end
 
-    local CanMove = not Down and State.mAction == nil and State.mAnimMode ~= "Once" and not MenuOpen
+    local CanMove = not Down and ApproachSpeed == nil and State.mAction == nil and State.mAnimMode ~= "Once" and not MenuOpen
     UpdateJumpIntent(Step, CanMove, ControlPressed(Key.Space))
 
     if not Entry.Ragdoll then
-        MovePlayer(Step, CanMove)
+        if ApproachSpeed ~= nil then
+            StopMovement()
+            State.mSpeed = ApproachSpeed
+            local Forward = Actor:GetActorTransform().Rotation:RotateVector(UnitX)
+            State.mFacing = math.atan2(Forward.y, Forward.x)
+        else
+            MovePlayer(Step, CanMove)
+        end
         UpdateJumpMotion(Step)
         UpdateAnimation()
     end
