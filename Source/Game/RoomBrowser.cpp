@@ -29,6 +29,7 @@ namespace Game {
         const FVector4 Muted{0.76f, 0.73f, 0.71f, 1.0f};
         const FVector4 QuietButton{0.15f, 0.145f, 0.17f, 1.0f};
         const FVector4 FocusButton{0.24f, 0.21f, 0.21f, 1.0f};
+        constexpr Engine::FWidgetRect NicknameField{365.0f, 322.0f, 550.0f, 51.0f};
 
         Core::FString DownloadServerAddress(const Core::FString& Url) {
             const std::wstring Address{Core::FilePath::FromUtf8(Url).wstring()};
@@ -96,17 +97,6 @@ namespace Game {
                 return {};
             }
             return Endpoint;
-        }
-
-        Core::FString ToUtf8(const std::wstring& Value) {
-            Core::FString Text{};
-            const int Length{static_cast<int>(Value.size())};
-            const int Bytes{WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, Value.data(), Length, nullptr, 0, nullptr, nullptr)};
-            if (Bytes > 0) {
-                Text.resize(static_cast<std::size_t>(Bytes));
-                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, Value.data(), Length, Text.data(), Bytes, nullptr, nullptr);
-            }
-            return Text;
         }
 
         Core::FString FitLabel(std::string_view Text, std::size_t MaxCharacters) {
@@ -212,14 +202,31 @@ namespace Game {
     }
 
     Core::FString FRoomBrowser::GetNickname() const {
-        return ToUtf8(mNickname);
+        return mNickname.GetText();
     }
 
-    void FRoomBrowser::HandleCharacter(wchar_t Character) {
-        if (mBusy || (mPage != EPage::Create && mPage != EPage::Nickname)) {
-            return;
+    bool FRoomBrowser::HandleMessage(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam) {
+        if (mPage == EPage::Nickname) {
+            return mNickname.HandleMessage(Window, Message, WParam, LParam);
         }
-        auto& Value{mPage == EPage::Nickname ? mNickname : mRoomInput};
+        if (Message == WM_CHAR && mPage == EPage::Create && !mBusy) {
+            HandleRoomCharacter(static_cast<wchar_t>(WParam));
+            return true;
+        }
+        return false;
+    }
+
+    void FRoomBrowser::CancelNicknameInput(HWND Window) {
+        mNickname.CancelComposition(Window);
+    }
+
+    void FRoomBrowser::BeginNicknameInput(bool SinglePlayer) {
+        mNicknameSinglePlayer = SinglePlayer;
+        mPage = EPage::Nickname;
+        mNickname.SelectAll();
+    }
+
+    void FRoomBrowser::HandleRoomCharacter(wchar_t Character) {
         if (Character == 1) {
             mReplaceInput = true;
             return;
@@ -231,7 +238,7 @@ namespace Game {
                 if (Text != nullptr) {
                     const std::size_t Length{std::min<std::size_t>(GlobalSize(Data) / sizeof(wchar_t), 96)};
                     for (std::size_t Index{}; Index < Length && Text[Index] >= L' ' && Text[Index] != 0x7f; ++Index) {
-                        HandleCharacter(Text[Index]);
+                        HandleRoomCharacter(Text[Index]);
                     }
                     GlobalUnlock(Data);
                 }
@@ -241,14 +248,10 @@ namespace Game {
         }
         if (Character == L'\b') {
             if (mReplaceInput) {
-                Value.clear();
+                mRoomInput.clear();
                 mReplaceInput = false;
-            } else if (!Value.empty()) {
-                const wchar_t Removed{Value.back()};
-                Value.pop_back();
-                if (IS_LOW_SURROGATE(Removed) && !Value.empty() && IS_HIGH_SURROGATE(Value.back())) {
-                    Value.pop_back();
-                }
+            } else if (!mRoomInput.empty()) {
+                mRoomInput.resize(Game::FGameTextInput::PreviousCharacter(mRoomInput, mRoomInput.size()));
             }
             return;
         }
@@ -256,26 +259,28 @@ namespace Game {
             return;
         }
         if (mReplaceInput) {
-            Value.clear();
+            mRoomInput.clear();
             mReplaceInput = false;
         }
-        if (Value.size() < 96) {
-            Value.push_back(Character);
+        if (mRoomInput.size() < 96) {
+            mRoomInput.push_back(Character);
         }
     }
 
-    FRoomBrowser::FCommand FRoomBrowser::Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input, bool Interactive) {
+    FRoomBrowser::FCommand FRoomBrowser::Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input, bool Interactive, HWND Window, const Renderer::FRenderer& TextRenderer) {
         if (mPage == EPage::Title || mPage == EPage::Nickname) {
             UpdateServerAddress();
         }
         SetLayout(Size);
         mMouse = Interactive ? Input.GetMousePosition() : FVector2{-1.0f, -1.0f};
         mClicked = Interactive && Input.WasPressed(Core::EKey::MouseLeft);
-        mPressedEnter = Interactive && Input.WasPressed(Core::EKey::Enter);
+        const bool NicknameSubmit{mNickname.TakeSubmit()};
+        const bool NicknameBack{mNickname.TakeCancel()};
+        mPressedEnter = Interactive && (mPage == EPage::Nickname ? NicknameSubmit : Input.WasPressed(Core::EKey::Enter));
         mCommand = {};
         DrawBackground(DrawList);
 
-        if (Interactive && Input.WasPressed(Core::EKey::Escape)) {
+        if (Interactive && (mPage == EPage::Nickname ? NicknameBack : Input.WasPressed(Core::EKey::Escape))) {
             NavigateBack();
             return std::move(mCommand);
         }
@@ -285,7 +290,7 @@ namespace Game {
             DrawTitle(DrawList);
             break;
         case EPage::Nickname:
-            DrawNickname(DrawList);
+            DrawNickname(DrawList, Window, TextRenderer, Interactive && Input.IsFocused());
             break;
         case EPage::Server:
             DrawServer(DrawList);
@@ -303,6 +308,10 @@ namespace Game {
             break;
         }
         return std::move(mCommand);
+    }
+
+    void FRoomBrowser::SetLoadingRole(const Core::FString& Role) {
+        mLoadingRole = Role;
     }
 
     void FRoomBrowser::SetLoadingGuides(Asset::UTexture2D* Hider, Asset::UTexture2D* Hunter) {
@@ -407,14 +416,10 @@ namespace Game {
         DrawLabel(DrawList, {107.0f, 139.0f, 477.0f, 84.0f}, "코치님,", 64.0f, Cream);
         DrawLabel(DrawList, {107.0f, 222.0f, 477.0f, 87.0f}, "잠깐만요!", 64.0f, Gold);
         if (Button(DrawList, {107.0f, 352.0f, 325.0f, 56.0f}, "멀티플레이", true) || mPressedEnter) {
-            mNicknameSinglePlayer = false;
-            mPage = EPage::Nickname;
-            mReplaceInput = true;
+            BeginNicknameInput(false);
         }
         if (Button(DrawList, {107.0f, 420.0f, 325.0f, 56.0f}, "혼자 플레이", false)) {
-            mNicknameSinglePlayer = true;
-            mPage = EPage::Nickname;
-            mReplaceInput = true;
+            BeginNicknameInput(true);
         }
         if (Button(DrawList, {107.0f, 488.0f, 155.0f, 48.0f}, "설정", false)) {
             mCommand.mAction = EAction::Settings;
@@ -429,15 +434,19 @@ namespace Game {
         DrawLabel(DrawList, {107.0f, 600.0f, 477.0f, 34.0f}, mStatus, 16.0f, Gold);
     }
 
-    void FRoomBrowser::DrawNickname(Engine::FWidgetDrawList& DrawList) {
+    void FRoomBrowser::DrawNickname(Engine::FWidgetDrawList& DrawList, HWND Window, const Renderer::FRenderer& TextRenderer, bool Focused) {
         DrawPanel(DrawList, {328.0f, 204.0f, 624.0f, 302.0f});
         DrawLabel(DrawList, {365.0f, 220.0f, 550.0f, 58.0f}, "닉네임 등록", 40.0f, Cream);
         DrawLabel(DrawList, {365.0f, 285.0f, 550.0f, 31.0f}, "점수판과 결과창에 표시할 이름 (1~12자)", 18.0f, Muted);
-        DrawField(DrawList, {365.0f, 322.0f, 550.0f, 51.0f}, mNickname, "닉네임을 입력하세요");
+        const Engine::FWidgetRect Field{ScaleRect(NicknameField)};
+        const bool Clicked{Focused && mClicked && Field.Contains(mMouse.x, mMouse.y)};
+        mNickname.Draw(DrawList, Field, mScale, "닉네임을 입력하세요", Window, TextRenderer, Focused, Clicked, mMouse.x);
         DrawLabel(DrawList, {365.0f, 378.0f, 550.0f, 34.0f}, mStatus, 16.0f, Gold);
         if (Button(DrawList, {365.0f, 430.0f, 150.0f, 47.0f}, "뒤로", false)) {
+            CancelNicknameInput(Window);
             ShowTitle();
         } else if (Button(DrawList, {704.0f, 430.0f, 211.0f, 47.0f}, "확인", true) || mPressedEnter) {
+            mNickname.CompleteComposition(Window);
             if (!Game::IsValidNickname(GetNickname())) {
                 SetStatus("앞뒤 공백 없이 1~12자로 입력해 주세요.");
             } else if (mNicknameSinglePlayer) {
@@ -619,7 +628,7 @@ namespace Game {
     }
 
     void FRoomBrowser::SubmitRoomName() {
-        const auto Name{ToUtf8(mRoomInput)};
+        const auto Name{Game::FGameTextInput::ToUtf8(mRoomInput)};
         if (!Game::IsValidRoomName(Name)) {
             SetStatus("앞뒤 공백 없이 방 이름을 입력해 주세요.");
             return;
@@ -640,7 +649,7 @@ namespace Game {
         if (Offset > 0 && IS_LOW_SURROGATE(Value[Offset])) {
             ++Offset;
         }
-        const auto Text{Value.empty() ? Placeholder : ToUtf8(Value.substr(Offset)) + (mBusy ? "" : " |")};
+        const auto Text{Value.empty() ? Placeholder : Game::FGameTextInput::ToUtf8(Value.substr(Offset)) + (mBusy ? "" : " |")};
         DrawLabel(DrawList, {Rect.mX + 15.0f, Rect.mY, Rect.mWidth - 30.0f, Rect.mHeight}, Text, 20.0f, Value.empty() || mReplaceInput ? Muted : Cream);
     }
 

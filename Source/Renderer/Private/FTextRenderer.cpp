@@ -223,4 +223,8 @@ namespace Renderer {
         return true;
     }
 
+    Core::TArray<float> FTextRenderer::GetLineCaretOffsets(const Core::FString& Text, float& VisibleLeft) const {
+        return mAtlas.GetLineCaretOffsets(Text, VisibleLeft);
+    }
+
 }

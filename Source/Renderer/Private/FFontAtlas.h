@@ -74,6 +74,7 @@ namespace Renderer {
          * @return 계산하거나 조회한 값입니다.
          */
         Core::TArray<Renderer::FTextVertex> BuildVertices(const Core::FString& Text) const;
+        Core::TArray<float> GetLineCaretOffsets(const Core::FString& Text, float& VisibleLeft) const;
 
         /**
          * @brief MSDF 거리장의 픽셀 범위를 반환합니다.
@@ -115,6 +116,7 @@ namespace Renderer {
          * @return 계산하거나 조회한 값입니다.
          */
         float GetKerning(Uint32 First, Uint32 Second) const;
+        float GetAdvance(Uint32 CodePoint, Uint32 Next, const Renderer::FFontGlyph* Glyph) const;
 
     private:
         /**

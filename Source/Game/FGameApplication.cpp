@@ -536,15 +536,14 @@ namespace Game {
 
         mViewport = std::make_unique<Engine::FSceneViewport>(&mRenderer, &mGameClient);
         ApplyGameSettings(nullptr);
-        mPlatform.SetMessageHandler([this](HWND, UINT Message, WPARAM WParam, LPARAM LParam) {
+        mPlatform.SetMessageHandler([this](HWND Window, UINT Message, WPARAM WParam, LPARAM LParam) {
             if (mGameMenu.IsOpen()) {
                 if (Message == WM_SETCURSOR && LOWORD(LParam) == HTCLIENT && mPlatform.GetInput().IsFocused()) {
                     SetCursor(nullptr);
                     return true;
                 }
-            } else if (Message == WM_CHAR && mRoomBrowser.IsOpen()) {
-                mRoomBrowser.HandleCharacter(static_cast<wchar_t>(WParam));
-                return true;
+            } else if (mRoomBrowser.IsOpen()) {
+                return mRoomBrowser.HandleMessage(Window, Message, WParam, LParam);
             }
             return false;
         });
@@ -1034,7 +1033,7 @@ namespace Game {
             return false;
         }
         mMenuDrawList.Clear();
-        const auto Command{mRoomBrowser.Draw(mMenuDrawList, mViewport->GetSize(), mPlatform.GetInput(), !BlockInput)};
+        const auto Command{mRoomBrowser.Draw(mMenuDrawList, mViewport->GetSize(), mPlatform.GetInput(), !BlockInput, mPlatform.GetWindowHandle(), mRenderer)};
         mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, mViewport->GetSize());
         const auto MenuAction{DrawGameMenu(DeltaTime)};
         if (!mRenderer.CopyToBackBuffer(mViewport->GetRenderTarget())) {
@@ -1225,6 +1224,7 @@ namespace Game {
     }
 
     void Game::FGameApplication::OpenGameMenu(bool InGame) {
+        mRoomBrowser.CancelNicknameInput(mPlatform.GetWindowHandle());
         mGameMenu.Open(InGame, mGameSettings.mDisplay);
         mPlatform.ReleaseMouseCapture();
         POINT Pointer{};

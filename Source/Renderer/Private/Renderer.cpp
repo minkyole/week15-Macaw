@@ -795,6 +795,10 @@ namespace Renderer {
 		}
 	}
 
+	Core::TArray<float> FRenderer::GetViewportLineCaretOffsets(const Core::FString& Text, float& VisibleLeft) const {
+		return mTextRenderer->GetLineCaretOffsets(Text, VisibleLeft);
+	}
+
 	// 후처리 완료 타깃 또는 초기화된 타깃 위에 뷰포트 UI를 독립 출력
 	void Renderer::FRenderer::RenderViewportUI(Engine::FRenderTarget* Target, const Engine::FWidgetDrawList& DrawList, const FVector2& ViewportSize) {
 		if (mDevice == nullptr || mContext == nullptr || mGameUIRenderer == nullptr || Target == nullptr || DrawList.IsEmpty() || ViewportSize.x <= 0.0f || ViewportSize.y <= 0.0f) {

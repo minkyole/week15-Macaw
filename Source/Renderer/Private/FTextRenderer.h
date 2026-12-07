@@ -94,6 +94,7 @@ namespace Renderer {
          * @return 문자가 존재하여 경계를 계산하면 true입니다.
          */
         bool GetBounds(const Core::FString& Text, FVector2& Minimum, FVector2& Maximum) const;
+        Core::TArray<float> GetLineCaretOffsets(const Core::FString& Text, float& VisibleLeft) const;
 
     private:
 		// 정점 업로드와 드로우 호출을 공통 처리

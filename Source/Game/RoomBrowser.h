@@ -1,17 +1,24 @@
 #pragma once
 
+#include "FGameTextInput.h"
 #include "Core/Math/FVector2.h"
 #include "CoreUObject/TObjectRef.h"
 #include "Engine/UI/FWidgetDrawList.h"
 #include "Network/NetProtocol.h"
 
+#include <Windows.h>
 #include <chrono>
 #include <future>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace Core {
     class FInput;
+}
+
+namespace Renderer {
+    class FRenderer;
 }
 
 namespace Game {
@@ -48,10 +55,12 @@ namespace Game {
         void SetStatus(Core::FString Status, bool Busy = false);
         const Core::FString& GetRoomName() const;
         Core::FString GetNickname() const;
-        void HandleCharacter(wchar_t Character);
 
-        Game::FRoomBrowser::FCommand Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input, bool Interactive);
-        void SetLoadingRole(const Core::FString& Role) { mLoadingRole = Role; }
+        bool HandleMessage(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam);
+        void CancelNicknameInput(HWND Window);
+
+        Game::FRoomBrowser::FCommand Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input, bool Interactive, HWND Window, const Renderer::FRenderer& TextRenderer);
+        void SetLoadingRole(const Core::FString& Role);
         void SetLoadingGuides(Asset::UTexture2D* Hider, Asset::UTexture2D* Hunter);
         void DrawLoading(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FString& Message, const Core::FInput& Input);
         void DrawLobby(Engine::FWidgetDrawList& DrawList, const FVector2& Size, std::optional<Uint8> LobbyState, const Core::FString& Notice);
@@ -71,10 +80,13 @@ namespace Game {
         void UpdateServerAddress();
         void RequestServerConnection();
 
+        void BeginNicknameInput(bool SinglePlayer);
+        void HandleRoomCharacter(wchar_t Character);
+
         void SetLayout(const FVector2& Size);
         void DrawBackground(Engine::FWidgetDrawList& DrawList) const;
         void DrawTitle(Engine::FWidgetDrawList& DrawList);
-        void DrawNickname(Engine::FWidgetDrawList& DrawList);
+        void DrawNickname(Engine::FWidgetDrawList& DrawList, HWND Window, const Renderer::FRenderer& TextRenderer, bool Focused);
         void DrawServer(Engine::FWidgetDrawList& DrawList);
         void DrawRooms(Engine::FWidgetDrawList& DrawList);
         void DrawCreate(Engine::FWidgetDrawList& DrawList);
@@ -98,7 +110,7 @@ namespace Game {
         std::chrono::steady_clock::time_point mNextServerAddressRequest{};
         bool mConnectPending{};
         std::wstring mRoomInput{};
-        std::wstring mNickname{L"플레이어"};
+        Game::FGameTextInput mNickname{12, L"플레이어"};
         bool mNicknameSinglePlayer{};
         Core::FString mRoomName{};
         Core::FString mStatus{};

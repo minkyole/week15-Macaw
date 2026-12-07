@@ -12,6 +12,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <optional>
 
 namespace Renderer {
 
@@ -237,6 +238,34 @@ namespace Renderer {
         return Position != mKerning.end() ? Position->second : 0.0f;
     }
 
+    float FFontAtlas::GetAdvance(Uint32 CodePoint, Uint32 Next, const Renderer::FFontGlyph* Glyph) const {
+        const float Advance{Glyph != nullptr ? Glyph->mAdvance * (CodePoint == '\t' ? 4.0f : 1.0f) : 0.0f};
+        return Advance + (Next != 0 ? GetKerning(CodePoint, Next) : 0.0f);
+    }
+
+    Core::TArray<float> FFontAtlas::GetLineCaretOffsets(const Core::FString& Text, float& VisibleLeft) const {
+        const auto CodePoints{Decode(Text)};
+        Core::TArray<float> Offsets{0.0f};
+        std::optional<float> Left{};
+        Offsets.reserve(CodePoints.size() + 1);
+        for (Index_t Index{}; Index < CodePoints.size(); ++Index) {
+            const Uint32 CodePoint{CodePoints[Index]};
+            if (CodePoint == '\r' || CodePoint == '\n') {
+                break;
+            }
+
+            const Uint32 Next{Index + 1 < CodePoints.size() ? CodePoints[Index + 1] : 0u};
+            const auto* Glyph{FindGlyph(CodePoint == '\t' ? ' ' : CodePoint)};
+            if (Glyph != nullptr && Glyph->mHasBounds && CodePoint != '\t') {
+                const float GlyphLeft{Offsets.back() + Glyph->mPlane.x};
+                Left = std::min(Left.value_or(GlyphLeft), GlyphLeft);
+            }
+            Offsets.push_back(Offsets.back() + GetAdvance(CodePoint, Next == '\r' || Next == '\n' ? 0u : Next, Glyph));
+        }
+        VisibleLeft = Left.value_or(0.0f);
+        return Offsets;
+    }
+
     /**
      * @brief UTF-8 문자열을 디코딩하여 글리프별 삼각형 정점을 생성합니다.
      */
@@ -259,8 +288,7 @@ namespace Renderer {
             for (Index_t Index{Start}; Index < End; ++Index) {
                 const auto* Glyph{FindGlyph(CodePoints[Index] == '\t' ? ' ' : CodePoints[Index])};
 
-                Width += Glyph != nullptr ? Glyph->mAdvance * (CodePoints[Index] == '\t' ? 4.0f : 1.0f) : 0.0f;
-                Width += Index + 1 < End ? GetKerning(CodePoints[Index], CodePoints[Index + 1]) : 0.0f;
+                Width += GetAdvance(CodePoints[Index], Index + 1 < End ? CodePoints[Index + 1] : 0u, Glyph);
             }
 
             float Pen{-Width * 0.5f};
@@ -268,11 +296,7 @@ namespace Renderer {
             for (Index_t Index{Start}; Index < End; ++Index) {
                 const auto* Glyph{FindGlyph(CodePoints[Index] == '\t' ? ' ' : CodePoints[Index])};
 
-                if (Glyph == nullptr) {
-                    continue;
-                }
-
-                if (Glyph->mHasBounds && CodePoints[Index] != '\t') {
+                if (Glyph != nullptr && Glyph->mHasBounds && CodePoints[Index] != '\t') {
                     const Renderer::FTextVertex BottomLeft{{Pen + Glyph->mPlane.x, Baseline + Glyph->mPlane.y}, {Glyph->mUV.x, Glyph->mUV.y}};
                     const Renderer::FTextVertex TopLeft{{Pen + Glyph->mPlane.x, Baseline + Glyph->mPlane.w}, {Glyph->mUV.x, Glyph->mUV.w}};
                     const Renderer::FTextVertex TopRight{{Pen + Glyph->mPlane.z, Baseline + Glyph->mPlane.w}, {Glyph->mUV.z, Glyph->mUV.w}};
@@ -281,8 +305,7 @@ namespace Renderer {
                     Vertices.insert(Vertices.end(), {BottomLeft, TopLeft, TopRight, BottomLeft, TopRight, BottomRight});
                 }
 
-                Pen += Glyph->mAdvance * (CodePoints[Index] == '\t' ? 4.0f : 1.0f);
-                Pen += Index + 1 < End ? GetKerning(CodePoints[Index], CodePoints[Index + 1]) : 0.0f;
+                Pen += GetAdvance(CodePoints[Index], Index + 1 < End ? CodePoints[Index + 1] : 0u, Glyph);
             }
 
             Baseline -= mLineHeight;

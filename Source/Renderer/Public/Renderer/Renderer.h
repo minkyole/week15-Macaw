@@ -194,6 +194,7 @@ namespace Renderer {
 
 		// 씬이나 카메라 없이 지정한 렌더 타깃에 뷰포트 UI를 출력
 		void RenderViewportUI(Engine::FRenderTarget* Target, const Engine::FWidgetDrawList& DrawList, const FVector2& ViewportSize) override;
+		Core::TArray<float> GetViewportLineCaretOffsets(const Core::FString& Text, float& VisibleLeft) const;
 
         /**
          * @brief UI 렌더링에 사용할 백 버퍼와 뷰포트를 설정합니다.
