@@ -153,6 +153,10 @@ namespace Engine {
 		}
 
 		mPlayerController = Controller;
+		if (Controller != nullptr && GetPlayerCameraManager() == nullptr) {
+			InitializePlayerCameraManager();
+		}
+
 		return true;
 	}
 
@@ -1406,14 +1410,8 @@ namespace Engine {
         }
 
         // 액터의 BeginPlay에서 카메라 관리자를 조회할 수 있도록 먼저 만듭니다.
-        if (auto CameraManager{HasLocalPlayer ? CoreUObject::NewObject<Engine::APlayerCameraManager>() : nullptr}; CameraManager != nullptr && CameraManager->InitializeDefaultComponents() && mPersistentLevel != nullptr) {
-            CameraManager->SetName("PlayerCameraManager");
-
-            const CoreUObject::TObjectRef<Engine::APlayerCameraManager> Handle{CoreUObject::MakeObjectRef(CameraManager)};
-
-            if (mPersistentLevel->AddActor(std::move(CameraManager))) {
-                mPlayerCameraManager = Handle;
-            }
+        if (HasLocalPlayer) {
+            InitializePlayerCameraManager();
         }
 
 		// 게임 모드가 배치되어 있으면 컨트롤러, HUD, 기본 폰을 구성하고 없으면 기존 배치 액터를 유지
@@ -1790,6 +1788,19 @@ namespace Engine {
 
     Engine::APlayerCameraManager* Engine::UWorld::GetPlayerCameraManager() const {
         return CoreUObject::Cast<Engine::APlayerCameraManager>(ResolveActor(mPlayerCameraManager));
+    }
+
+    void Engine::UWorld::InitializePlayerCameraManager() {
+        auto CameraManager{CoreUObject::NewObject<Engine::APlayerCameraManager>()};
+        if (mPersistentLevel == nullptr || CameraManager == nullptr || !CameraManager->InitializeDefaultComponents()) {
+            return;
+        }
+
+        CameraManager->SetName("PlayerCameraManager");
+        const auto Handle{CoreUObject::MakeObjectRef(CameraManager)};
+        if (mPersistentLevel->AddActor(std::move(CameraManager))) {
+            mPlayerCameraManager = Handle;
+        }
     }
 
     /**

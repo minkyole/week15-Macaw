@@ -575,6 +575,8 @@ namespace Engine {
         void UnregisterCapsule(Engine::UCapsuleComponent& Capsule);
         std::span<Engine::UCapsuleComponent* const> GetRegisteredCapsules() const;
 
+        void InitializePlayerCameraManager();
+
         void BuildRaycastNode(Uint32 NodeIndex, Uint32 Parent, Uint32 First, Uint32 Count) const;
         void RefitRaycastLeaf(Uint32 NodeIndex) const;
         void CollectRaycastCandidates(const FRayBoxIntersection& Intersection, float Distance) const;

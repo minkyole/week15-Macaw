@@ -57,6 +57,7 @@ Shared.Config = {
     ExposeTime = 4,
     SlapRange = 1.6,
     SlapCooldown = 60,        -- 헌터를 때렸을 때만 소모
+    KickCameraShake = {Duration = 0.24, Frequency = 12, LocationAmplitude = Vector.new(0.10, 0.04, 0.06), RotationAmplitude = Vector.new(2.8, 1.2, 2.0), BlendIn = 0.015, BlendOut = 0.19},
     TargetRange = 1.6,
     TargetArmTime = 10,       -- 등에 표시한 뒤 NPC 공격이 활성화되기까지
     TargetScore = 100,        -- 코치 등에 메롱 데칼을 붙이면 얻는 점수
@@ -611,6 +612,13 @@ function Game.ClearTarget(Entry)
     Entry.Targeted, Entry.TargetArmLeft = false, 0
 end
 
+function Game.PlayKickCameraShake(Target)
+    local Shake = Config.KickCameraShake
+    if World.StartCameraShake then
+        World.StartCameraShake(Target, Shake.Duration, Shake.Frequency, Shake.LocationAmplitude, Shake.RotationAmplitude, Shake.BlendIn, Shake.BlendOut)
+    end
+end
+
 local function KnockDown(Entry, Seconds, Reason, Ragdoll, Attacker)
     Game.LeaveFacility(Entry)
     Entry.Action, Entry.ActionTimeLeft = nil, nil
@@ -626,6 +634,11 @@ local function KnockDown(Entry, Seconds, Reason, Ragdoll, Attacker)
     if Ragdoll then StartRagdoll(Entry, Attacker) end
     Sound.Emit("SFX_Player_Land_Heavy_Dirt", Entry.Actor:GetActorLocation())
     Entry.OnDown(Entry, Seconds, Reason)
+
+    if Entry.Kind == "Player" and (Reason == "Slapped" or Reason == "NpcAttack") then
+        if NetworkAuthority then Entry.KickHitId = (Entry.KickHitId or 0) + 1 end
+        if NetMode ~= "DedicatedServer" then Game.PlayKickCameraShake(Entry.Actor) end
+    end
 end
 
 local function IsEmoteActive(Entry)
@@ -1796,7 +1809,7 @@ function Network.Snapshot(Pawn)
         Viewer.AmmoRecover, Viewer.IdleTime, Viewer.Action, Game.CooldownLeft(Viewer, "Mark"), Game.CooldownLeft(Viewer, "Taunt"),
         Game.CooldownLeft(Viewer, "Slap"), Game.CooldownLeft(Viewer, "Disguise"), Viewer.Hint and Viewer.Hint.Text,
         Viewer.Exposed, Viewer.Targeted and 1 or 0, Viewer.TargetArmLeft, Viewer.TotalScore or 0,
-        Facility and (Facility.Label or "같은 동작 하기"), Viewer.NoticeId or 0, Viewer.Notice)
+        Facility and (Facility.Label or "같은 동작 하기"), Viewer.NoticeId or 0, Viewer.Notice, Viewer.KickHitId or 0)
     if Config.IsLobby then
         local Host = RoomHost()
         local Indexes = {}

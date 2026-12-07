@@ -1491,6 +1491,7 @@ local function ReadNetworkSnapshot(Snapshot)
             local NoticeId = tonumber(Fields[21])
             if NoticeId ~= NetworkView.NoticeId and OptionalText(Fields[22]) then Flash(Fields[22]) end
             NetworkView.NoticeId = NoticeId
+            NetworkView.KickHitId = tonumber(Fields[23]) or 0
         elseif Fields[1] == "L" then
             NetworkView.Match = {Host = tonumber(Fields[2]), Indexes = {tonumber(Fields[3]), tonumber(Fields[4]), tonumber(Fields[5]), tonumber(Fields[6])}}
         elseif Fields[1] == "E" then
@@ -1808,6 +1809,11 @@ function NetworkView.Tick(DeltaTime, Snapshot, Replicas)
     -- 엔진 카메라 붐은 캐릭터를 이동 방향으로만 돌립니다. 조준 중에는 내 캐릭터가 조준 방향을 보게 해서 총구가 앞을 향하게 합니다.
     local OwnPawn = NetworkView.PlayerId and Replicas[NetworkView.PlayerId]
     NetworkView.OwnPawn = OwnPawn
+    if OwnPawn and OwnPawn:IsValid() and NetworkView.KickHitId ~= (NetworkView.PlayedKickHitId or 0) then
+        NetworkView.PlayedKickHitId = NetworkView.KickHitId
+        if NetworkView.KickHitId > 0 then Game.PlayKickCameraShake(OwnPawn) end
+    end
+
     if Story then
         Story.CheckTriggers(Entry)
         if Story.IsPlaying() then State.mGunOut = false end

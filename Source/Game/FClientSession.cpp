@@ -7,6 +7,7 @@
 #include "CoreUObject/Reflection/UClass.h"
 #include "Engine/ACharacter.h"
 #include "Engine/APawn.h"
+#include "Engine/APlayerCameraManager.h"
 #include "Engine/APlayerController.h"
 #include "Engine/Audio/FAudioSystem.h"
 #include "Engine/Component/UParticleSystemComponent.h"
@@ -461,6 +462,10 @@ namespace Game {
             } else if (auto* Controller{mLocalPlayerController.Get()}) {
                 Controller->UpdateOwningClientCamera(mOwnerPresentationOffset);
             }
+        }
+
+        if (auto* CameraManager{World.GetPlayerCameraManager()}) {
+            CameraManager->UpdateCamera(Core::FTime::FromBase(DeltaTime));
         }
 
         // 클라이언트 월드는 BeginPlay하지 않아 액터 틱이 돌지 않습니다.

@@ -14,6 +14,7 @@
 #include "Engine/ACharacter.h"
 #include "Engine/AGameMode.h"
 #include "Engine/AHUD.h"
+#include "Engine/APlayerCameraManager.h"
 #include "Engine/APlayerController.h"
 #include "Engine/APlayerStart.h"
 #include "Engine/Audio/FAudioSystem.h"
@@ -48,6 +49,7 @@
 #include "Engine/Landscape/ULandscapeComponent.h"
 #include "Engine/MeshPicking.h"
 #include "Engine/ULevel.h"
+#include "Engine/UCameraShakeModifier.h"
 #include "Engine/UWorld.h"
 #include "Engine/Animation/UAnimSingleNodeInstance.h"
 #include "Engine/Animation/UAnimGraphInstance.h"
@@ -1483,6 +1485,16 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
     World["SetActiveCamera"] = [this](const FActorRef& Ref) {
         auto* Camera{static_cast<Engine::UCameraComponent*>(FindComponent(Ref.Resolve(), Engine::UCameraComponent::StaticClass()))};
         return Camera != nullptr && mWorld.SetActiveCamera(Camera);
+    };
+    World["StartCameraShake"] = [this](const FActorRef& Target, float Duration, float Frequency, const FVector& LocationAmplitude, const FVector& RotationAmplitude, float BlendIn, float BlendOut) {
+        const Engine::AActor* LocalPawn{mWorld.GetInputTarget()};
+        if (LocalPawn == nullptr || Target.mActor.Get() != LocalPawn || !LocationAmplitude.IsFinite() || !RotationAmplitude.IsFinite()) {
+            return false;
+        }
+
+        auto* Manager{mWorld.GetPlayerCameraManager()};
+        auto* Shake{Manager != nullptr ? Manager->GetCameraShakeModifier() : nullptr};
+        return Shake != nullptr && Shake->StartShake(Duration * 1_s, Frequency * 1_Hz, LocationAmplitude, RotationAmplitude, {}, BlendIn * 1_s, BlendOut * 1_s) != 0;
     };
 	World["OpenScene"] = [this](const Core::FString& ScenePath) {
 		return mWorld.OpenScene(ScenePath);
