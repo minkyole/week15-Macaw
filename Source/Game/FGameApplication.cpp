@@ -555,11 +555,17 @@ namespace Game {
         });
 
         const bool HasTitle{!mProject.GetMultiplayerLobbyScene().empty()};
+        auto* Assets{mProject.GetAssets()};
         Core::FString BackgroundError{};
-        auto* Background{HasTitle ? mProject.GetAssets()->LoadTexture("UI/LoadingScreen.png", BackgroundError) : nullptr};
+        auto* TitleBackground{HasTitle ? Assets->LoadTexture("UI/TitleBackground.png", BackgroundError) : nullptr};
+        auto* LoadingBackground{Assets->LoadTexture("UI/WesternLoadingBackground.png", BackgroundError)};
+        if (LoadingBackground == nullptr && HasTitle) {
+            LoadingBackground = Assets->LoadTexture("UI/LoadingScreen.png", BackgroundError);
+        }
+
         const Core::FString Endpoint{std::format("{}:{}", Options.mHost.empty() ? "127.0.0.1" : Options.mHost, Options.mPort)};
         const bool DiscoverServer{HasTitle && Options.mHost.empty() && !Options.mEditorSession.IsValid() && mCapture.mDirectory.empty()};
-        mRoomBrowser.Initialize(Background, Endpoint, HasTitle, DiscoverServer ? mProject.GetMultiplayerServerDirectoryUrl() : Core::FString{});
+        mRoomBrowser.Initialize(TitleBackground, LoadingBackground, Endpoint, HasTitle, DiscoverServer ? mProject.GetMultiplayerServerDirectoryUrl() : Core::FString{});
         Core::FString GuideError{};
         mRoomBrowser.SetLoadingGuides(mProject.GetAssets()->LoadTexture("UI/RoleInstructionsHider.png", GuideError),
             mProject.GetAssets()->LoadTexture("UI/RoleInstructionsHunter.png", GuideError));

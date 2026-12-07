@@ -43,7 +43,7 @@ namespace Game {
         };
 
     public:
-        void Initialize(Asset::UTexture2D* Background, const Core::FString& Endpoint, bool HasTitle, Core::FString ServerDirectoryUrl);
+        void Initialize(Asset::UTexture2D* TitleBackground, Asset::UTexture2D* LoadingBackground, const Core::FString& Endpoint, bool HasTitle, Core::FString ServerDirectoryUrl);
         // 크레딧 화면에 보일 줄입니다. "# "로 시작하면 제목, 빈 줄은 간격입니다.
         void SetCredits(Core::TArray<Core::FString> Lines);
         void ShowTitle();
@@ -84,7 +84,7 @@ namespace Game {
         void HandleRoomCharacter(wchar_t Character);
 
         void SetLayout(const FVector2& Size);
-        void DrawBackground(Engine::FWidgetDrawList& DrawList) const;
+        void DrawBackground(Engine::FWidgetDrawList& DrawList, Asset::UTexture2D* Background, float ShadeOpacity) const;
         void DrawTitle(Engine::FWidgetDrawList& DrawList);
         void DrawNickname(Engine::FWidgetDrawList& DrawList, HWND Window, const Renderer::FRenderer& TextRenderer, bool Focused);
         void DrawServer(Engine::FWidgetDrawList& DrawList);
@@ -100,7 +100,8 @@ namespace Game {
         Engine::FWidgetRect ScaleRect(const Engine::FWidgetRect& Rect) const;
 
     private:
-        CoreUObject::TObjectRef<Asset::UTexture2D> mBackground{};
+        CoreUObject::TObjectRef<Asset::UTexture2D> mTitleBackground{};
+        CoreUObject::TObjectRef<Asset::UTexture2D> mLoadingBackground{};
         CoreUObject::TObjectRef<Asset::UTexture2D> mLoadingHider{}, mLoadingHunter{};
         Core::TArray<Game::FRoomInfo> mRooms{};
         Core::TArray<Core::FString> mCredits{};

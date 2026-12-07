@@ -440,8 +440,12 @@ function Tick(DeltaTime)
     Shared.Lobby.InputBlocked = SettingsOpen or Starting ~= nil or Consumed
     if Starting then
         -- 로딩 화면: 맵을 여는 동안 화면이 멈추므로 마지막으로 그린 이 화면이 그대로 보입니다.
-        local Width = select(1, UI.GetScreenSize())
-        Img("LoadingBg", "LoadingScreen", {Width = (Width and Width > 0 and Width / Scale or 1920) + 4, Height = 1084, Z = 60})
+        local Width, Height = UI.GetScreenSize()
+        local ImageAspect = 16 / 9
+        local Aspect = Width and Height and Width > 0 and Height > 0 and Width / Height or ImageAspect
+        local CropX = (1 - math.min(1, Aspect / ImageAspect)) * 0.5
+        local CropY = (1 - math.min(1, ImageAspect / Aspect)) * 0.5
+        Img("LoadingBg", "WesternLoadingBackground", {Stretch = true, UV = {CropX, CropY, 1 - CropX, 1 - CropY}, Color = {0.72, 0.72, 0.72, 1}, Z = 60})
         Txt("LoadingTitle", "코치님, 잠깐만요!", {Y = -300, Width = 1400, Size = 72, Color = Gold, Z = 61})
         Txt("LoadingMap", Options[1].Values[Options[1].Index].Text .. "  |  NPC " .. Options[2].Values[Options[2].Index].Text
             .. "  |  " .. Options[4].Values[Options[4].Index].Text, {Y = -215, Width = 1400, Size = 28, Color = Cream, Z = 61})

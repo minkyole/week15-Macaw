@@ -111,8 +111,9 @@ namespace Game {
         }
     }
 
-    void FRoomBrowser::Initialize(Asset::UTexture2D* Background, const Core::FString& Endpoint, bool HasTitle, Core::FString ServerDirectoryUrl) {
-        mBackground = Background;
+    void FRoomBrowser::Initialize(Asset::UTexture2D* TitleBackground, Asset::UTexture2D* LoadingBackground, const Core::FString& Endpoint, bool HasTitle, Core::FString ServerDirectoryUrl) {
+        mTitleBackground = TitleBackground != nullptr ? TitleBackground : LoadingBackground;
+        mLoadingBackground = LoadingBackground;
         mEndpoint = ServerDirectoryUrl.empty() ? Endpoint : Core::FString{};
         mHasTitle = HasTitle;
         mServerDirectoryUrl = std::move(ServerDirectoryUrl);
@@ -278,7 +279,7 @@ namespace Game {
         const bool NicknameBack{mNickname.TakeCancel()};
         mPressedEnter = Interactive && (mPage == EPage::Nickname ? NicknameSubmit : Input.WasPressed(Core::EKey::Enter));
         mCommand = {};
-        DrawBackground(DrawList);
+        DrawBackground(DrawList, mTitleBackground.Get(), mPage == EPage::Title ? 0.20f : 0.51f);
 
         if (Interactive && (mPage == EPage::Nickname ? NicknameBack : Input.WasPressed(Core::EKey::Escape))) {
             NavigateBack();
@@ -321,7 +322,7 @@ namespace Game {
 
     void FRoomBrowser::DrawLoading(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FString& Message, const Core::FInput& Input) {
         SetLayout(Size);
-        DrawBackground(DrawList);
+        DrawBackground(DrawList, mLoadingBackground.Get(), 0.18f);
         const bool Assigned{mLoadingRole == "Hider" || mLoadingRole == "Hunter"};
         const bool Hider{mLoadingRole == "Hider"};
         const unsigned Cell{static_cast<unsigned>((GetTickCount64() / 6000) % 6)};
@@ -397,17 +398,17 @@ namespace Game {
         mOffset = {(Size.x - 1280.0f * mScale) * 0.5f, (Size.y - 720.0f * mScale) * 0.5f};
     }
 
-    void FRoomBrowser::DrawBackground(Engine::FWidgetDrawList& DrawList) const {
+    void FRoomBrowser::DrawBackground(Engine::FWidgetDrawList& DrawList, Asset::UTexture2D* Background, float ShadeOpacity) const {
         const Engine::FWidgetRect Full{0.0f, 0.0f, mSize.x, mSize.y};
         DrawList.AddSolidRect(Full, Ink, 0);
-        if (auto* Background{mBackground.Get()}) {
+        if (Background != nullptr) {
             const float ImageAspect{static_cast<float>(Background->GetSizeX()) / std::max(1.0f, static_cast<float>(Background->GetSizeY()))};
             const float Aspect{mSize.x / std::max(1.0f, mSize.y)};
             const float CropX{(1.0f - std::min(1.0f, Aspect / ImageAspect)) * 0.5f};
             const float CropY{(1.0f - std::min(1.0f, ImageAspect / Aspect)) * 0.5f};
             DrawList.AddTexturedRect(Full, Background, {CropX, CropY, 1.0f - CropX, 1.0f - CropY}, {1.0f, 1.0f, 1.0f, 1.0f}, 1);
         }
-        DrawList.AddSolidRect(Full, {0.05f, 0.055f, 0.075f, mPage == EPage::Title ? 0.20f : 0.51f}, 2);
+        DrawList.AddSolidRect(Full, {Ink.x, Ink.y, Ink.z, ShadeOpacity}, 2);
     }
 
     void FRoomBrowser::DrawTitle(Engine::FWidgetDrawList& DrawList) {
