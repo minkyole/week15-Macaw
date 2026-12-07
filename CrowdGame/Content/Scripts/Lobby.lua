@@ -253,8 +253,8 @@ end
 
 local function Draw(HoverTarget, HoverStep)
     Img("Dim", nil, {Stretch = true, Z = -10, Color = {0.05, 0.04, 0.03, 0.35}})
-    Txt("TitleShadow", "CROWD HIDE & SEEK", {X = 3, Y = -383, Size = 64, Width = 1200, Height = 90, Color = {0, 0, 0, 0.6}, Z = 1})
-    Txt("Title", "CROWD HIDE & SEEK", {Y = -386, Size = 64, Width = 1200, Height = 90, Color = Gold, Z = 2})
+    Txt("TitleShadow", "코치님, 잠깐만요!", {X = 3, Y = -383, Size = 64, Width = 1200, Height = 90, Color = {0, 0, 0, 0.6}, Z = 1})
+    Txt("Title", "코치님, 잠깐만요!", {Y = -386, Size = 64, Width = 1200, Height = 90, Color = Gold, Z = 2})
     Txt("Subtitle", "게임 설정 / 저장 후 출발대에서 시작하세요", {Y = -320, Size = 24, Width = 900, Color = Cream, Z = 2})
 
     Panel("Panel", 0, -40, 780, 440, 0)
@@ -442,7 +442,7 @@ function Tick(DeltaTime)
         -- 로딩 화면: 맵을 여는 동안 화면이 멈추므로 마지막으로 그린 이 화면이 그대로 보입니다.
         local Width = select(1, UI.GetScreenSize())
         Img("LoadingBg", "LoadingScreen", {Width = (Width and Width > 0 and Width / Scale or 1920) + 4, Height = 1084, Z = 60})
-        Txt("LoadingTitle", "CROWD HIDE & SEEK", {Y = -300, Width = 1400, Size = 72, Color = Gold, Z = 61})
+        Txt("LoadingTitle", "코치님, 잠깐만요!", {Y = -300, Width = 1400, Size = 72, Color = Gold, Z = 61})
         Txt("LoadingMap", Options[1].Values[Options[1].Index].Text .. "  |  NPC " .. Options[2].Values[Options[2].Index].Text
             .. "  |  " .. Options[4].Values[Options[4].Index].Text, {Y = -215, Width = 1400, Size = 28, Color = Cream, Z = 61})
         Txt("LoadingText", "불러오는 중...", {AnchorY = 1, Y = -150, Width = 1000, Size = 40, Color = Gold, Z = 61})
@@ -450,7 +450,7 @@ function Tick(DeltaTime)
     elseif SettingsOpen then
         if LobbyPad and not PointerVisible then Draw(nil, nil) else Draw(Hover()) end
     else
-        Txt("LobbyTitle", "CROWD HIDE & SEEK  |  로비", {AnchorY = 0, Y = 50, Width = 1200, Size = 36, Color = Gold, Z = 10})
+        Txt("LobbyTitle", "코치님, 잠깐만요!  |  로비", {AnchorY = 0, Y = 50, Width = 1200, Size = 36, Color = Gold, Z = 10})
         Txt("LobbySummary", Options[1].Values[Options[1].Index].Text .. "  |  NPC " .. Options[2].Values[Options[2].Index].Text
             .. "  |  " .. Options[3].Values[Options[3].Index].Text .. "  |  " .. Options[4].Values[Options[4].Index].Text,
             {AnchorY = 0, Y = 95, Width = 1400, Size = 23, Color = Cream, Z = 10})

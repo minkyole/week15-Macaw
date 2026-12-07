@@ -30,7 +30,7 @@ local function Initialize()
     Entry = Entry or Shared.Game.Find(Actor) or Shared.Game.Register(Actor, "NPC")
     Entry.WesternHome = Home
     Entry.WesternIndex = Town.ResidentIndices[Name]
-    Entry.Model = Town.ResidentModels[Name] or Entry.Model
+    Entry.Model = Town.ResidentModels and Town.ResidentModels[Name] or Entry.Model
     local Registered = false
     for _, Resident in ipairs(Town.Residents) do if Resident == Entry then Registered = true end end
     if not Registered then table.insert(Town.Residents, Entry) end
@@ -42,7 +42,7 @@ local function Initialize()
         SpeechFacilityId = Home
     elseif Home == "GunfightA" or Home == "GunfightB" then
         GunfightFacilityId = Home
-    elseif Town.FixedTerraceSeats[Home] then
+    elseif Town.FixedTerraceSeats and Town.FixedTerraceSeats[Home] then
         FixedSeatId = Home
     end
     if not SpeechFacilityId and not GunfightFacilityId then

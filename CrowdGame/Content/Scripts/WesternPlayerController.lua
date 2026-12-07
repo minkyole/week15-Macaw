@@ -810,6 +810,17 @@ local function UpdateEmoteMenu(MouseX, MouseY)
     return true
 end
 
+-- 헌터·하이더 모두 Q로 다른 아바타로 갈아입습니다.
+local function TryDisguise()
+    local Model = Game.RequestDisguise(State.mEntry)
+    if Model then
+        Game.ApplyModel(State.mEntry, Model)
+        Flash("변장했어요")
+    else
+        Flash("변장은 " .. Seconds(Game.CooldownLeft(State.mEntry, "Disguise")) .. " 뒤에 쓸 수 있어요")
+    end
+end
+
 local function HiderInput()
     if State.mAction == "Facility" then
         if not Shared.Western and Input.WasPressed(Key.E) then FacilityToggle() end
@@ -818,7 +829,7 @@ local function HiderInput()
     if Shared.Western then return end
     if Input.WasPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
         local Target = Game.RequestTarget(State.mEntry)
-        Flash(Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
+        Flash(Game.TargetMessage(Target))
     end
     if not Shared.Western and Input.WasPressed(Key.E) then
         FacilityToggle()
@@ -830,16 +841,7 @@ local function HiderInput()
         PlayAction(Config.Anim.Slap, false)
     end
 
-    if Input.WasPressed(Key.Q) then
-        local Model = Game.RequestDisguise(State.mEntry)
-        if Model then
-            State.mMesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset",
-                                        "Characters/" .. Model .. "/" .. Model .. "_Skeleton.masset")
-            Flash("변장했어요")
-        else
-            Flash("변장은 " .. Seconds(Game.CooldownLeft(State.mEntry, "Disguise")) .. " 뒤에 쓸 수 있어요")
-        end
-    end
+    if Input.WasPressed(Key.Q) then TryDisguise() end
 
     if not Shared.Western and Input.WasPressed(Key.T) and State.mAnimMode ~= "Once" then
         local Points = Game.RequestTaunt(State.mEntry)
@@ -858,6 +860,7 @@ end
 local function HunterInput()
     if Shared.Western then return end
     State.mGunOut = Input.IsDown(Key.MouseRight)
+    if Input.WasPressed(Key.Q) then TryDisguise() end
 
     if State.mGunOut and Input.WasPressed(Key.MouseLeft) then
         if State.mEntry.Ammo <= 0 then
@@ -1006,6 +1009,7 @@ local function DrawAbilities(Entry)
         Slot("Right", {Icon = "IconAmmo", Badge = tostring(Entry.Ammo),
                        Left = Entry.Ammo <= 0 and (Config.AmmoRecoverTime - Entry.AmmoRecover) or 0})
         Slot("Bottom", {Icon = "IconLook", Key = "우", Active = State.mGunOut})
+        Slot("Left", {Icon = "IconDisguise", Key = "Q", Left = Game.CooldownLeft(Entry, "Disguise")})
     end
 end
 
@@ -1208,7 +1212,7 @@ local function DrawRoleGuide(Entry, Round, Step)
         Label("Detail" .. I, Row[4], Dx + 8, Top + 162, 15, Cream, 324)
     end
     Label("Move", (Controls.Pad and "왼쪽 스틱 이동 / 오른쪽 스틱 시점" or "WASD 이동 / 마우스 시점") .. " / " .. ControlHint("Shift", Key.Shift) .. " 달리기", 0, 712, 17)
-    Label("Common", ControlHint("Space", Key.Space) .. " 점프 / " .. ControlHint("Tab", Key.Tab) .. " 점수판", 0, 741, 17)
+    Label("Common", (Hider and "" or ControlHint("Q", Key.Q) .. " 변장 / ") .. ControlHint("Space", Key.Space) .. " 점프 / " .. ControlHint("Tab", Key.Tab) .. " 점수판", 0, 741, 17)
     Label("Close", Hint .. " 접기 / 다시 보기" .. (Guide.Manual and "" or " / " .. math.ceil(Guide.Left) .. "초 후 자동 접기"), 0, 776, 15, Gold)
     Scale = HudScale
 end
@@ -1464,6 +1468,7 @@ local function NetworkInput(Entry)
     if Entry.Role == "Hunter" then
         if State.mGunOut and Input.WasPressed(Key.MouseLeft) then table.insert(Requests, "Shoot") end
         if Input.WasPressed(Key.T) then table.insert(Requests, "Mark") end
+        if Input.WasPressed(Key.Q) then table.insert(Requests, "Disguise") end
     elseif Entry.Role == "Hider" then
         if Input.WasPressed(Key.R) then State.mEmoteMenu = {X = 0, Y = 0} end
         local Menu = State.mEmoteMenu

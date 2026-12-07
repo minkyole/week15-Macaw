@@ -398,8 +398,8 @@ namespace Game {
     void FRoomBrowser::DrawTitle(Engine::FWidgetDrawList& DrawList) {
         DrawList.AddSolidRect(ScaleRect({58.0f, 82.0f, 565.0f, 558.0f}), {0.05f, 0.055f, 0.075f, 0.77f}, 3);
         DrawList.AddSolidRect(ScaleRect({58.0f, 82.0f, 4.0f, 558.0f}), Gold, 4);
-        DrawLabel(DrawList, {107.0f, 139.0f, 477.0f, 84.0f}, "CROWD", 72.0f, Cream);
-        DrawLabel(DrawList, {107.0f, 222.0f, 477.0f, 87.0f}, "HIDE & SEEK", 64.0f, Gold);
+        DrawLabel(DrawList, {107.0f, 139.0f, 477.0f, 84.0f}, "코치님,", 64.0f, Cream);
+        DrawLabel(DrawList, {107.0f, 222.0f, 477.0f, 87.0f}, "잠깐만요!", 64.0f, Gold);
         if (Button(DrawList, {107.0f, 352.0f, 325.0f, 56.0f}, "멀티플레이", true) || mPressedEnter) {
             mNicknameSinglePlayer = false;
             mPage = EPage::Nickname;

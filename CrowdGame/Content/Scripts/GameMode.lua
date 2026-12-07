@@ -59,6 +59,7 @@ Shared.Config = {
     SlapCooldown = 60,        -- 헌터를 때렸을 때만 소모
     TargetRange = 1.6,
     TargetArmTime = 10,       -- 등에 표시한 뒤 NPC 공격이 활성화되기까지
+    TargetScore = 100,        -- 코치 등에 메롱 데칼을 붙이면 얻는 점수
     TargetTexture = "Textures/TargetTaunt.png",
     TargetExtent = Vector.new(0.3, 0.25, 0.25),
     NpcAttackRange = 1.8,
@@ -257,7 +258,6 @@ Sound.Catalog = {
     SFX_Player_Step_Walk_Rock = {"Player", 6, 0.45, 1.5, 25}, SFX_Player_Step_Run_Rock = {"Player", 6, 0.6, 1.5, 30},
     SFX_Player_Land_Light_Dirt = {"Player", 4, 0.6, 1.5, 25}, SFX_Player_Land_Heavy_Dirt = {"Player", 4, 0.9, 2, 35},
     SFX_Combat_Revolver_Shot_Player = {"Combat", 5, 1.0, 6, 120}, SFX_Combat_Revolver_Shot_NPC = {"Combat", 5, 0.9, 6, 120},
-    SFX_Combat_Revolver_Draw = {"Combat", 3, 0.6, 1.5, 20}, SFX_Combat_Revolver_Holster = {"Combat", 3, 0.5, 1.5, 20},
     SFX_Combat_Revolver_Hammer = {"Combat", 4, 0.7, 1.5, 20},
     -- 발차기: 휘두르는 가죽 소리, 맞으면 둔탁한 타격음(전용 효과음이 없어 비슷한 소리를 씁니다).
     SFX_Tack_Rein_Pull = {"Tack", 3, 0.55, 1.5, 20}, SFX_Prop_Crate_SetDown = {"Prop", 4, 1.0, 2, 30},
@@ -1040,7 +1040,15 @@ function Game.RequestTarget(Hider, Direction)
         if not Target.TargetDecal and not NetworkAuthority then return nil end
     end
     Target.Targeted, Target.TargetArmLeft = true, Config.TargetArmTime
+    if Target.Role == "Hunter" then Hider.Score = Hider.Score + Config.TargetScore end
     return Target
+end
+
+-- 타깃설정 결과 안내 문구입니다. 코치에게 붙이면 점수도 알려 줍니다.
+function Game.TargetMessage(Target)
+    if not Target then return "가까운 상대의 등 뒤에서 타깃설정하세요" end
+    if Target.Role == "Hunter" then return string.format("코치에게 메롱! +%d점 / 10초 뒤 근처 NPC가 공격해요", Config.TargetScore) end
+    return "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요"
 end
 
 -- 군중 AI 연동점: 걷기/시설 이용 중 매 Tick 호출합니다. 공격한 프레임에는 AI 이동을 멈춰 주세요.
@@ -1059,24 +1067,46 @@ function Game.TryNpcAttack(Npc)
     Npc.Cooldowns.NpcAttack = Config.NpcAttackCooldown
     Npc.OnAttack(Npc, Target)
     KnockDown(Target, Config.RagdollTime, "NpcAttack", true, Npc)
+    -- 시민에게 한 번 차이면 메롱 데칼을 지워, 일어난 뒤 다시 맞는 일이 없게 합니다.
+    Game.ClearTarget(Target)
     return Target
 end
 
--- 다른 모델로 갈아입습니다. 돌려준 모델 이름으로 캐릭터 스크립트가 메시를 바꿉니다.
-function Game.RequestDisguise(Hider)
-    if Round.State ~= "Playing" or Hider.Role ~= "Hider" or IsDown(Hider) or Game.CooldownLeft(Hider, "Disguise") > 0 then
-        return nil
-    end
-
+-- 지금 모델을 뺀 나머지 중 하나를 고릅니다.
+local function PickOtherModel(Current)
     local Choices = {}
     for _, Model in ipairs(Config.Models) do
-        if Model ~= Hider.Model then
+        if Model ~= Current then
             table.insert(Choices, Model)
         end
     end
-    local Model = Choices[math.random(#Choices)]
-    Hider.Model = Model
-    Hider.Cooldowns.Disguise = Config.DisguiseCooldown
+    return Choices[math.random(#Choices)] or Current
+end
+
+-- 모델을 바꾸고 메시도 바로 갈아입힙니다. 클라이언트는 스냅숏의 모델 이름으로 따라 바꿉니다.
+function Game.ApplyModel(Entry, Model)
+    if not Model then return nil end
+    Entry.Model = Model
+    if Entry.Mesh and Entry.Mesh.SetSkeletalMesh then
+        Entry.Mesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset", "Characters/" .. Model .. "/" .. Model .. "_Skeleton.masset")
+    end
+    return Model
+end
+
+-- 라운드를 시작할 때 플레이어(헌터·하이더 모두)를 무작위 아바타로 입힙니다.
+function Game.RandomizeModel(Entry)
+    return Game.ApplyModel(Entry, Config.Models[math.random(#Config.Models)])
+end
+
+-- 다른 모델로 갈아입습니다(헌터·하이더 모두). 돌려준 모델 이름으로 캐릭터 스크립트가 메시를 바꿉니다.
+function Game.RequestDisguise(Entry)
+    if Round.State ~= "Playing" or (Entry.Role ~= "Hider" and Entry.Role ~= "Hunter") or IsDown(Entry) or Game.CooldownLeft(Entry, "Disguise") > 0 then
+        return nil
+    end
+
+    local Model = PickOtherModel(Entry.Model)
+    Entry.Model = Model
+    Entry.Cooldowns.Disguise = Config.DisguiseCooldown
     return Model
 end
 
@@ -1204,7 +1234,10 @@ function Game.StartRound(PlayerRole)
         Entry.Score, Entry.TotalScore = 0, 0
         Entry.PendingRole = nil
         Entry.IsBot = false
-        if Entry.Kind == "Player" then Entry.Animation = nil end
+        if Entry.Kind == "Player" then
+            Entry.Animation = nil
+            Game.RandomizeModel(Entry)
+        end
         if Entry.Kind == "Player" and not NetworkAuthority then
             SetRole(Entry, StartingRole)
         else
@@ -1530,6 +1563,17 @@ local function NetworkNotice(Entry, Message)
     Entry.NoticeId = (Entry.NoticeId or 0) + 1
 end
 
+-- 헌터·하이더 모두 Q로 변장합니다. 서버 메시를 바꾸면 스냅숏 모델 이름으로 클라이언트도 바뀝니다.
+local function NetworkDisguise(Entry)
+    local Model = Game.RequestDisguise(Entry)
+    if Model then
+        Game.ApplyModel(Entry, Model)
+        NetworkNotice(Entry, "변장했어요")
+    else
+        NetworkNotice(Entry, string.format("변장은 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Disguise"))))
+    end
+end
+
 local function NetworkUseFacility(Entry)
     if Entry.Facility then
         Game.LeaveFacility(Entry)
@@ -1674,6 +1718,8 @@ function Network.Action(Pawn, _, Action, Direction)
                     NetworkNotice(Entry, "일반 시민이었어요")
                 end
             end
+        elseif Action == "Disguise" then
+            NetworkDisguise(Entry)
         elseif Action == "Mark" then
             if Game.CooldownLeft(Entry, "Mark") > 0 then
                 NetworkNotice(Entry, string.format("거리 힌트는 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Mark"))))
@@ -1691,15 +1737,9 @@ function Network.Action(Pawn, _, Action, Direction)
             end
         elseif Action == "Target" then
             local Target = Game.RequestTarget(Entry, PlanarAim)
-            NetworkNotice(Entry, Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
+            NetworkNotice(Entry, Game.TargetMessage(Target))
         elseif Action == "Disguise" then
-            local Model = Game.RequestDisguise(Entry)
-            if Model then
-                Entry.Mesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset", "Characters/" .. Model .. "/" .. Model .. "_Skeleton.masset")
-                NetworkNotice(Entry, "변장했어요")
-            else
-                NetworkNotice(Entry, string.format("변장은 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Disguise"))))
-            end
+            NetworkDisguise(Entry)
         elseif Action == "Taunt" then
             local Points = Game.RequestTaunt(Entry)
             if Points then
@@ -2034,7 +2074,7 @@ function Shared.Cinematics.CreatePlayback(Actor, State, Settings, NetworkView, C
         end
         if World.SpawnSkeletalMesh then
             for I, ID in ipairs({"A","B","C","D","CoachA","CoachB"}) do
-                local Model = ({"Ch38_nonPBR","Ch02_nonPBR","Ch08_nonPBR","Ch17_nonPBR","Ch31_nonPBR","Ch20_nonPBR"})[I]
+                local Model = ({"Ch38_nonPBR","Ch02_nonPBR","Ch08_nonPBR","Ch20_nonPBR","Ch31_nonPBR","Ch17_nonPBR"})[I]
                 local A = Stage.Track(World.SpawnSkeletalMesh("Cine_"..ID, "Characters/"..Model.."/"..Model..".masset",
                     "Characters/"..Model.."/"..Model.."_Skeleton.masset", Stage.Pose(Cine.Origin+Cine.Locations[ID], -math.pi/2)))
                 if A then Cine.Cast[ID] = {Actor=A, Mesh=A:GetComponentByClass("USkeletalMeshComponent"), Model=Model, ID=ID} end

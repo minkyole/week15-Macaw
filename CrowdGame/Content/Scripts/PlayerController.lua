@@ -920,6 +920,17 @@ local function UpdateEmoteMenu(MouseX, MouseY)
     return true
 end
 
+-- 헌터·하이더 모두 Q로 다른 아바타로 갈아입습니다.
+local function TryDisguise()
+    local Model = Game.RequestDisguise(State.mEntry)
+    if Model then
+        Game.ApplyModel(State.mEntry, Model)
+        Flash("변장했어요")
+    else
+        Flash("변장은 " .. Seconds(Game.CooldownLeft(State.mEntry, "Disguise")) .. " 뒤에 쓸 수 있어요")
+    end
+end
+
 local function HiderInput()
     if State.mAction == "Facility" then
         if not Shared.Western and ControlPressed(Key.E) then FacilityToggle() end
@@ -927,7 +938,7 @@ local function HiderInput()
     end
     if ControlPressed(Key.MouseRight) and State.mAnimMode ~= "Once" then
         local Target = Game.RequestTarget(State.mEntry)
-        Flash(Target and "타깃설정 완료! 10초 뒤 근처 NPC가 공격해요" or "가까운 상대의 등 뒤에서 타깃설정하세요")
+        Flash(Game.TargetMessage(Target))
     end
     if not Shared.Western and ControlPressed(Key.E) then
         FacilityToggle()
@@ -939,16 +950,7 @@ local function HiderInput()
         PlayAction(Config.Anim.Slap, false)
     end
 
-    if ControlPressed(Key.Q) then
-        local Model = Game.RequestDisguise(State.mEntry)
-        if Model then
-            State.mMesh:SetSkeletalMesh("Characters/" .. Model .. "/" .. Model .. ".masset",
-                                        "Characters/" .. Model .. "/" .. Model .. "_Skeleton.masset")
-            Flash("변장했어요")
-        else
-            Flash("변장은 " .. Seconds(Game.CooldownLeft(State.mEntry, "Disguise")) .. " 뒤에 쓸 수 있어요")
-        end
-    end
+    if ControlPressed(Key.Q) then TryDisguise() end
 
     if ControlPressed(Key.T) and State.mAnimMode ~= "Once" then
         local Points = Game.RequestTaunt(State.mEntry)
@@ -966,6 +968,7 @@ end
 
 local function HunterInput()
     State.mGunOut = ControlDown(Key.MouseRight)
+    if not Config.IsLobby and ControlPressed(Key.Q) then TryDisguise() end
 
     -- 로비: 조준하지 않고 좌클릭하면 발차기 연습을 합니다.
     if Config.IsLobby and not State.mGunOut and ControlPressed(Key.MouseLeft) and State.mAnimMode ~= "Once" then
@@ -1121,6 +1124,9 @@ local function DrawAbilities(Entry)
         Slot("Right", {Icon = "IconAmmo", Badge = tostring(Entry.Ammo),
                        Left = 0})
         Slot("Bottom", {Icon = "IconLook", Key = ControlHint("우", Key.MouseRight), Active = State.mGunOut})
+        if not Config.IsLobby then
+            Slot("Left", {Icon = "IconDisguise", Key = ControlHint("Q", Key.Q), Left = Game.CooldownLeft(Entry, "Disguise")})
+        end
     end
 end
 
@@ -1302,17 +1308,11 @@ local function CreateStoryPlayback()
 end
 
 
--- 상태가 바뀌는 순간의 소리입니다(총 꺼내기·넣기, 라운드 결과, 거리 힌트). 로컬과 네트워크 모두 HUD 갱신 때 확인합니다.
+-- 상태가 바뀌는 순간의 소리입니다(라운드 결과, 거리 힌트). 로컬과 네트워크 모두 HUD 갱신 때 확인합니다.
+-- 조준(총 꺼내기·넣기) 소리는 내지 않습니다.
 local function UpdateSoundCues(Entry, Round)
     local Cues = State.mCues or {}
     State.mCues = Cues
-    local GunOut = State.mGunOut and true or false
-    if Cues.GunOut ~= nil and GunOut ~= Cues.GunOut then
-        local Here = Actor:IsValid() and Actor:GetActorLocation() or nil
-        if NetMode == "Client" then Here = nil end
-        Cue(GunOut and "SFX_Combat_Revolver_Draw" or "SFX_Combat_Revolver_Holster", Here)
-    end
-    Cues.GunOut = GunOut
     if Cues.Round ~= nil and Round.State ~= Cues.Round and Round.State == "Ended" then
         Cue("UI_Quest_Complete")
     end
@@ -1396,7 +1396,7 @@ local function DrawRoleGuide(Entry, Round, Step)
         Label("Detail" .. I, Row[4], Dx + 8, Top + 162, 15, Cream, 324)
     end
     Label("Move", (Controls.Pad and "왼쪽 스틱 이동 / 오른쪽 스틱 시점" or "WASD 이동 / 마우스 시점") .. " / " .. ControlHint("Shift", Key.Shift) .. " 달리기", 0, 712, 17)
-    Label("Common", ControlHint("Space", Key.Space) .. " 점프 / " .. ControlHint("Tab", Key.Tab) .. " 점수판", 0, 741, 17)
+    Label("Common", (Hider and "" or ControlHint("Q", Key.Q) .. " 변장 / ") .. ControlHint("Space", Key.Space) .. " 점프 / " .. ControlHint("Tab", Key.Tab) .. " 점수판", 0, 741, 17)
     Label("Close", Hint .. " 접기 / 다시 보기" .. (Guide.Manual and "" or " / " .. math.ceil(Guide.Left) .. "초 후 자동 접기"), 0, 776, 15, Gold)
     Scale = HudScale
 end
@@ -1766,6 +1766,7 @@ local function NetworkInput(Entry)
         if State.mGunOut and ControlPressed(Key.MouseLeft) then table.insert(Requests, "Shoot") end
         if Config.IsLobby and not State.mGunOut and ControlPressed(Key.MouseLeft) then table.insert(Requests, "Slap") end
         if not Config.IsLobby and ControlPressed(Key.T) then table.insert(Requests, "Mark") end
+        if not Config.IsLobby and ControlPressed(Key.Q) then table.insert(Requests, "Disguise") end
     elseif Entry.Role == "Hider" then
         if ControlPressed(Key.R) then
             State.mEmoteMenu = {X = 0, Y = 0}

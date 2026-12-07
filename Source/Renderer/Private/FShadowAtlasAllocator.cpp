@@ -91,15 +91,7 @@ namespace Renderer {
                 return Block;
             }
 
-            const Uint32 Half{Block.mSize / 2};
-            const Index_t First{static_cast<Index_t>(mNodes.size())};
-
-            for (Uint32 Child{}; Child < 4; ++Child) {
-                mNodes.push_back({{Block.mX + (Child & 1) * Half, Block.mY + (Child >> 1) * Half, Half}, {}, Half});
-            }
-
-            mNodes[Index].mChildren = {First, First + 1, First + 2, First + 3};
-            mNodes[Index].mSplit = true;
+            SplitNode(Index);
         }
 
         std::optional<Renderer::FShadowAtlasBlock> Result{};
@@ -119,6 +111,77 @@ namespace Renderer {
         mNodes[Index].mLargestFree = LargestFree;
 
         return Result;
+    }
+
+    /**
+     * @brief 노드를 같은 크기의 네 자식으로 나눕니다.
+     */
+    void Renderer::FShadowAtlasAllocator::SplitNode(Index_t Index) {
+        const Renderer::FShadowAtlasBlock Block{mNodes[Index].mBlock};
+        const Uint32 Half{Block.mSize / 2};
+        const Index_t First{static_cast<Index_t>(mNodes.size())};
+
+        for (Uint32 Child{}; Child < 4; ++Child) {
+            mNodes.push_back({{Block.mX + (Child & 1) * Half, Block.mY + (Child >> 1) * Half, Half}, {}, Half});
+        }
+
+        mNodes[Index].mChildren = {First, First + 1, First + 2, First + 3};
+        mNodes[Index].mSplit = true;
+    }
+
+    /**
+     * @brief 크기와 정렬을 검증한 뒤 루트부터 그 자리로 내려가 할당합니다.
+     */
+    bool Renderer::FShadowAtlasAllocator::AllocateAt(const Renderer::FShadowAtlasBlock& Block) {
+        if (Block.mSize == 0 || Block.mSize > mSize || !std::has_single_bit(Block.mSize) || Block.mX % Block.mSize != 0 || Block.mY % Block.mSize != 0 || Block.mX + Block.mSize > mSize || Block.mY + Block.mSize > mSize) {
+            return false;
+        }
+
+        return AllocateAtNode(0, Block);
+    }
+
+    /**
+     * @brief 블록을 담은 자식으로만 내려가며, 같은 크기 노드가 통째로 비어 있을 때만 차지합니다.
+     */
+    bool Renderer::FShadowAtlasAllocator::AllocateAtNode(Index_t Index, const Renderer::FShadowAtlasBlock& Block) {
+        const FNode& Node{mNodes[Index]};
+
+        if (Node.mOccupied || Node.mBlock.mSize < Block.mSize) {
+            return false;
+        }
+
+        if (Node.mBlock.mSize == Block.mSize) {
+            if (Node.mSplit || !(Node.mBlock == Block)) {
+                return false;
+            }
+
+            RecordUndo(Index);
+            mNodes[Index].mOccupied = true;
+            mNodes[Index].mLargestFree = 0;
+
+            return true;
+        }
+
+        RecordUndo(Index);
+
+        if (!mNodes[Index].mSplit) {
+            SplitNode(Index);
+        }
+
+        const Renderer::FShadowAtlasBlock Parent{mNodes[Index].mBlock};
+        const Uint32 Half{Parent.mSize / 2};
+        const Index_t Slot{static_cast<Index_t>((Block.mX - Parent.mX >= Half ? 1 : 0) + (Block.mY - Parent.mY >= Half ? 2 : 0))};
+        const Core::TStaticArray<Index_t, 4> Children{mNodes[Index].mChildren};
+        const bool Allocated{AllocateAtNode(Children[Slot], Block)};
+        Uint32 LargestFree{};
+
+        for (const Index_t Child : Children) {
+            LargestFree = std::max(LargestFree, mNodes[Child].mLargestFree);
+        }
+
+        mNodes[Index].mLargestFree = LargestFree;
+
+        return Allocated;
     }
 
 }

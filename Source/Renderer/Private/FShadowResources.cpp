@@ -547,6 +547,15 @@ namespace Renderer {
     void Renderer::FShadowResources::Build(const Renderer::FScene& Scene, const Engine::FSceneViewFamily& Family, const Renderer::FViewVisibility* Visibility, RenderCore::FRenderStats& Stats) {
         mAllocator.Reset();
         mAtlasNeedsCapacity = false;
+        mStickyOverflow = false;
+
+        // 지난번 자리를 먼저 잡아 두어, 다른 광원이 바뀌어도 이 광원 타일 위치가 그대로 남게 합니다.
+        constexpr Uint64 StickyLifetime{300};
+        std::erase_if(mStickyBlocks, [this](auto& Entry) {
+            Entry.second.mReserved = Entry.first.mScene == mSceneIdentity && Entry.second.mLastFrame + StickyLifetime >= mFrameNumber && mAllocator.AllocateAt(Entry.second.mBlock);
+            return !Entry.second.mReserved;
+        });
+        const bool HasSticky{!mStickyBlocks.empty()};
         Stats.mShadowAllocatedBytes = 0;
         Stats.mShadowDroppedLights = 0;
         Stats.mShadowReducedLights = 0;
@@ -759,6 +768,11 @@ namespace Renderer {
                     }
 
                     const Uint32 FaceSize{ScaleMaps && Directional ? std::max(64u, Size >> std::min<Index_t>(Face, 2)) : Size};
+                    const auto Sticky{mStickyBlocks.find({mSceneIdentity, Light.mId, Face})};
+                    if (Sticky != mStickyBlocks.end() && Sticky->second.mReserved && Sticky->second.mBlock.mSize == FaceSize) {
+                        Blocks[Face] = Sticky->second.mBlock;
+                        continue;
+                    }
                     const auto Block{mAllocator.Allocate(FaceSize)};
 
                     if (!Block.has_value()) {
@@ -775,6 +789,10 @@ namespace Renderer {
                 Size /= 2;
             }
 
+            if (HasSticky && (!Allocated || Size < Desired)) {
+                // 지켜 둔 자리 때문에 모자랐을 수 있으므로, Prepare가 지켜 둔 자리 없이 다시 빌드합니다.
+                mStickyOverflow = true;
+            }
             mAtlasNeedsCapacity |= Size < Desired;
             if (!Allocated) {
                 mAllocator.Rollback(Saved);
@@ -784,6 +802,14 @@ namespace Renderer {
             }
 
             Stats.mShadowReducedLights += Size < Desired;
+            for (Index_t Face{}; Face < Count; ++Face) {
+                if (ActiveFaces[Face]) {
+                    FStickyBlock& Sticky{mStickyBlocks[{mSceneIdentity, Light.mId, Face}]};
+                    Sticky.mBlock = Blocks[Face];
+                    Sticky.mLastFrame = mFrameNumber;
+                    Sticky.mReserved = false;
+                }
+            }
             HasDirectional = HasDirectional || Light.mType == Engine::ELightType::Directional;
             mLightRanges[LightIndex] = {static_cast<Uint32>(mMaps.size()) + 1, Count};
 
@@ -908,10 +934,12 @@ namespace Renderer {
         if (mSettings.mCompactAtlas != Settings.mCompactAtlas) {
             mAtlasSize = Settings.mCompactAtlas ? CompactAtlasSize : AtlasSize;
             mAllocator = Renderer::FShadowAtlasAllocator{mAtlasSize};
+            mStickyBlocks.clear();
         }
 
         if (mSceneIdentity != Scene.GetIdentity()) {
             mSceneIdentity = Scene.GetIdentity();
+            mStickyBlocks.clear();
             mCasterSignatures.clear();
             mLightCasters.clear();
         }
@@ -967,9 +995,14 @@ namespace Renderer {
 
         if (SupportsShadows && Family.mShowFlags.mShadows && Family.mShowFlags.mPrimitives) {
             Build(Scene, Family, Visibility, Stats);
+            if (mStickyOverflow) {
+                mStickyBlocks.clear();
+                Build(Scene, Family, Visibility, Stats);
+            }
             if (mAtlasNeedsCapacity && mAtlasSize < AtlasSize) {
                 mAtlasSize = AtlasSize;
                 mAllocator = Renderer::FShadowAtlasAllocator{mAtlasSize};
+                mStickyBlocks.clear();
                 Build(Scene, Family, Visibility, Stats);
             }
         }
