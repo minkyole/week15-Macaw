@@ -1538,7 +1538,24 @@ namespace Renderer {
             return false;
         }
 
-        if (!mTextRenderer->Initialize(mDevice.Get(), EngineContent / "Fonts/Default.json") || !mGameUIRenderer->Initialize(mDevice.Get())) {
+        const std::filesystem::path FontPath{"Fonts/Default.json"};
+        const auto ProjectFontPath{mAssets->GetContentRoot() / FontPath};
+        std::error_code FontPathError{};
+        bool ProjectFontReady{};
+
+        if (std::filesystem::is_regular_file(ProjectFontPath, FontPathError)) {
+            ProjectFontReady = mTextRenderer->Initialize(mDevice.Get(), ProjectFontPath);
+            if (!ProjectFontReady) {
+                MACAW_LOG(LogRenderer, Warning, "Cannot load the project font atlas '{}'. Using the engine font.", Core::FilePath::ToGenericUtf8(ProjectFontPath));
+            }
+        }
+
+        if (!ProjectFontReady && !mTextRenderer->Initialize(mDevice.Get(), EngineContent / FontPath)) {
+            MACAW_LOG(LogRenderer, Error, "Cannot load the engine font atlas '{}'.", Core::FilePath::ToGenericUtf8(EngineContent / FontPath));
+            return false;
+        }
+
+        if (!mGameUIRenderer->Initialize(mDevice.Get())) {
             return false;
         }
 

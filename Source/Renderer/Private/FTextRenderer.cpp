@@ -26,8 +26,6 @@ namespace Renderer {
         ImagePath.replace_extension(L".png");
 
         if (!mAtlas.Load(FontPath) || !Texture->LoadFromFile(ImagePath, false) || Texture->GetSizeX() != mAtlas.GetWidth() || Texture->GetSizeY() != mAtlas.GetHeight() || !Texture->CreateResources(Device)) {
-            Core::ErrorHandler::Report("Text", "Cannot load the font atlas", Core::ErrorHandler::EErrorLevel::Error);
-
             return false;
         }
 
