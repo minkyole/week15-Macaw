@@ -123,29 +123,25 @@ namespace Game {
 
     void FRoomBrowser::Initialize(Asset::UTexture2D* Background, const Core::FString& Endpoint, bool HasTitle, Core::FString ServerDirectoryUrl) {
         mBackground = Background;
-        mDefaultEndpoint = Core::FilePath::FromUtf8(Endpoint).wstring();
-        mEndpoint = mDefaultEndpoint;
+        mEndpoint = ServerDirectoryUrl.empty() ? Endpoint : Core::FString{};
         mHasTitle = HasTitle;
         mServerDirectoryUrl = std::move(ServerDirectoryUrl);
         UpdateServerAddress();
     }
 
     void FRoomBrowser::UpdateServerAddress() {
-        if (mServerDirectoryUrl.empty() || mManualEndpoint || mBusy) {
+        if (mServerDirectoryUrl.empty()) {
             return;
         }
+
         const auto Now{std::chrono::steady_clock::now()};
         if (mServerAddressRequest.valid()) {
             if (mServerAddressRequest.wait_for(std::chrono::seconds{}) == std::future_status::ready) {
-                const Core::FString Address{mServerAddressRequest.get()};
-                mServerAddressUnavailable = Address.empty();
-                const std::wstring Endpoint{Address.empty() ? mDefaultEndpoint : Core::FilePath::FromUtf8(Address).wstring()};
-                if (mEndpoint != Endpoint) {
-                    mEndpoint = Endpoint;
-                    if (!Address.empty()) {
-                        MACAW_LOG(LogServerDirectory, Log, "Discovered multiplayer server {}.", Address);
-                    }
+                Core::FString Address{mServerAddressRequest.get()};
+                if (!Address.empty() && Address != mEndpoint) {
+                    MACAW_LOG(LogServerDirectory, Log, "Discovered multiplayer server {}.", Address);
                 }
+                mEndpoint = std::move(Address);
                 mNextServerAddressRequest = Now + std::chrono::seconds{15};
             }
             return;
@@ -155,18 +151,30 @@ namespace Game {
         }
     }
 
+    void FRoomBrowser::RequestServerConnection() {
+        if (!mServerDirectoryUrl.empty() && !mStatus.empty()) {
+            mEndpoint.clear();
+        }
+        if (mEndpoint.empty()) {
+            mNextServerAddressRequest = {};
+        }
+        mConnectPending = true;
+        SetStatus({});
+    }
+
     void FRoomBrowser::SetCredits(Core::TArray<Core::FString> Lines) {
         mCredits = std::move(Lines);
     }
 
     void FRoomBrowser::ShowTitle() {
         mPage = mHasTitle ? EPage::Title : EPage::Server;
+        mConnectPending = false;
         SetStatus({});
     }
 
     void FRoomBrowser::ShowServer() {
         mPage = EPage::Server;
-        mReplaceInput = true;
+        mConnectPending = false;
         SetStatus({});
     }
 
@@ -208,10 +216,10 @@ namespace Game {
     }
 
     void FRoomBrowser::HandleCharacter(wchar_t Character) {
-        if (mBusy || (mPage != EPage::Server && mPage != EPage::Create && mPage != EPage::Nickname)) {
+        if (mBusy || (mPage != EPage::Create && mPage != EPage::Nickname)) {
             return;
         }
-        auto& Value{mPage == EPage::Nickname ? mNickname : (mPage == EPage::Create ? mRoomInput : mEndpoint)};
+        auto& Value{mPage == EPage::Nickname ? mNickname : mRoomInput};
         if (Character == 1) {
             mReplaceInput = true;
             return;
@@ -232,7 +240,6 @@ namespace Game {
             return;
         }
         if (Character == L'\b') {
-            mManualEndpoint |= mPage == EPage::Server;
             if (mReplaceInput) {
                 Value.clear();
                 mReplaceInput = false;
@@ -248,7 +255,6 @@ namespace Game {
         if (Character < L' ' || Character == 0x7f) {
             return;
         }
-        mManualEndpoint |= mPage == EPage::Server;
         if (mReplaceInput) {
             Value.clear();
             mReplaceInput = false;
@@ -259,7 +265,7 @@ namespace Game {
     }
 
     FRoomBrowser::FCommand FRoomBrowser::Draw(Engine::FWidgetDrawList& DrawList, const FVector2& Size, const Core::FInput& Input, bool Interactive) {
-        if (mPage == EPage::Title || mPage == EPage::Nickname || mPage == EPage::Server) {
+        if (mPage == EPage::Title || mPage == EPage::Nickname) {
             UpdateServerAddress();
         }
         SetLayout(Size);
@@ -438,31 +444,38 @@ namespace Game {
                 mCommand.mAction = EAction::SinglePlayer;
             } else {
                 ShowServer();
+                RequestServerConnection();
             }
         }
     }
 
     void FRoomBrowser::DrawServer(Engine::FWidgetDrawList& DrawList) {
-        DrawPanel(DrawList, {328.0f, 204.0f, 624.0f, 302.0f});
-        DrawLabel(DrawList, {365.0f, 220.0f, 550.0f, 58.0f}, "멀티플레이", 40.0f, Cream);
-        DrawLabel(DrawList, {365.0f, 285.0f, 550.0f, 31.0f}, "서버 주소", 18.0f, Muted);
-        DrawField(DrawList, {365.0f, 322.0f, 550.0f, 51.0f}, mEndpoint, "127.0.0.1:7777");
-        const bool FindingAddress{!mManualEndpoint && mEndpoint == mDefaultEndpoint && mServerAddressRequest.valid()};
-        const Core::FString Status{!mStatus.empty() || mManualEndpoint ? mStatus : (FindingAddress ? "서버 주소를 불러오는 중" : (mServerAddressUnavailable ? "서버 주소를 가져올 수 없습니다. 직접 입력할 수 있습니다." : ""))};
-        DrawLabel(DrawList, {365.0f, 378.0f, 550.0f, 34.0f}, Status, 16.0f, Gold);
-        if (Button(DrawList, {365.0f, 430.0f, 150.0f, 47.0f}, "뒤로", false)) {
-            NavigateBack();
+        if (mConnectPending) {
+            UpdateServerAddress();
+            if (!mServerAddressRequest.valid()) {
+                mConnectPending = false;
+                if (mEndpoint.empty()) {
+                    SetStatus("접속 가능한 서버를 찾지 못했습니다.");
+                } else {
+                    mCommand = {EAction::Connect, mEndpoint};
+                }
+            }
         }
-        const bool CanConnect{!mBusy && !FindingAddress};
-        if (Button(DrawList, {704.0f, 430.0f, 211.0f, 47.0f}, "방 목록 보기", true, CanConnect) || (CanConnect && mPressedEnter)) {
-            mCommand = {EAction::Connect, ToUtf8(mEndpoint)};
+
+        const bool Connecting{mConnectPending || mCommand.mAction == EAction::Connect};
+        DrawPanel(DrawList, {328.0f, 246.0f, 624.0f, 228.0f});
+        DrawLabel(DrawList, {365.0f, 262.0f, 550.0f, 58.0f}, "멀티플레이", 40.0f, Cream);
+        DrawLabel(DrawList, {365.0f, 326.0f, 550.0f, 34.0f}, Connecting ? "서버에 연결하는 중" : mStatus, 16.0f, Gold);
+        if (Button(DrawList, {365.0f, 398.0f, 150.0f, 47.0f}, "뒤로", false)) {
+            NavigateBack();
+        } else if (!Connecting && !mBusy && (Button(DrawList, {704.0f, 398.0f, 211.0f, 47.0f}, mStatus.empty() ? "방 목록 보기" : "다시 시도", true) || mPressedEnter)) {
+            RequestServerConnection();
         }
     }
 
     void FRoomBrowser::DrawRooms(Engine::FWidgetDrawList& DrawList) {
         DrawPanel(DrawList, {169.0f, 64.0f, 942.0f, 592.0f});
         DrawLabel(DrawList, {209.0f, 85.0f, 510.0f, 59.0f}, "방 선택", 42.0f, Cream);
-        DrawLabel(DrawList, {209.0f, 150.0f, 632.0f, 34.0f}, ToUtf8(mEndpoint), 17.0f, Muted);
         if (Button(DrawList, {902.0f, 108.0f, 168.0f, 42.0f}, "새로고침", false, !mBusy)) {
             mCommand.mAction = EAction::Refresh;
         }
@@ -589,12 +602,12 @@ namespace Game {
             }
             break;
         case EPage::Rooms:
-            ShowServer();
+            ShowTitle();
             mCommand.mAction = EAction::Disconnect;
             break;
         case EPage::Create:
             if (mBusy) {
-                ShowServer();
+                ShowTitle();
                 mCommand.mAction = EAction::Disconnect;
             } else {
                 ShowRooms();

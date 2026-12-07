@@ -69,6 +69,8 @@ namespace Game {
 
     private:
         void UpdateServerAddress();
+        void RequestServerConnection();
+
         void SetLayout(const FVector2& Size);
         void DrawBackground(Engine::FWidgetDrawList& DrawList) const;
         void DrawTitle(Engine::FWidgetDrawList& DrawList);
@@ -90,13 +92,11 @@ namespace Game {
         CoreUObject::TObjectRef<Asset::UTexture2D> mLoadingHider{}, mLoadingHunter{};
         Core::TArray<Game::FRoomInfo> mRooms{};
         Core::TArray<Core::FString> mCredits{};
-        std::wstring mEndpoint{};
-        std::wstring mDefaultEndpoint{};
+        Core::FString mEndpoint{};
         Core::FString mServerDirectoryUrl{};
         std::future<Core::FString> mServerAddressRequest{};
         std::chrono::steady_clock::time_point mNextServerAddressRequest{};
-        bool mManualEndpoint{};
-        bool mServerAddressUnavailable{};
+        bool mConnectPending{};
         std::wstring mRoomInput{};
         std::wstring mNickname{L"플레이어"};
         bool mNicknameSinglePlayer{};

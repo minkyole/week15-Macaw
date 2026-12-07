@@ -746,7 +746,7 @@ namespace Game {
         Core::FString Host{};
         std::uint16_t Port{};
         if (!Game::ParseNetworkEndpoint(Endpoint, Host, Port)) {
-            Error = "서버 주소를 확인해 주세요. 예시 127.0.0.1:7777";
+            Error = "서버 주소가 올바르지 않습니다.";
             return false;
         }
         mServerConnection = mNetDriver.Connect(Host, Port, Error);
@@ -1078,7 +1078,7 @@ namespace Game {
             ResetRoomConnection();
             if (!OpenNetworkConnection(Command.mPayload, Error)) {
                 ResetRoomConnection();
-                ReportRoomFailure(std::move(Error), "서버 주소와 연결 상태를 확인해 주세요.");
+                ReportRoomFailure(std::move(Error), "서버에 연결하지 못했습니다.");
                 return;
             }
             Request = Game::ENetMessage::Hello;
