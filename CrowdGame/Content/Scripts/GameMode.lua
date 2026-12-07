@@ -613,7 +613,7 @@ end
 
 local function KnockDown(Entry, Seconds, Reason, Ragdoll, Attacker)
     Game.LeaveFacility(Entry)
-    Entry.Action = nil
+    Entry.Action, Entry.ActionTimeLeft = nil, nil
     Entry.AngryAfterRecovery = Entry.Kind == "NPC" and Entry.Role == "None" and (Reason == "Shot" or Reason == "Slapped")
     Entry.DownLeft = Seconds
     Entry.Aiming = false
@@ -1199,7 +1199,7 @@ function Game.StartRound(PlayerRole)
         Game.LeaveFacility(Entry)
         Entry.DownLeft, Entry.RecoverGrace = 0, 0
         Entry.AngryAfterRecovery = nil
-        Entry.Action = nil
+        Entry.Action, Entry.ActionTimeLeft = nil, nil
         if WasDown then Entry.OnGetUp(Entry) end
         Entry.Score, Entry.TotalScore = 0, 0
         Entry.PendingRole = nil
@@ -1295,6 +1295,12 @@ local function UpdateCharacter(Entry, DeltaTime)
     for Name, Left in pairs(Entry.Cooldowns) do
         Entry.Cooldowns[Name] = Left - DeltaTime
     end
+    if Entry.ActionTimeLeft then
+        Entry.ActionTimeLeft = Entry.ActionTimeLeft - DeltaTime
+        if Entry.ActionTimeLeft <= 0 then
+            Entry.ActionTimeLeft, Entry.Animation = nil, nil
+        end
+    end
     Entry.RecoverGrace = math.max(0, Entry.RecoverGrace - DeltaTime)
     if Entry.Targeted and Round.State == "Playing" then
         Entry.TargetArmLeft = math.max(0, Entry.TargetArmLeft - DeltaTime)
@@ -1330,10 +1336,6 @@ local function UpdateCharacter(Entry, DeltaTime)
     local Here = Entry.Actor:GetActorLocation()
     local Moved = Vector.new(Here.x - Entry.LastLocation.x, Here.y - Entry.LastLocation.y, 0):Length()
     Entry.LastLocation = Here
-    if NetworkAuthority and Entry.Kind == "Player" and Entry.Action and not Entry.Facility
-        and Moved > 0.3 * DeltaTime then
-        Entry.Action, Entry.Animation = nil, nil
-    end
     if Entry.Role == "Hider" and not Entry.IsBot and Round.State == "Playing" then
         if Moved > 0.3 * DeltaTime or IsEmoteActive(Entry) or IsDown(Entry) then
             Entry.IdleTime = 0
@@ -1512,7 +1514,15 @@ end
 
 function Network.CanMove(Pawn)
     local Entry = Game.Find(Pawn)
-    if Entry and not IsDown(Entry) and not Entry.Facility then return "" end
+    if not Entry then return nil end
+
+    local Locked = Entry.Facility ~= nil or Entry.Action ~= nil or Entry.ActionTimeLeft ~= nil
+    if Locked ~= (Entry.NetworkActionMovementLocked == true) then
+        local Movement = Pawn:GetComponentByClass("UCharacterMovementComponent")
+        if Movement then Movement:SetCharacterMovementEnabled(not Locked) end
+        Entry.NetworkActionMovementLocked = Locked
+    end
+    if not Locked and not IsDown(Entry) then return "" end
 end
 
 local function NetworkNotice(Entry, Message)
@@ -1534,7 +1544,14 @@ local function NetworkUseFacility(Entry)
     end
 
     if Entry.Actor.StopMovement then Entry.Actor:StopMovement() end
-    Entry.Animation, Entry.AnimationLoop = Facility.Animation, true
+    Entry.Animation, Entry.AnimationLoop, Entry.ActionTimeLeft = Facility.Animation, true, nil
+end
+
+local function NetworkPlayAction(Entry, Animation)
+    local Duration = World.GetAnimationDuration(Animation)
+    Entry.Action, Entry.Animation, Entry.AnimationLoop = nil, Animation, false
+    Entry.AnimationId = (Entry.AnimationId or 0) + 1
+    Entry.ActionTimeLeft = Duration > 0 and Duration or nil
 end
 
 ------------------------------------------------------------------ 멀티 로비 설정
@@ -1588,7 +1605,7 @@ function Network.Action(Pawn, _, Action, Direction)
     local Entry = Game.Find(Pawn)
     if Entry and Action == "Reset" and not IsDown(Entry) and Entry.SpawnTransform then
         Game.LeaveFacility(Entry)
-        Entry.Action, Entry.Animation = nil, nil
+        Entry.Action, Entry.Animation, Entry.ActionTimeLeft = nil, nil, nil
         Pawn:SetActorTransform(Entry.SpawnTransform)
         return ""
     end
@@ -1600,8 +1617,7 @@ function Network.Action(Pawn, _, Action, Direction)
             if Game.CooldownLeft(Entry, "SlapSwing") == 0 then
                 Entry.Cooldowns.SlapSwing = 0.6
                 Entry.Aiming = false
-                Entry.Action, Entry.Animation, Entry.AnimationLoop = nil, Config.Anim.Slap, false
-                Entry.AnimationId = (Entry.AnimationId or 0) + 1
+                NetworkPlayAction(Entry, Config.Anim.Slap)
                 local Facing = Vector.new(Direction.x, Direction.y, 0)
                 Game.RequestSlap(Entry, Facing:Length() > 0.01 and Facing:Normalized() or nil)
             end
@@ -1610,6 +1626,12 @@ function Network.Action(Pawn, _, Action, Direction)
         if Entry.Role ~= "Hunter" or (Action ~= "AimOn" and Action ~= "AimOff" and Action ~= "Shoot") then return "" end
     elseif Round.State ~= "Playing" or (Round.IntroLeft or 0) > 0 then
         -- 인트로 시네마틱이 도는 동안에는 행동을 받지 않습니다.
+        return ""
+    end
+
+    if Action == "Facility" and IsEmoteActive(Entry) then
+        Game.SetAction(Entry, nil)
+        Entry.Animation = nil
         return ""
     end
 
@@ -1664,8 +1686,7 @@ function Network.Action(Pawn, _, Action, Direction)
         if Action == "Slap" then
             if Game.CooldownLeft(Entry, "Slap") == 0 and Game.CooldownLeft(Entry, "SlapSwing") == 0 then
                 Entry.Cooldowns.SlapSwing = 0.6
-                Entry.Action, Entry.Animation, Entry.AnimationLoop = nil, Config.Anim.Slap, false
-                Entry.AnimationId = (Entry.AnimationId or 0) + 1
+                NetworkPlayAction(Entry, Config.Anim.Slap)
                 Game.RequestSlap(Entry, PlanarAim)
             end
         elseif Action == "Target" then
@@ -1682,8 +1703,7 @@ function Network.Action(Pawn, _, Action, Direction)
         elseif Action == "Taunt" then
             local Points = Game.RequestTaunt(Entry)
             if Points then
-                Entry.Action, Entry.Animation, Entry.AnimationLoop = nil, Config.Anim.Taunt, false
-                Entry.AnimationId = (Entry.AnimationId or 0) + 1
+                NetworkPlayAction(Entry, Config.Anim.Taunt)
                 NetworkNotice(Entry, string.format("도발 +%d점", Points))
             else
                 NetworkNotice(Entry, string.format("도발은 %d초 뒤에 쓸 수 있어요", math.ceil(Game.CooldownLeft(Entry, "Taunt"))))
@@ -1696,7 +1716,7 @@ function Network.Action(Pawn, _, Action, Direction)
             if Emote then
                 Game.LeaveFacility(Entry)
                 Game.SetAction(Entry, Emote.Name)
-                Entry.Animation, Entry.AnimationLoop = Emote.Animation, true
+                Entry.Animation, Entry.AnimationLoop, Entry.ActionTimeLeft = Emote.Animation, true, nil
             end
         end
     end

@@ -11,6 +11,7 @@ local Ready = false
 local NetMode = World.GetNetMode()
 local NetworkClient = NetMode == "Client"
 local NetworkServer = NetMode == "DedicatedServer" or NetMode == "ListenServer"
+local ShowDiagnostics = not NetworkServer and World.ShouldShowRuntimeDiagnostics and World.ShouldShowRuntimeDiagnostics()
 -- Main street road-surface positions, spaced so one player cannot occupy two starts.
 local ServerSpawnGroundPoints = {
     {-204.8, 95.1, 1.392}, {-200.6, 94.7, 1.289}, {-209.0, 98.5, 1.978},
@@ -725,7 +726,7 @@ function Town.ReportFailure(Context, Failure)
         RuntimeFailures[Context] = Text
         if World.ReportWarning then pcall(World.ReportWarning, Text) else print(Text) end
     end
-    Message("마을 작업 오류 · 로그 확인: " .. Context)
+    if ShowDiagnostics then Message("마을 작업 오류 · 로그 확인: " .. Context) end
 end
 
 local function Facility(Id, Label, Kind, Duration, Animation, Public)
@@ -1390,7 +1391,7 @@ function Town.Advance(Entry, DeltaTime)
     if Job.Facility.SeatTop then
         local IdleDuration = Job.Facility.Phases[1].Duration
         if Entry.Kind == "Player" and not Job.Finishing and Job.Elapsed >= IdleDuration then
-            -- Players stay seated until E or movement requests standing up.
+            -- Players stay seated until E requests standing up.
             Job.Elapsed = IdleDuration / 2
         end
         Job.LeaseUntil = Town.Clock + Job.Duration + 8
@@ -1753,7 +1754,7 @@ local function Reset()
 end
 
 -- Called by the existing player controller so interaction and locomotion share input.
-function Town.PlayerTick(Entry, DeltaTime, _, BlockInput)
+function Town.PlayerTick(Entry, DeltaTime, BlockInput)
     Entry.WesternInputBlocked = BlockInput
     local Job = Town.Jobs[Entry.Id]
     if Shared.Game.IsDown(Entry) then
@@ -1808,8 +1809,8 @@ function Town.PlayerTick(Entry, DeltaTime, _, BlockInput)
     end
 end
 
-function Town.SafePlayerTick(Entry, DeltaTime, WantsMove, BlockInput)
-    local Success, Animation, Loop, Phase = pcall(Town.PlayerTick, Entry, DeltaTime, WantsMove, BlockInput)
+function Town.SafePlayerTick(Entry, DeltaTime, BlockInput)
+    local Success, Animation, Loop, Phase = pcall(Town.PlayerTick, Entry, DeltaTime, BlockInput)
     if Success then return Animation, Loop, Phase end
     Town.FailEntry(Entry, "플레이어 상호작용", Animation)
     return nil
@@ -1844,10 +1845,10 @@ local function PlacementsReady()
             break
         end
     end
-    if not FoundFacility then return false, "씬에 시설이 없습니다" end
+    if not FoundFacility then return false, "씬에 시설이 없습니다", true end
     local PlayerSpawn = World.FindActor("WesternSpawn_Player")
     if not PlayerSpawn then
-        return false, "씬에 배치 액터가 없습니다: WesternSpawn_Player"
+        return false, "씬에 배치 액터가 없습니다: WesternSpawn_Player", true
     end
     -- Terrain readiness must not depend on optional residents being present.
     if not World.GroundPoint(PlayerSpawn:GetActorLocation()) then
@@ -1894,9 +1895,11 @@ local function ReportStartupFailure(Failure)
     end
     Town.StartupFailure = Text
     -- Reporting to the log must still work if the HUD itself has a problem.
-    pcall(UI.SetText, "WesternStatus", Text,
-        {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
-            X = 24, Y = 125, Width = 1200, Height = 100, Size = 18})
+    if ShowDiagnostics then
+        pcall(UI.SetText, "WesternStatus", Text,
+            {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
+                X = 24, Y = 125, Width = 1200, Height = 100, Size = 18})
+    end
 end
 
 function BeginPlay()
@@ -1932,13 +1935,16 @@ local function UpdateTown(DeltaTime)
         if PlacementRetry > 0 then return end
         PlacementRetry = 0.5
         Town.StartupPhase = "저장된 배치 확인"
-        local Available, Reason
-        local Checked, CheckFailure = pcall(function() Available, Reason = PlacementsReady() end)
-        if not Checked then ReportStartupFailure(CheckFailure) return end
+        local Checked, Available, Reason, InvalidPlacement = pcall(PlacementsReady)
+        if not Checked then ReportStartupFailure(Available) return end
         if not Available then
-            UI.SetText("WesternStatus", Reason,
-                {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
-                    X = 24, Y = 125, Width = 1200, Size = 20})
+            if InvalidPlacement then
+                ReportStartupFailure(Reason)
+            else
+                UI.SetText("WesternStatus", Reason,
+                    {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
+                        X = 24, Y = 125, Width = 1200, Size = 20})
+            end
             return
         end
         local Started, Failure = pcall(SetupTown)
@@ -1976,10 +1982,11 @@ local function UpdateTown(DeltaTime)
     if NetworkServer then return end
     local Player = World.FindActor("Player")
     local Entry = Player and Shared.Game.Find(Player)
-    local Text = Town.StartupFailure or (Town.Clock < Town.MessageUntil and Town.Message or "")
+    local StartupFailure = ShowDiagnostics and Town.StartupFailure
+    local Text = StartupFailure or (Town.Clock < Town.MessageUntil and Town.Message or "")
     UI.SetText("WesternStatus", Text,
         {AnchorX = 0, AnchorY = 0, AlignX = 0, AlignY = 0, Align = "Left",
-            X = 24, Y = 125, Width = 1200, Height = Town.StartupFailure and 100 or 40, Size = 20})
+            X = 24, Y = 125, Width = 1200, Height = StartupFailure and 100 or 40, Size = 20})
     local Prompt = Town.PlayerTarget(Entry) and "상호작용" or ""
     UI.SetText("WesternPrompt", Prompt,
         {AnchorY = 1, X = 24, Y = -140, Width = 900, Size = 22})

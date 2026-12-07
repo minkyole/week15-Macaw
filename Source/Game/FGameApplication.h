@@ -126,6 +126,7 @@ namespace Game {
         void HandleRoomCommand(const Game::FRoomBrowser::FCommand& Command);
         void PollRoomBrowser();
         void ResetRoomConnection();
+        void ReportRoomFailure(Core::FString Error, const char* Status = "");
         void ShowLoadingFrame(const Core::FString& Message);
         // 앱이 그리는 화면(메인화면, 로딩 화면)의 배경 음악입니다. 같은 곡이 이미 나오고 있으면 그대로 둡니다.
         void PlayAppMusic(const char* Path, float Volume);
@@ -142,7 +143,7 @@ namespace Game {
         void LimitFrameRate(std::chrono::steady_clock::time_point FrameStart) const;
 
         /**
-         * @brief 오류를 기록하고 오류 대화상자를 표시합니다.
+         * @brief 게임 실행 실패를 로그에 기록합니다.
          * @param[in] Error 보고할 오류 메시지입니다.
          * @return 프로세스 종료 코드로 사용할 1입니다.
          */

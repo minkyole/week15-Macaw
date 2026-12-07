@@ -24,6 +24,7 @@
 #include "Engine/AParticleSystemActor.h"
 #include "Engine/Component/UParticleSystemComponent.h"
 #include "Engine/Component/UDecalComponent.h"
+#include "Engine/FProject.h"
 #include "Engine/UGameInstance.h"
 #include "Engine/Component/UActorComponent.h"
 #include "Engine/Component/UBillboardTextComponent.h"
@@ -57,6 +58,7 @@
 #include "PhysicsRuntime/FPhysicsRuntime.h"
 #include "PhysicsRuntime/FVehicleManager.h"
 
+#include "Asset/Animation/UAnimSequence.h"
 #include "Asset/FAssetManager.h"
 #include "Asset/UTexture2D.h"
 #include "Asset/UStaticMesh.h"
@@ -1221,6 +1223,10 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         }
     };
     World["EnsureHUD"] = [this]() { return mWorld.EnsureHUD() != nullptr; };
+    World["ShouldShowRuntimeDiagnostics"] = [this]() {
+        const auto* Project{mWorld.GetProject()};
+        return Project != nullptr && Project->ShouldShowRuntimeDiagnostics();
+    };
     World["ReportWarning"] = [this](const Core::FString& Message) {
         Core::ErrorHandler::Report("Scene Gameplay", mWorld.GetName() + ": " + Message,
             Core::ErrorHandler::EErrorLevel::Warning);
@@ -1258,6 +1264,12 @@ void FLuaRuntime::RegisterBindings(sol::state_view Lua) {
         if (Assets == nullptr || Path.empty()) { return false; }
         Core::FString Error{};
         return Assets->LoadAnimSequence(Core::FilePath::FromUtf8(Path), Error) != nullptr;
+    };
+    World["GetAnimationDuration"] = [this](const Core::FString& Path) {
+        auto* Assets{mWorld.GetAssets()};
+        Core::FString Error{};
+        const auto* Sequence{Assets != nullptr && !Path.empty() ? Assets->LoadAnimSequence(Core::FilePath::FromUtf8(Path), Error) : nullptr};
+        return Sequence != nullptr ? Sequence->GetPlayLength() : 0.0;
     };
     // Presentation-only actor: no controller, gameplay registration, collision or root motion.
     World["SpawnSkeletalMesh"] = [this](const Core::FString& Name, const Core::FString& MeshPath, const Core::FString& SkeletonPath, const FTransform& Transform) -> sol::optional<FActorRef> {

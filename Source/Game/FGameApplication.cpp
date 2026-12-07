@@ -116,6 +116,26 @@ namespace Game {
         constexpr const char* EndingKey{"Macaw.Ending"};                    // 스크립트 → 앱: 마지막 라운드 승리 팀("Hunter"/"Hider")이면 엔딩을 재생
         constexpr float PreloadBudgetMilliseconds{6.0f};
 
+        bool ShouldShowRuntimeDiagnostics(const Game::FLaunchOptions& Options) {
+            if (Options.mEditorSession.IsValid()) {
+                return true;
+            }
+
+#if defined(NDEBUG)
+            return false;
+#else
+            Core::TStaticArray<wchar_t, 32768> Executable{};
+            const DWORD Length{GetModuleFileNameW(nullptr, Executable.data(), static_cast<DWORD>(Executable.size()))};
+            if (Length == 0 || Length >= Executable.size()) {
+                return false;
+            }
+
+            const auto PackagedProject{std::filesystem::path{Executable.data()}.parent_path() / "Game.mproject"};
+            std::error_code Error{};
+            return Options.mProjectFile != PackagedProject && !std::filesystem::is_regular_file(PackagedProject, Error);
+#endif
+        }
+
         void ClearPreloadValues(Engine::UGameInstance& Instance) {
             for (const char* Key : {PreloadSceneKey, PreloadProgressKey, PreloadReadyKey, PreloadErrorKey, PreloadCommitKey, PreloadNetworkKey, CinematicReadyKey}) {
                 Instance.RemoveSessionValue(Key);
@@ -163,6 +183,7 @@ namespace Game {
      * @brief 프로젝트를 초기화하고 창이 닫히거나 월드가 정지할 때까지 프레임 루프를 실행합니다.
      */
     int Game::FGameApplication::Run(const Game::FLaunchOptions& Options) {
+        mProject.SetShowRuntimeDiagnostics(ShouldShowRuntimeDiagnostics(Options));
         Core::FString Error{};
 
         MACAW_LOG(LogGame, Log, "Opening game project '{}'.", Core::FilePath::ToGenericUtf8(Options.mProjectFile));
@@ -975,6 +996,10 @@ namespace Game {
     }
 
     void Game::FGameApplication::LeaveRoom(Core::FString Reason) {
+        if (!Reason.empty()) {
+            Core::ErrorHandler::Report("Room", Reason, Core::ErrorHandler::EErrorLevel::Warning);
+        }
+
         CancelPreload();
         CloseGameMenu();
         ResetRoomConnection();
@@ -985,10 +1010,10 @@ namespace Game {
         if (OpenNetworkConnection(mConnectedEndpoint, Error)) {
             mRoomRequest = Game::ENetMessage::Hello;
             mRoomDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
-            mRoomBrowser.SetStatus(Reason.empty() ? "방 목록을 불러오는 중" : std::move(Reason), true);
+            mRoomBrowser.SetStatus(!Reason.empty() && mProject.ShouldShowRuntimeDiagnostics() ? std::move(Reason) : "방 목록을 불러오는 중", true);
         } else {
             ResetRoomConnection();
-            mRoomBrowser.SetStatus(std::move(Error));
+            ReportRoomFailure(std::move(Error));
         }
     }
 
@@ -1042,7 +1067,7 @@ namespace Game {
             ShowLoadingFrame("로비를 불러오는 중");
             if (!StartStandalone(mProject.GetMultiplayerLobbyScene(), Error)) {
                 mRoomBrowser.ShowTitle();
-                mRoomBrowser.SetStatus(std::move(Error));
+                ReportRoomFailure(std::move(Error));
             }
             mTimer.Tick();
             return;
@@ -1052,7 +1077,7 @@ namespace Game {
             ResetRoomConnection();
             if (!OpenNetworkConnection(Command.mPayload, Error)) {
                 ResetRoomConnection();
-                mRoomBrowser.SetStatus(std::move(Error));
+                ReportRoomFailure(std::move(Error), "서버 주소와 연결 상태를 확인해 주세요.");
                 return;
             }
             Request = Game::ENetMessage::Hello;
@@ -1086,14 +1111,15 @@ namespace Game {
             return;
         }
         Core::FString Error{};
+        const char* Status{};
         Game::FNetMessage Message{};
         if (!mServerConnection->Poll()) {
-            Error = "서버 연결이 끊겼습니다.";
+            Status = "서버 연결이 끊겼습니다.";
         } else if (!mServerConnection->Read(Message)) {
             if (mRoomRequest == Game::ENetMessage{} || std::chrono::steady_clock::now() < mRoomDeadline) {
                 return;
             }
-            Error = "서버가 응답하지 않습니다.";
+            Status = "서버가 응답하지 않습니다.";
         } else if (Message.mType == Game::ENetMessage::RoomList && (mRoomRequest == Game::ENetMessage::Hello || mRoomRequest == Game::ENetMessage::ListRooms)) {
             if (mRoomBrowser.SetRooms(Message.mPayload)) {
                 mRoomRequest = {};
@@ -1118,7 +1144,11 @@ namespace Game {
         }
         ResetRoomConnection();
         mRoomBrowser.ShowServer();
-        mRoomBrowser.SetStatus(std::move(Error));
+        if (Status != nullptr) {
+            mRoomBrowser.SetStatus(Status);
+        } else {
+            ReportRoomFailure(std::move(Error));
+        }
     }
 
     void Game::FGameApplication::ResetRoomConnection() {
@@ -1127,6 +1157,11 @@ namespace Game {
         mServerConnection.reset();
         mRoomRequest = {};
         mIsRoomConnection = false;
+    }
+
+    void Game::FGameApplication::ReportRoomFailure(Core::FString Error, const char* Status) {
+        Core::ErrorHandler::Report("Room", Error, Core::ErrorHandler::EErrorLevel::Warning);
+        mRoomBrowser.SetStatus(mProject.ShouldShowRuntimeDiagnostics() ? std::move(Error) : Status);
     }
 
     void Game::FGameApplication::PlayAppMusic(const char* Path, float Volume) {
@@ -1368,17 +1403,10 @@ namespace Game {
     }
 
     /**
-     * @brief 오류를 기록하고 오류 대화상자를 표시합니다.
+     * @brief 게임 실행 실패를 로그에 기록합니다.
      */
     int Game::FGameApplication::ReportFailure(const Core::FString& Error) const {
         Core::ErrorHandler::Report("Game", Error, Core::ErrorHandler::EErrorLevel::Error);
-
-        // 오프스크린 캡처는 화면에 아무것도 띄우지 않습니다.
-        if (!mCapture.mDirectory.empty()) {
-            return 1;
-        }
-
-        MessageBoxW(mPlatform.GetWindowHandle(), Core::FilePath::FromUtf8(Error).c_str(), L"Cannot Run Game", MB_OK | MB_ICONERROR);
 
         return 1;
     }
