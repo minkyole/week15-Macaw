@@ -30,6 +30,8 @@ namespace Game {
         constexpr std::chrono::milliseconds GameSnapshotInterval{100};
         constexpr std::chrono::seconds GameActionWindow{1};
         constexpr Uint32 MaxGameActionsPerWindow{16};
+        constexpr std::chrono::seconds ChatWindow{2};
+        constexpr Uint32 MaxChatMessagesPerWindow{5};
         constexpr Uint64 HostPlayerId{1};
 
         Game::FPawnState CapturePawn(Uint64 PlayerId, const Engine::APawn& Pawn) {
@@ -512,6 +514,10 @@ namespace Game {
         if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::GameAction) {
             return HandleGameAction(Peer, World, Message.mPayload);
         }
+        if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::SendChat) {
+            HandleChat(Peer, Message.mPayload);
+            return true;
+        }
 
         if (Peer.mState == EState::Joined && Message.mType == Game::ENetMessage::MoveInput) {
             Core::TArray<Game::FPlayerMove> Moves{};
@@ -584,6 +590,33 @@ namespace Game {
         }
 
         return true;
+    }
+
+    void FServerSession::HandleChat(FPeer& Peer, std::string_view Text) {
+        if (mMatchStarting || Peer.mNickname.empty()) {
+            return;
+        }
+
+        const auto Now{std::chrono::steady_clock::now()};
+        if (Now >= Peer.mChatWindowEnd) {
+            Peer.mChatWindowEnd = Now + ChatWindow;
+            Peer.mChatMessagesInWindow = 0;
+        }
+        if (Peer.mChatMessagesInWindow >= MaxChatMessagesPerWindow) {
+            return;
+        }
+
+        ++Peer.mChatMessagesInWindow;
+        if (!Game::IsValidChatText(Text)) {
+            return;
+        }
+
+        const Core::FString Payload{Game::EncodeChatMessage(Peer.mNickname, Text)};
+        for (auto& Recipient : mPeers) {
+            if (Recipient.mState == EState::Joined) {
+                Recipient.mConnection->Queue(Game::ENetMessage::ChatMessage, Payload);
+            }
+        }
     }
 
     bool FServerSession::ReplicateGame(FPeer& Peer, Engine::UWorld& World) {

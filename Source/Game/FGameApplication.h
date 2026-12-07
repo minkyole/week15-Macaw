@@ -7,6 +7,7 @@
 #pragma once
 
 #include "FClientSession.h"
+#include "FGameChat.h"
 #include "FGameMenu.h"
 #include "RoomBrowser.h"
 #include "Core/FEditorPlayChannel.h"
@@ -132,6 +133,8 @@ namespace Game {
         void PlayAppMusic(const char* Path, float Volume);
 
         bool UpdateMenuInput(bool Minimized);
+        bool CanUseChat() const;
+        bool UpdateChatInput(bool Minimized);
         void OpenGameMenu(bool InGame);
         void CloseGameMenu();
         Game::FGameMenu::EAction DrawGameMenu(Core::FTime DeltaTime);
@@ -197,6 +200,7 @@ namespace Game {
         Game::FNetDriver mNetDriver{};
         std::unique_ptr<Game::FNetConnection> mServerConnection{};
         Game::FRoomBrowser mRoomBrowser{};
+        Game::FGameChat mChat{};
         Game::FGameMenu mGameMenu{};
         Game::FGameSettings mGameSettings{};
         std::filesystem::path mSettingsPath{};

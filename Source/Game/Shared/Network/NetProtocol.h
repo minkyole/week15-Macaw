@@ -15,10 +15,12 @@ namespace Engine {
 
 namespace Game {
 
-    inline constexpr std::string_view NetProtocolVersion{"MACAW/15"};
+    inline constexpr std::string_view NetProtocolVersion{"MACAW/16"};
     inline constexpr std::size_t MaxNetworkPlayers{16};
     inline constexpr std::size_t MaxNetworkRooms{8};
     inline constexpr std::size_t MaxRoomNameBytes{96};
+    inline constexpr std::size_t MaxChatCharacters{120};
+    inline constexpr std::size_t MaxChatTextBytes{4 * MaxChatCharacters};
     inline constexpr Uint8 LobbyHostFlag{1};
     inline constexpr Uint8 LobbyCanStartFlag{2};
     inline constexpr int PawnSnapshotRate{60};
@@ -33,6 +35,11 @@ namespace Game {
         Core::FString mName{};
         Uint8 mPlayerCount{};
         bool mInMatch{};
+    };
+
+    struct FChatMessage {
+        Core::FString mNickname{};
+        Core::FString mText{};
     };
 
     struct FPlayerMove {
@@ -85,6 +92,10 @@ namespace Game {
     bool IsValidRoomName(std::string_view Name);
     Core::FString EncodeRoomList(std::span<const Game::FRoomInfo> Rooms);
     bool DecodeRoomList(std::string_view Payload, Core::TArray<Game::FRoomInfo>& Rooms);
+
+    bool IsValidChatText(std::string_view Text);
+    Core::FString EncodeChatMessage(std::string_view Nickname, std::string_view Text);
+    bool DecodeChatMessage(std::string_view Payload, Game::FChatMessage& Message);
 
     Core::FString EncodeGameAction(std::string_view Action, const FVector& Direction);
     bool DecodeGameAction(std::string_view Payload, std::string_view& Action, FVector& Direction);

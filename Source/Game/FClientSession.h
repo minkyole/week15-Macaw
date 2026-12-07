@@ -24,6 +24,12 @@ namespace Game {
     class FNetConnection;
 
     class FClientSession {
+    public:
+        struct FReceivedChat {
+            Game::FChatMessage mMessage{};
+            std::chrono::steady_clock::time_point mReceivedAt{};
+        };
+
     private:
         struct FPawnChannel {
             CoreUObject::TObjectRef<Engine::APawn> mPawn{};
@@ -50,6 +56,9 @@ namespace Game {
         void ClearLoadingRole() { mLoadingRole.clear(); }
         bool IsTravelPending() const { return mTravelPending; }
         void BeginTravel() { mTravelPending = true; }
+
+        const std::deque<Game::FClientSession::FReceivedChat>& GetChatHistory() const;
+        void ClearChatHistory();
 
     private:
         bool ApplyPawnBunch(Engine::UWorld& World, const Game::FPawnBunch& Bunch);
@@ -78,6 +87,7 @@ namespace Game {
         Core::FString mGameSnapshot{};
         Core::FString mRoomNotice{};
         Core::FString mLoadingRole{};
+        std::deque<Game::FClientSession::FReceivedChat> mChatHistory{};
         bool mTravelPending{};
         std::optional<Uint8> mLobbyState{};
         FVector mLastMoveDirection{};

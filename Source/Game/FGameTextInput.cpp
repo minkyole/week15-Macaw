@@ -91,6 +91,11 @@ namespace Game {
         return ToUtf8(mText);
     }
 
+    void FGameTextInput::Clear() {
+        mText.clear();
+        SetCaret(0);
+    }
+
     void FGameTextInput::SelectAll() {
         SetCaret(mText.size());
         mAnchor = 0;

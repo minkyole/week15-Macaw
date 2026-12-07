@@ -22,6 +22,7 @@ namespace Game {
         static std::size_t PreviousCharacter(std::wstring_view Text, std::size_t Position);
 
         Core::FString GetText() const;
+        void Clear();
         void SelectAll();
         bool TakeSubmit();
         bool TakeCancel();

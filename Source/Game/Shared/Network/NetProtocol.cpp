@@ -163,6 +163,65 @@ namespace Game {
         return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, Name.data(), static_cast<int>(Name.size()), nullptr, 0) > 0;
     }
 
+    bool IsValidChatText(std::string_view Text) {
+        if (Text.empty() || Text.size() > MaxChatTextBytes) {
+            return false;
+        }
+
+        std::array<wchar_t, MaxChatTextBytes> WideText{};
+        const int Length{MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, Text.data(), static_cast<int>(Text.size()), WideText.data(), static_cast<int>(WideText.size()))};
+        if (Length <= 0) {
+            return false;
+        }
+
+        std::array<WORD, MaxChatTextBytes> Types{};
+        if (!GetStringTypeW(CT_CTYPE1, WideText.data(), Length, Types.data())) {
+            return false;
+        }
+
+        std::size_t Characters{};
+        bool HasVisibleText{};
+        for (int Index{}; Index < Length; ++Index) {
+            const wchar_t Character{WideText[Index]};
+            if ((Types[Index] & C1_CNTRL) != 0 || Character == 0x2028 || Character == 0x2029) {
+                return false;
+            }
+            Characters += !IS_LOW_SURROGATE(Character);
+            HasVisibleText |= (Types[Index] & C1_SPACE) == 0;
+        }
+        return HasVisibleText && Characters <= MaxChatCharacters;
+    }
+
+    Core::FString EncodeChatMessage(std::string_view Nickname, std::string_view Text) {
+        Core::FString Payload{};
+        Payload.reserve(1 + Nickname.size() + Text.size());
+        WriteInteger(Payload, Nickname.size(), sizeof(Uint8));
+        Payload.append(Nickname);
+        Payload.append(Text);
+        return Payload;
+    }
+
+    bool DecodeChatMessage(std::string_view Payload, Game::FChatMessage& Message) {
+        if (Payload.empty()) {
+            return false;
+        }
+
+        const std::size_t NicknameSize{ReadInteger(Payload, sizeof(Uint8))};
+        if (NicknameSize >= Payload.size()) {
+            return false;
+        }
+
+        const std::string_view Nickname{Payload.substr(0, NicknameSize)};
+        const std::string_view Text{Payload.substr(NicknameSize)};
+        if (!IsValidNickname(Nickname) || !IsValidChatText(Text)) {
+            return false;
+        }
+
+        Message.mNickname = Nickname;
+        Message.mText = Text;
+        return true;
+    }
+
     Core::FString EncodeRoomList(std::span<const Game::FRoomInfo> Rooms) {
         Core::FString Payload{};
         for (const auto& Room : Rooms) {

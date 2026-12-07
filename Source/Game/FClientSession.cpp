@@ -141,6 +141,14 @@ namespace Game {
         return mRoomNotice;
     }
 
+    const std::deque<FClientSession::FReceivedChat>& FClientSession::GetChatHistory() const {
+        return mChatHistory;
+    }
+
+    void FClientSession::ClearChatHistory() {
+        mChatHistory.clear();
+    }
+
     bool FClientSession::Tick(Engine::UWorld& World, Game::FNetConnection& Connection, const Core::FInput& Input, float DeltaTime, Core::FString& TravelOffer, Core::FString& Error) {
         if (!Connection.Poll()) {
             Error = "Disconnected from the server.";
@@ -172,6 +180,17 @@ namespace Game {
             }
             if (Message.mType == Game::ENetMessage::GameSnapshot) {
                 mGameSnapshot = std::move(Message.mPayload);
+                continue;
+            }
+            if (Message.mType == Game::ENetMessage::ChatMessage) {
+                constexpr std::size_t MaxChatHistory{50};
+                Game::FChatMessage Chat{};
+                if (Game::DecodeChatMessage(Message.mPayload, Chat)) {
+                    if (mChatHistory.size() == MaxChatHistory) {
+                        mChatHistory.pop_front();
+                    }
+                    mChatHistory.push_back({std::move(Chat), std::chrono::steady_clock::now()});
+                }
                 continue;
             }
             if (Message.mType == Game::ENetMessage::PlayerControllerState) {

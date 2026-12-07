@@ -28,7 +28,9 @@ namespace Game {
         StartMatch,
         Travel,
         SetNickname,
-        PrepareTravel
+        PrepareTravel,
+        SendChat,
+        ChatMessage
     };
 
     struct FNetMessage {

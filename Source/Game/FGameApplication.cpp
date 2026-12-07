@@ -195,7 +195,7 @@ namespace Game {
             const Core::FTime DeltaTime{mTimer.Tick()};
             const bool Minimized{mPlatform.IsMinimized()};
             Core::FInput& Input{mPlatform.GetInput()};
-            const bool BlockInput{UpdateMenuInput(Minimized)};
+            const bool BlockInput{UpdateChatInput(Minimized) || UpdateMenuInput(Minimized)};
             Input.SetGameInputEnabled(!Minimized && !BlockInput && !mRoomBrowser.IsOpen());
             if (mSettingsSaveTime != std::chrono::steady_clock::time_point{} && FrameStart >= mSettingsSaveTime) {
                 SaveGameSettings();
@@ -257,6 +257,7 @@ namespace Game {
                     mServerConnection->Flush();
                 }
                 if (mClientSession.IsTravelPending()) {
+                    mChat.Close(mPlatform.GetWindowHandle());
                     ShowLoadingFrame("게임 시작을 준비하는 중");
                     continue;
                 }
@@ -391,11 +392,14 @@ namespace Game {
 
             mEngine.SynchronizeWorld();
             mViewport->Draw();
+            mMenuDrawList.Clear();
             if (mIsRoomConnection && mPreloadMap.empty() && mClientSession.GetLobbyState()) {
-                mMenuDrawList.Clear();
                 mRoomBrowser.DrawLobby(mMenuDrawList, mViewport->GetSize(), mClientSession.GetLobbyState(), mClientSession.GetRoomNotice());
-                mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, mViewport->GetSize());
             }
+            if (CanUseChat()) {
+                mChat.Draw(mMenuDrawList, mViewport->GetSize(), mPlatform.GetWindowHandle(), Input, mRenderer, mClientSession.GetChatHistory());
+            }
+            mRenderer.RenderViewportUI(mViewport->GetRenderTarget(), mMenuDrawList, mViewport->GetSize());
             const auto MenuAction{DrawGameMenu(DeltaTime)};
 
             if (Capturing && UpdateCapture(false)) {
@@ -544,6 +548,8 @@ namespace Game {
                 }
             } else if (mRoomBrowser.IsOpen()) {
                 return mRoomBrowser.HandleMessage(Window, Message, WParam, LParam);
+            } else if (mChat.IsOpen()) {
+                return mChat.HandleMessage(Window, Message, WParam, LParam);
             }
             return false;
         });
@@ -608,7 +614,7 @@ namespace Game {
         const bool ControllerShowsCursor{Controller != nullptr && Controller->ShouldShowMouseCursor()};
 
         // 포커스를 잃으면 CaptureMouse가 스스로 풀고, 창으로 돌아오면 다시 잡습니다.
-        if (!mGameMenu.IsOpen() && !ControllerShowsCursor && Input.IsFocused() && mCapture.mDirectory.empty() && !LoadingScene && !mPlatform.IsMinimized()) {
+        if (!mGameMenu.IsOpen() && !mChat.IsOpen() && !ControllerShowsCursor && Input.IsFocused() && mCapture.mDirectory.empty() && !LoadingScene && !mPlatform.IsMinimized()) {
             const RECT Bounds{0, 0, static_cast<LONG>(mPlatform.GetWidth()), static_cast<LONG>(mPlatform.GetHeight())};
             mPlatform.CaptureMouse(Bounds);
         } else {
@@ -979,6 +985,7 @@ namespace Game {
     }
 
     void Game::FGameApplication::ClearGameWorld() {
+        mChat.Close(mPlatform.GetWindowHandle());
         mPausedWorld = {};
         mCheckedWorld = nullptr;
         mVisualReadyWorld = nullptr;
@@ -1153,6 +1160,8 @@ namespace Game {
     }
 
     void Game::FGameApplication::ResetRoomConnection() {
+        mChat.Reset(mPlatform.GetWindowHandle());
+        mClientSession.ClearChatHistory();
         mClientSession.ClearLoadingRole();
         mRoomBrowser.SetLoadingRole({});
         mServerConnection.reset();
@@ -1178,6 +1187,35 @@ namespace Game {
             return;
         }
         Audio.PlayMusic(Resolved, Volume, true, 0.0f);
+    }
+
+    bool Game::FGameApplication::CanUseChat() const {
+        if (mServerConnection == nullptr || mRoomBrowser.IsOpen() || mGameMenu.IsOpen() || !mPreloadMap.empty() || !mCapture.mDirectory.empty() || mClientSession.IsTravelPending() || mLocalLoadingPending || !mVisualAssetsReady || mVisualReadyWorld == nullptr) {
+            return false;
+        }
+
+        const auto* Context{mEngine.GetWorldContext(mEngine.GetWorldHandle())};
+        return Context != nullptr && !Context->IsLoadingScene() && Context->GetWorld() == mVisualReadyWorld;
+    }
+
+    bool Game::FGameApplication::UpdateChatInput(bool Minimized) {
+        const Core::FInput& Input{mPlatform.GetInput()};
+        const HWND Window{mPlatform.GetWindowHandle()};
+        const bool WasOpen{mChat.IsOpen()};
+        if (Minimized || !Input.IsFocused() || Input.LostFocusThisFrame() || !CanUseChat()) {
+            mChat.Close(Window);
+            return WasOpen;
+        }
+        if (WasOpen) {
+            mChat.UpdateInput(Window, Input, *mServerConnection, mClientSession.GetChatHistory().size());
+            return true;
+        }
+        if (Input.WasPressed(Core::EKey::Y) && !Input.IsDown(Core::EKey::Control) && !Input.IsDown(Core::EKey::Alt) && !Input.WasPressed(Core::EKey::Escape)) {
+            mChat.Open();
+            mPlatform.ReleaseMouseCapture();
+            return true;
+        }
+        return false;
     }
 
     bool Game::FGameApplication::UpdateMenuInput(bool Minimized) {
@@ -1418,6 +1456,7 @@ namespace Game {
      * @brief 메시지 처리기, 뷰포트, 엔진, 렌더러와 창을 역순으로 정리합니다.
      */
     void Game::FGameApplication::Shutdown() {
+        mChat.Close(mPlatform.GetWindowHandle());
         CancelPreload();
         if (mSettingsSaveTime != std::chrono::steady_clock::time_point{}) {
             SaveGameSettings();

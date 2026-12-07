@@ -51,12 +51,14 @@ namespace Game {
             std::chrono::steady_clock::time_point mLastMoveTime{};
             std::chrono::steady_clock::time_point mNextGameSnapshot{};
             std::chrono::steady_clock::time_point mActionWindowEnd{};
+            std::chrono::steady_clock::time_point mChatWindowEnd{};
             Game::FPlayerMove mMove{};
             CoreUObject::TObjectRef<Engine::UCharacterMovementComponent> mNetworkMovement{};
             std::deque<Game::FServerSession::FQueuedPlayerMove> mPendingMoves{};
             Uint32 mLastReceivedMove{};
             Uint32 mAcknowledgedMove{};
             Uint32 mActionsInWindow{};
+            Uint32 mChatMessagesInWindow{};
             Game::FServerSession::EState mState{Game::FServerSession::EState::AwaitHello};
             Uint64 mPlayerId{};
             Core::FString mNickname{};
@@ -97,6 +99,7 @@ namespace Game {
         bool PollPeer(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         bool HandleMessage(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, const Game::FNetMessage& Message);
         bool HandleGameAction(Game::FServerSession::FPeer& Peer, Engine::UWorld& World, std::string_view Payload);
+        void HandleChat(Game::FServerSession::FPeer& Peer, std::string_view Text);
         bool ReplicateGame(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         bool CompleteLogin(Game::FServerSession::FPeer& Peer, Engine::UWorld& World);
         Engine::APawn* GetPawnForMove(const Game::FServerSession::FPeer& Peer, Uint32 PawnChannelId) const;
